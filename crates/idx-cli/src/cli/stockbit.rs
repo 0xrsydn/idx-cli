@@ -35,7 +35,11 @@ A stored session that still works means nothing to do: idx exits at once. Over S
 a display, without such a browser, or with --no-browser, idx serves a local page on \
 127.0.0.1 instead, with a bookmarklet that reads the cookie in your own browser and a \
 clipboard button. While the page waits you can also paste the cookie in the terminal, \
-which needs no port forward when your browser is on another machine. With stdin piped, it reads the value of stockbit.com's \
+which needs no port forward when your browser is on another machine. To reach the page from \
+another device, put it behind your own HTTPS address (Tailscale Serve, a Cloudflare Tunnel, a \
+reverse proxy) and set IDX_STOCKBIT_LOGIN_URL (or `stockbit.login_url`) to that address; \
+IDX_STOCKBIT_LOGIN_LISTEN (or `stockbit.login_listen`) changes where the page listens, \
+127.0.0.1:7878 by default. With stdin piped, it reads the value of stockbit.com's \
 `credentialStorage` cookie (DevTools, Application, Cookies) or a refresh token from stdin. \
 Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks the browser."
     )]
@@ -43,7 +47,7 @@ Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks t
         /// Use the local page instead of a browser sign-in
         #[arg(long)]
         no_browser: bool,
-        /// Port for the local page (for `ssh -L`); default 7878, or any free one
+        /// Port for the local page (for `ssh -L`); default 7878, or any free one when no address is set
         #[arg(long)]
         port: Option<u16>,
     },
@@ -123,6 +127,7 @@ fn sign_in(
             signin::Method::Auto
         },
         port,
+        page: signin::PageSettings::load()?,
         open_page: !no_browser,
     };
     let sign_in = match signin::SignIn::start(&options) {
@@ -193,7 +198,7 @@ fn describe(started: &signin::Started, format: &OutputFormat) {
                 runtime::warn(format!("{reason}; using the local page"));
             }
             say(format!("Open this page to connect Stockbit: {url}"));
-            if *remote {
+            if let Some(forward) = forward.as_ref().filter(|_| *remote) {
                 say(format!(
                     "The page is on this machine (127.0.0.1). If your browser is on another \
                      machine, do one of these:\n  \

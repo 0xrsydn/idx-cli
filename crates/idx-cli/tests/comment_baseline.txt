@@ -28,11 +28,11 @@
 174 crates/idx-core/src/api/stockbit/browser.rs
 30 crates/idx-core/src/api/stockbit/corpaction.rs
 63 crates/idx-core/src/api/stockbit/exodus.rs
-57 crates/idx-core/src/api/stockbit/loopback.rs
+7 crates/idx-core/src/api/stockbit/loopback.rs
 60 crates/idx-core/src/api/stockbit/mod.rs
 28 crates/idx-core/src/api/stockbit/movement.rs
 40 crates/idx-core/src/api/stockbit/parse.rs
-73 crates/idx-core/src/api/stockbit/signin.rs
+69 crates/idx-core/src/api/stockbit/signin.rs
 75 crates/idx-core/src/api/types.rs
 8 crates/idx-core/src/api/yahoo/client.rs
 9 crates/idx-core/src/api/yahoo/map.rs
@@ -66,5 +66,5 @@
 7 crates/idx-core/src/text.rs
 3 crates/idx-mcp/src/main.rs
 4 crates/idx-mcp/src/params.rs
-24 crates/idx-mcp/src/server.rs
+22 crates/idx-mcp/src/server.rs
 20 crates/idx-mcp/tests/mcp.rs

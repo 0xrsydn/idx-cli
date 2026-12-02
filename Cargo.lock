@@ -984,6 +984,7 @@ dependencies = [
  "clap",
  "directories",
  "fastrand",
+ "getrandom 0.4.3",
  "quick-xml",
  "rusqlite",
  "scraper",
@@ -1000,6 +1001,7 @@ dependencies = [
 name = "idx-mcp"
 version = "0.5.1"
 dependencies = [
+ "chrono",
  "clap",
  "idx-core",
  "rmcp",

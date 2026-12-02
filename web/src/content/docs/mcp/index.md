@@ -73,3 +73,11 @@ Ownership tools need a populated database. Either run `idx ownership sync`
 once, or start the server with `--allow-sync`, which adds an
 `ownership_sync` tool so the agent can download the snapshot itself (several
 MB).
+
+KSEI publishes a release a month. `ownership_status` says how old the latest
+local one is (`latest_age_days`) and sets `newer_release_expected` once that
+passes 35 days, with a `next` step: with `--allow-sync` the agent calls
+`ownership_sync`, which reads a small manifest and downloads only when a newer
+snapshot is published; without it the agent tells you to run
+`idx ownership sync`. On a server, a monthly timer running that command keeps
+the database current with no agent involved.

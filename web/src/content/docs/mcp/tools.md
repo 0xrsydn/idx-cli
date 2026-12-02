@@ -176,13 +176,13 @@ Shareholders above 1% of an IDX ticker from the latest KSEI release, with concen
 
 ## `ownership_status`
 
-Ownership database status: whether it has data, and the imported KSEI release dates.
+Ownership database status, read locally: whether it has data, the imported KSEI release dates, `latest_age_days` (days since the latest release's as-of date) and `newer_release_expected` (true once that is over 35 days, since KSEI publishes monthly). `next`, when present, is what to do about an empty or aging database.
 
 No inputs.
 
 ## `ownership_sync`
 
-Download or refresh the KSEI ownership snapshot (several MB) into the local database.
+Bring the local ownership database up to the published KSEI snapshot. It reads a small manifest first and downloads the snapshot (several MB, checksum verified) only when that is newer, so calling it again is a quick no-op. `action` says what happened (installed, updated, refreshed, no_change, or skipped_newer and skipped_diverged for a local database it left alone) and `reason` why.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -209,7 +209,7 @@ Search investor names in the KSEI ownership database.
 
 ## `stockbit_login`
 
-Start a Stockbit sign-in and return at once; this call does not wait for it. With method auto (the default), idx-mcp opens a browser window on Stockbit's own sign-in page when its machine has a display and is not reached over SSH (`method: "browser"` in the answer): the user signs in there and the window closes by itself. Otherwise it serves a page on 127.0.0.1 (`method: "page"`, with `url` and an `ssh -L` `forward` for a browser on another machine) that takes stockbit.com's session cookie from the user's own browser. Never ask the user for their password, and never type it. Then poll stockbit_status until `sign_in.state` is signed_in or failed. A session that already works answers state signed_in without opening anything; a second call while one is waiting returns it again (`already_open`).
+Start a Stockbit sign-in and return at once; this call does not wait for it. With method auto (the default), idx-mcp opens a browser window on Stockbit's own sign-in page when its machine has a display and is not reached over SSH (`method: "browser"` in the answer): the user signs in there and the window closes by itself. Otherwise it serves a sign-in page (`method: "page"`) that takes stockbit.com's session cookie from the user's own browser, and answers its `url`: the operator's public address when one is configured, else 127.0.0.1 with an `ssh -L` `forward` for a browser on another machine. The page waits `expires_in_secs` (15 minutes). Never ask the user for their password, and never type it. Then poll stockbit_status until `sign_in.state` is signed_in or failed. A session that already works answers state signed_in without opening anything; a second call while one is waiting returns it again (`already_open`).
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |

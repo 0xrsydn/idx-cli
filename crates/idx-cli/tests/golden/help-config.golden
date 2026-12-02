@@ -45,7 +45,7 @@ Options:
 Keys:
   general.provider, general.history_provider, general.exchange, general.output,
   general.color, cache.quote_ttl, cache.fundamental_ttl, ownership.db_path,
-  ownership.snapshot_manifest
+  ownership.snapshot_manifest, stockbit.login_listen, stockbit.login_url
 
 Examples:
   idx config init

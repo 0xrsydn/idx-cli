@@ -44,6 +44,7 @@ struct Client {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
+    instructions: String,
     _home: tempdir::Dir,
 }
 
@@ -80,6 +81,7 @@ impl Client {
             stdin,
             stdout,
             next_id: 1,
+            instructions: String::new(),
             _home: home,
         };
         let init = client.request(
@@ -91,6 +93,10 @@ impl Client {
             }),
         );
         assert_eq!(init["serverInfo"]["name"], "idx-mcp");
+        client.instructions = init["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         client.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         client
     }
@@ -455,6 +461,11 @@ fn stockbit_login_returns_a_page_that_takes_the_cookie() {
     let url = login["url"].as_str().expect("url").to_string();
     assert!(url.starts_with("http://127.0.0.1:"), "{login}");
     assert!(
+        login["listen"].as_str().unwrap().starts_with("127.0.0.1:"),
+        "{login}"
+    );
+    assert_eq!(login["expires_in_secs"].as_u64().unwrap().div_ceil(60), 15);
+    assert!(
         login["forward"].as_str().unwrap().starts_with("ssh -L "),
         "{login}"
     );
@@ -504,6 +515,72 @@ fn stockbit_login_returns_a_page_that_takes_the_cookie() {
 
 /// Asking for the browser where there is none fails, instead of quietly
 /// serving the page.
+#[test]
+fn stockbit_login_hands_out_the_operators_public_address() {
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[
+            ("IDX_STOCKBIT_LOGIN_URL", "https://idx.example.ts.net/"),
+            ("IDX_STOCKBIT_LOGIN_LISTEN", "127.0.0.1:0"),
+        ],
+    );
+    let login = client.ok("stockbit_login", json!({}));
+    let url = login["url"].as_str().expect("url");
+    let secret_path = url
+        .strip_prefix("https://idx.example.ts.net")
+        .unwrap_or_else(|| panic!("the public address leads: {login}"));
+    assert!(secret_path.starts_with("/login/"), "{login}");
+    assert!(
+        login.get("forward").is_none(),
+        "nothing to forward: {login}"
+    );
+    assert!(
+        login["next"].as_str().unwrap().contains("as it is"),
+        "{login}"
+    );
+    assert!(login.get("warnings").is_none(), "{login}");
+
+    let behind_the_proxy = format!("http://{}{secret_path}", login["listen"].as_str().unwrap());
+    let cookie = std::fs::read_to_string(
+        core_dir().join("tests/fixtures/stockbit_exodus_credential_storage_cookie_constructed.txt"),
+    )
+    .expect("cookie fixture");
+    let (status, body) = post(&behind_the_proxy, cookie.trim());
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"ok\":true"), "{body}");
+}
+
+#[test]
+fn stockbit_login_warns_when_the_page_listens_beyond_this_machine() {
+    let mut client =
+        Client::start_with_env(&[], false, &[("IDX_STOCKBIT_LOGIN_LISTEN", "0.0.0.0:0")]);
+    let login = client.ok("stockbit_login", json!({}));
+    assert!(login["listen"].as_str().unwrap().starts_with("0.0.0.0:"));
+    assert!(login.get("forward").is_none(), "{login}");
+    let warnings = login["warnings"].to_string();
+    assert!(warnings.contains("beyond this machine"), "{login}");
+}
+
+#[test]
+fn a_wrong_page_setting_is_named_in_the_error() {
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[("IDX_STOCKBIT_LOGIN_URL", "idx.example.ts.net")],
+    );
+    let (is_error, body) = client.call("stockbit_login", json!({}));
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "CONFIGERROR", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("IDX_STOCKBIT_LOGIN_URL"),
+        "{body}"
+    );
+}
+
 #[test]
 fn stockbit_login_with_the_browser_forced_fails_without_one() {
     let mut client = Client::start(&[], false);
@@ -757,6 +834,41 @@ fn ownership_tools_read_the_local_database() {
     assert_eq!(status["populated"], true);
     assert_eq!(status["latest_as_of_date"], "2026-08-31");
     assert_eq!(status["releases"].as_array().unwrap().len(), 3);
+    assert!(
+        status["latest_age_days"].as_i64().unwrap() > 35,
+        "the seeded release is from August 2026: {status}"
+    );
+    assert_eq!(status["newer_release_expected"], true, "{status}");
+    assert!(
+        status["next"]
+            .as_str()
+            .unwrap()
+            .contains("idx ownership sync"),
+        "without --allow-sync the user refreshes it: {status}"
+    );
+    assert!(
+        client.instructions.contains("idx ownership sync")
+            && !client.instructions.contains("call ownership_sync"),
+        "{}",
+        client.instructions
+    );
+
+    let mut syncing = Client::start(&["--allow-sync"], true);
+    let status = syncing.ok("ownership_status", json!({}));
+    assert!(
+        status["next"]
+            .as_str()
+            .unwrap()
+            .contains("call ownership_sync"),
+        "{status}"
+    );
+    assert!(
+        syncing
+            .instructions
+            .contains("ownership_sync before answering"),
+        "{}",
+        syncing.instructions
+    );
 
     let holders = client.ok("get_shareholders", json!({"ticker": "bbca"}));
     assert_eq!(holders["ticker"]["code"], "BBCA");

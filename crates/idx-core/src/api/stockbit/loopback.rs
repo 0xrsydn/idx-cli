@@ -1,82 +1,129 @@
-//! The local page `idx stockbit login` opens: a loopback server on
-//! 127.0.0.1 that takes the pasted session, checks it, and reports back.
-//!
-//! Stockbit has no OAuth redirect that could hand idx a session, and the
-//! browser will not give one site another site's cookie, so the page takes
-//! the value two ways, both one click:
-//! - **Read my clipboard**: the user copies `credentialStorage` in DevTools
-//!   once and clicks the button (`navigator.clipboard`, allowed on localhost).
-//! - **Bookmarklet**: a link rendered with this run's port and secret that
-//!   reads `document.cookie` on stockbit.com and opens the page with the value
-//!   in the URL *fragment*, which browsers never send to the server.
-//!
-//! Safeguards: bound to 127.0.0.1, a random port, a per-run secret path (no
-//! secret, no page), a short life, `no-store`, no referrer, and a strict CSP.
-//! The session value is held in memory only on the way to `stockbit::login`;
-//! it is never written to a log or the response.
-
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use crate::error::IdxError;
 
-/// Largest paste accepted (the cookie is a few KB).
 const MAX_BODY: usize = 16 * 1024;
-/// Requests time out instead of pinning a thread; short, because a browser
-/// preconnect sends nothing at all.
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
-/// Connections answered at once; beyond this, new ones are dropped.
 const MAX_CONNECTIONS: usize = 16;
+const SECRET_BYTES: usize = 16;
+const CROSS_SITE_REFUSAL: &str = "This request came from another site. Open the sign-in page \
+itself and send the session from there.";
 
-/// A running login page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicUrl(String);
+
+impl PublicUrl {
+    pub fn parse(raw: &str) -> Result<Self, IdxError> {
+        let url = raw.trim().trim_end_matches('/');
+        let authority = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .map(|rest| rest.split('/').next().unwrap_or_default())
+            .unwrap_or_default();
+        let plain = url.chars().all(|c| {
+            c.is_ascii_graphic() && !matches!(c, '?' | '#' | '"' | '\'' | '<' | '>' | '\\')
+        });
+        if authority.is_empty() || !plain {
+            return Err(IdxError::InvalidInput(format!(
+                "invalid sign-in page URL '{raw}': expected http(s)://host[:port][/path] with no \
+                 query or fragment, such as https://idx.example.ts.net"
+            )));
+        }
+        Ok(Self(url.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn authority(&self) -> &str {
+        let rest = self.0.split_once("://").map_or("", |(_, rest)| rest);
+        rest.split('/').next().unwrap_or_default()
+    }
+}
+
+pub fn parse_listen(raw: &str, default_port: u16) -> Result<SocketAddr, IdxError> {
+    let value = raw.trim();
+    if let Ok(ip) = value.trim_matches(['[', ']']).parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, default_port));
+    }
+    value
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut found| found.next())
+        .ok_or_else(|| {
+            IdxError::InvalidInput(format!(
+                "invalid sign-in page address '{raw}': expected HOST:PORT or an IP address, such \
+                 as 127.0.0.1:7878 or 0.0.0.0:7878"
+            ))
+        })
+}
+
 pub struct LoginPage {
     listener: TcpListener,
-    port: u16,
+    local: SocketAddr,
     secret: String,
+    public_url: Option<PublicUrl>,
 }
 
 impl LoginPage {
-    /// Binds 127.0.0.1 on `port` (0 picks a free one).
-    pub fn bind(port: u16) -> Result<Self, IdxError> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
+    pub fn bind(listen: SocketAddr, public_url: Option<PublicUrl>) -> Result<Self, IdxError> {
+        let listener = TcpListener::bind(listen).map_err(|e| {
             IdxError::Io(format!(
-                "cannot open the Stockbit login page on 127.0.0.1:{port}: {e}"
+                "cannot open the Stockbit login page on {listen}: {e}"
             ))
         })?;
-        let port = listener
+        let local = listener
             .local_addr()
-            .map_err(|e| IdxError::Io(e.to_string()))?
-            .port();
+            .map_err(|e| IdxError::Io(e.to_string()))?;
         listener
             .set_nonblocking(true)
             .map_err(|e| IdxError::Io(e.to_string()))?;
         Ok(Self {
             listener,
-            port,
-            secret: random_secret(),
+            local,
+            secret: random_secret()?,
+            public_url,
         })
     }
 
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/login/{}", self.port, self.secret)
+        match &self.public_url {
+            Some(base) => format!("{}{}", base.as_str(), self.path()),
+            None => format!("http://{}{}", self.reachable_at(), self.path()),
+        }
     }
 
-    /// The port the page listens on.
+    pub fn listen(&self) -> SocketAddr {
+        self.local
+    }
+
     pub fn port(&self) -> u16 {
-        self.port
+        self.local.port()
     }
 
-    /// Serves until `verify` accepts a paste or `timeout` passes. The error
-    /// `verify` returns for a refused paste is shown on the page.
-    ///
-    /// Each connection gets its own thread: browsers open idle preconnects,
-    /// and answering them one at a time used to hold the page back for the
-    /// read timeout on every one. Pastes are checked one at a time, and none
-    /// after one is accepted: two at once (a double click, the bookmarklet
-    /// and the clipboard button) would each store a session, and the later
-    /// could overwrite the one Stockbit had just rotated.
+    pub fn open_to_network(&self) -> bool {
+        !self.local.ip().is_loopback()
+    }
+
+    pub fn forward(&self) -> Option<String> {
+        (self.public_url.is_none() && !self.open_to_network()).then(|| ssh_forward(self.port()))
+    }
+
+    fn path(&self) -> String {
+        format!("/login/{}", self.secret)
+    }
+
+    fn reachable_at(&self) -> String {
+        match host_name().filter(|_| self.local.ip().is_unspecified()) {
+            Some(name) => format!("{name}:{}", self.port()),
+            None => self.local.to_string(),
+        }
+    }
+
     pub fn wait<F>(&self, timeout: Duration, verify: F) -> Result<(), IdxError>
     where
         F: Fn(&str) -> Result<(), IdxError> + Send + Sync + 'static,
@@ -84,11 +131,6 @@ impl LoginPage {
         self.wait_with(timeout, None, verify)
     }
 
-    /// `wait`, also taking session values from `pastes`: the way in for a
-    /// user whose browser cannot reach this page (a terminal on another
-    /// machine with no port forward). They go through the same check as the
-    /// page's, one at a time; a refused one is warned about and the wait
-    /// goes on.
     pub fn wait_with<F>(
         &self,
         timeout: Duration,
@@ -100,7 +142,7 @@ impl LoginPage {
     {
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         let accepted = std::sync::Mutex::new(false);
-        let verify = std::sync::Arc::new(move |paste: &str| {
+        let verify_once = std::sync::Arc::new(move |paste: &str| {
             let mut accepted = accepted.lock().unwrap_or_else(|e| e.into_inner());
             if !*accepted {
                 verify(paste)?;
@@ -108,8 +150,14 @@ impl LoginPage {
             }
             Ok(())
         });
-        let page = std::sync::Arc::new(self.page());
-        let path = std::sync::Arc::new(format!("/login/{}", self.secret));
+        let site = std::sync::Arc::new(Site {
+            path: self.path(),
+            html: page_html(timeout),
+            public_authority: self
+                .public_url
+                .as_ref()
+                .map(|url| url.authority().to_string()),
+        });
         let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let deadline = Instant::now() + timeout;
         loop {
@@ -120,7 +168,7 @@ impl LoginPage {
                 break;
             }
             if let Some(paste) = pastes.and_then(|pastes| pastes.try_recv().ok()) {
-                match (*verify)(&paste) {
+                match (*verify_once)(&paste) {
                     Ok(()) => return Ok(()),
                     Err(err) => {
                         crate::runtime::warn(format!("{err}; paste it again, or use the page"))
@@ -133,11 +181,11 @@ impl LoginPage {
                         continue;
                     }
                     busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let (verify, page, path) = (verify.clone(), page.clone(), path.clone());
+                    let (verify_once, site) = (verify_once.clone(), site.clone());
                     let busy = busy.clone();
                     let done = done_tx.clone();
                     std::thread::spawn(move || {
-                        if serve_once(stream, &path, &page, verify.as_ref()) {
+                        if serve_once(stream, &site, verify_once.as_ref()) {
                             let _ = done.send(());
                         }
                         busy.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
@@ -150,34 +198,30 @@ impl LoginPage {
             }
         }
         Err(IdxError::Io(format!(
-            "the Stockbit login page timed out after {}s; its URL was {} (re-run it, or pin the \
-             port with --port)",
+            "the Stockbit login page timed out after {}s; its URL was {} (start the sign-in \
+             again for a new one)",
             timeout.as_secs(),
             self.url()
         )))
     }
+}
 
-    /// The page, with this run's port and secret baked into the bookmarklet.
-    fn page(&self) -> String {
-        let target = self.url();
-        // Reads stockbit.com's session cookie and opens the page with it in
-        // the fragment (never sent to a server, never in a referrer).
-        let bookmarklet = format!(
-            "javascript:(()=>{{const m=document.cookie.match(/(?:^|;\\s*)credentialStorage=([^;]*)/);\
-if(!m){{alert('No Stockbit session in this browser: log in to stockbit.com first.');return}}\
-window.open('{target}#t='+encodeURIComponent(m[1]))}})()"
-        );
-        PAGE.replace("__TARGET__", &target)
-            .replace("__BOOKMARKLET__", &html_escape(&bookmarklet))
+struct Site {
+    path: String,
+    html: String,
+    public_authority: Option<String>,
+}
+
+impl Site {
+    fn serves(&self, request_path: &str) -> bool {
+        request_path.ends_with(&self.path)
     }
 }
 
-/// The forward to run where the browser is, for the page on `port`:
-/// `ssh -L <port>:127.0.0.1:<port> <user>@<host>`.
-///
-/// The target comes from `SSH_CONNECTION` (`client_ip client_port server_ip
-/// server_port`) when idx runs inside an SSH session, else from `USER` and
-/// the host name, else it is left for the reader to fill in.
+fn page_html(timeout: Duration) -> String {
+    PAGE.replace("__MINUTES__", &timeout.as_secs().div_ceil(60).to_string())
+}
+
 pub fn ssh_forward(port: u16) -> String {
     let target = ssh_target().unwrap_or_else(|| "<this host>".to_string());
     format!("ssh -L {port}:127.0.0.1:{port} {target}")
@@ -197,8 +241,6 @@ fn ssh_target() -> Option<String> {
     Some(format!("{user}@{}", host_name()?))
 }
 
-/// This machine's name. Shells set `HOSTNAME` without exporting it, so the
-/// kernel's answer is read where there is one.
 fn host_name() -> Option<String> {
     std::env::var("HOSTNAME")
         .ok()
@@ -207,11 +249,9 @@ fn host_name() -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-/// Answers one request; true when a paste was accepted.
 fn serve_once(
     mut stream: TcpStream,
-    page_path: &str,
-    page: &str,
+    site: &Site,
     verify: &dyn Fn(&str) -> Result<(), IdxError>,
 ) -> bool {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
@@ -219,63 +259,90 @@ fn serve_once(
     let Some(request) = read_request(&mut stream) else {
         return false;
     };
+    let refusal = |message: &str| serde_json::json!({ "ok": false, "message": message });
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", p) if p == page_path => {
+        ("GET", path) if site.serves(path) => {
             respond(
                 &mut stream,
                 200,
                 "text/html; charset=utf-8",
-                page.as_bytes(),
+                site.html.as_bytes(),
             );
         }
-        ("POST", p) if p == page_path => match verify(&request.body) {
-            Ok(()) => {
+        ("POST", path) if site.serves(path) => {
+            if !request.is_same_origin(site.public_authority.as_deref()) {
                 respond(
+                    &mut stream,
+                    403,
+                    "application/json",
+                    refusal(CROSS_SITE_REFUSAL).to_string().as_bytes(),
+                );
+                return false;
+            }
+            match verify(&request.body) {
+                Ok(()) => {
+                    respond(
+                        &mut stream,
+                        200,
+                        "application/json",
+                        br#"{"ok":true,"message":"Connected. You can close this tab."}"#,
+                    );
+                    return true;
+                }
+                Err(err) => respond(
                     &mut stream,
                     200,
                     "application/json",
-                    br#"{"ok":true,"message":"Connected. You can close this tab."}"#,
-                );
-                return true;
+                    refusal(&err.to_string()).to_string().as_bytes(),
+                ),
             }
-            Err(err) => {
-                let body = serde_json::json!({ "ok": false, "message": err.to_string() });
-                respond(
-                    &mut stream,
-                    200,
-                    "application/json",
-                    body.to_string().as_bytes(),
-                );
-            }
-        },
+        }
         ("GET", "/favicon.ico") => respond(&mut stream, 204, "text/plain", b""),
         _ => respond(&mut stream, 404, "text/plain", b"not found"),
     }
     false
 }
 
-fn random_secret() -> String {
-    (0..4)
-        .map(|_| format!("{:08x}", fastrand::u32(..)))
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-fn html_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+fn random_secret() -> Result<String, IdxError> {
+    let mut bytes = [0u8; SECRET_BYTES];
+    getrandom::fill(&mut bytes).map_err(|e| {
+        IdxError::Io(format!(
+            "no random source for the Stockbit login page's secret: {e}"
+        ))
+    })?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 struct Request {
     method: String,
     path: String,
+    headers: Vec<(String, String)>,
     body: String,
 }
 
-/// A minimal HTTP/1.1 request: request line, headers, and a bounded body.
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn is_same_origin(&self, public_authority: Option<&str>) -> bool {
+        if let Some(site) = self.header("sec-fetch-site") {
+            return site == "same-origin";
+        }
+        let Some(origin) = self.header("origin") else {
+            return true;
+        };
+        let authority = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+        [self.header("host"), public_authority]
+            .into_iter()
+            .flatten()
+            .any(|known| known.eq_ignore_ascii_case(authority))
+    }
+}
+
 fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 2048];
@@ -297,10 +364,14 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut request_line = lines.next()?.split_whitespace();
     let method = request_line.next()?.to_string();
     let path = request_line.next()?.split('?').next()?.to_string();
-    let length = lines
+    let headers: Vec<(String, String)> = lines
         .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+        .collect();
+    let length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .and_then(|(_, value)| value.parse::<usize>().ok())
         .unwrap_or(0)
         .min(MAX_BODY);
     let mut body = raw[header_end..].to_vec();
@@ -315,6 +386,7 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     Some(Request {
         method,
         path,
+        headers,
         body: String::from_utf8_lossy(&body).into_owned(),
     })
 }
@@ -329,7 +401,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8])
     let reason = match status {
         200 => "OK",
         204 => "No Content",
-        400 => "Bad Request",
+        403 => "Forbidden",
         _ => "Not Found",
     };
     let head = format!(
@@ -471,7 +543,7 @@ color:var(--muted);font-size:13px;line-height:1.65}
 <div>
 <h2>Send the session to idx</h2>
 <p>While the Stockbit tab is open, click this button. It reads the session cookie in your own browser.</p>
-<a class="btn" id="bookmarklet" href="__BOOKMARKLET__">Send my Stockbit session</a>
+<a class="btn" id="bookmarklet" href="javascript:void(0)">Send my Stockbit session</a>
 <p class="hint">If the browser blocks it, drag the button to your bookmarks bar, open stockbit.com, then click it there.</p>
 </div>
 </li>
@@ -504,11 +576,12 @@ color:var(--muted);font-size:13px;line-height:1.65}
 
 <footer class="foot">
 <p>idx keeps only the two tokens Stockbit issues, in a file only you can read. Stockbit replaces the refresh token each time it is used, so a browser that shares this session signs out once idx refreshes it.</p>
-<p>This page stops listening after a few minutes.</p>
+<p>This page stops listening __MINUTES__ minutes after idx opened it.</p>
 </footer>
 </main>
 <script>
-const target = "__TARGET__";
+const target = location.origin + location.pathname;
+document.getElementById('bookmarklet').href = `javascript:(()=>{const m=document.cookie.match(/(?:^|;\\s*)credentialStorage=([^;]*)/);if(!m){alert('No Stockbit session in this browser: log in to stockbit.com first.');return}window.open(${JSON.stringify(target)}+'#t='+encodeURIComponent(m[1]))})()`;
 const app = document.getElementById('app');
 const done = document.getElementById('done');
 const statusEl = document.getElementById('status');
@@ -590,11 +663,19 @@ if (location.hash.startsWith('#t=')) {
 #[cfg(test)]
 mod tests {
     use std::io::{Read as _, Write as _};
-    use std::net::TcpStream;
+    use std::net::{Ipv4Addr, TcpStream};
 
     use super::*;
 
+    fn local_page() -> LoginPage {
+        LoginPage::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap()
+    }
+
     fn request(url: &str, method: &str, body: &str) -> (u16, String) {
+        request_with(url, method, body, "")
+    }
+
+    fn request_with(url: &str, method: &str, body: &str, headers: &str) -> (u16, String) {
         let rest = url.trim_start_matches("http://");
         let (authority, path) = rest.split_once('/').expect("path");
         let mut stream = TcpStream::connect(authority).expect("connect");
@@ -603,7 +684,7 @@ mod tests {
             .unwrap();
         write!(
             stream,
-            "{method} /{path} HTTP/1.1\r\nHost: {authority}\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} /{path} HTTP/1.1\r\nHost: {authority}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -622,7 +703,7 @@ mod tests {
     /// checked at all once the first is accepted.
     #[test]
     fn concurrent_pastes_are_checked_once() {
-        let page = LoginPage::bind(0).unwrap();
+        let page = local_page();
         let url = page.url();
         let checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = checks.clone();
@@ -651,7 +732,7 @@ mod tests {
 
     #[test]
     fn serves_the_page_only_with_the_secret_and_accepts_a_good_paste() {
-        let page = LoginPage::bind(0).unwrap();
+        let page = local_page();
         let url = page.url();
         let bad = url.replace(&page.secret, "not-the-secret");
 
@@ -668,10 +749,17 @@ mod tests {
         let (status, html) = request(&url, "GET", "");
         assert_eq!(status, 200);
         assert!(html.contains("Connect Stockbit to idx"));
-        assert!(html.contains("javascript:"), "bookmarklet rendered");
         assert!(
-            html.contains(&format!("{url}#t=")),
-            "the bookmarklet carries this run's page and a fragment, not the secret in a query string"
+            html.contains("const target = location.origin + location.pathname;"),
+            "the page posts to and bookmarks the address the browser reached it at"
+        );
+        assert!(
+            html.contains("JSON.stringify(target)}+'#t='"),
+            "the bookmarklet hands the cookie over in a fragment, not a query string"
+        );
+        assert!(
+            !html.contains("127.0.0.1"),
+            "the page names no address of its own: {html}"
         );
 
         let (status, body) = request(&url, "POST", "nonsense");
@@ -688,7 +776,7 @@ mod tests {
     /// silently; the page also has to keep the two entry points the docs name.
     #[test]
     fn the_page_is_self_contained_and_keeps_both_entry_points() {
-        let page = LoginPage::bind(0).unwrap().page();
+        let page = page_html(Duration::from_secs(900));
         for forbidden in ["<script src", "<link", "@import", "url(http"] {
             assert!(!page.contains(forbidden), "page needs {forbidden}");
         }
@@ -713,7 +801,7 @@ mod tests {
     /// page's: a refused one keeps the wait going, a good one ends it.
     #[test]
     fn a_terminal_paste_ends_the_wait_like_the_page_does() {
-        let page = LoginPage::bind(0).unwrap();
+        let page = local_page();
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send("nonsense".to_string()).unwrap();
         tx.send("good".to_string()).unwrap();
@@ -732,7 +820,7 @@ mod tests {
 
     #[test]
     fn times_out_without_a_paste() {
-        let page = LoginPage::bind(0).unwrap();
+        let page = local_page();
         let started = Instant::now();
         let err = page
             .wait(Duration::from_millis(150), |_| {
@@ -746,7 +834,7 @@ mod tests {
     /// Browsers open idle preconnects; one must not delay the page.
     #[test]
     fn an_idle_connection_does_not_delay_the_page() {
-        let page = LoginPage::bind(0).unwrap();
+        let page = local_page();
         let url = page.url();
         let handle = std::thread::spawn(move || {
             page.wait(Duration::from_secs(10), |_| {
@@ -772,5 +860,132 @@ mod tests {
         );
         drop(silent_like_chrome_preconnects);
         drop(handle);
+    }
+
+    #[test]
+    fn a_public_url_replaces_the_address_and_the_forward() {
+        let public = PublicUrl::parse("https://idx.example.ts.net/stockbit/").unwrap();
+        let page =
+            LoginPage::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), Some(public)).unwrap();
+        assert_eq!(
+            page.url(),
+            format!("https://idx.example.ts.net/stockbit/login/{}", page.secret)
+        );
+        assert_eq!(page.forward(), None, "nothing to forward to a public URL");
+        assert!(!page.open_to_network());
+
+        let local = local_page();
+        assert!(local.url().starts_with("http://127.0.0.1:"));
+        assert!(local.forward().unwrap().starts_with("ssh -L "));
+    }
+
+    #[test]
+    fn a_proxy_that_keeps_its_path_prefix_still_reaches_the_page() {
+        let page = local_page();
+        let direct = page.url();
+        let prefixed = direct.replace("/login/", "/stockbit/login/");
+        let guessed = direct.replace("/login/", "/login/x");
+        let handle = std::thread::spawn(move || {
+            page.wait(Duration::from_secs(10), |_| {
+                Err(IdxError::InvalidInput("no".to_string()))
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(request(&prefixed, "GET", "").0, 200);
+        assert_eq!(request(&guessed, "GET", "").0, 404);
+        drop(handle);
+    }
+
+    #[test]
+    fn a_paste_sent_from_another_site_is_refused_unchecked() {
+        let public = PublicUrl::parse("https://idx.example.ts.net").unwrap();
+        let page =
+            LoginPage::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), Some(public)).unwrap();
+        let url = format!("http://{}{}", page.listen(), page.path());
+        let checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = checks.clone();
+        let handle = std::thread::spawn(move || {
+            page.wait(Duration::from_secs(10), move |_| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(IdxError::InvalidInput("not a Stockbit session".to_string()))
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+
+        for foreign in [
+            "Sec-Fetch-Site: cross-site\r\n",
+            "Sec-Fetch-Site: same-site\r\n",
+            "Origin: https://evil.example\r\n",
+        ] {
+            let (status, body) = request_with(&url, "POST", "x", foreign);
+            assert_eq!(status, 403, "{foreign}{body}");
+            assert!(body.contains("another site"), "{body}");
+        }
+        assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        for own in [
+            "Sec-Fetch-Site: same-origin\r\nOrigin: https://whatever.example\r\n",
+            "Origin: https://idx.example.ts.net\r\n",
+            "",
+        ] {
+            let (status, body) = request_with(&url, "POST", "x", own);
+            assert_eq!(status, 200, "{own}{body}");
+        }
+        assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 3);
+        drop(handle);
+    }
+
+    #[test]
+    fn an_origin_that_matches_the_host_header_is_the_page_itself() {
+        let request = |origin: &str| Request {
+            method: "POST".to_string(),
+            path: "/login/x".to_string(),
+            headers: vec![
+                ("host".to_string(), "vm.tail.ts.net:8443".to_string()),
+                ("origin".to_string(), origin.to_string()),
+            ],
+            body: String::new(),
+        };
+        assert!(request("https://VM.tail.ts.net:8443").is_same_origin(None));
+        assert!(!request("https://vm.tail.ts.net").is_same_origin(None));
+    }
+
+    #[test]
+    fn listen_addresses_and_public_urls_are_checked_before_use() {
+        let listen = |raw: &str| parse_listen(raw, 7878).map(|addr| addr.to_string());
+        assert_eq!(listen("0.0.0.0:9000").unwrap(), "0.0.0.0:9000");
+        assert_eq!(listen("100.64.0.7").unwrap(), "100.64.0.7:7878");
+        assert_eq!(listen("[::1]:9000").unwrap(), "[::1]:9000");
+        assert_eq!(listen("::").unwrap(), "[::]:7878");
+        assert!(listen("not an address").is_err());
+
+        let url = |raw: &str| PublicUrl::parse(raw).map(|url| url.as_str().to_string());
+        assert_eq!(
+            url(" https://idx.example.com/ ").unwrap(),
+            "https://idx.example.com"
+        );
+        assert_eq!(
+            PublicUrl::parse("http://10.0.0.5:7878/idx")
+                .unwrap()
+                .authority(),
+            "10.0.0.5:7878"
+        );
+        for bad in [
+            "idx.example.com",
+            "https://",
+            "https://a.example/?x=1",
+            "https://a.example/#f",
+            "https://a.example/\"><script>",
+        ] {
+            assert!(url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_page_gets_its_own_unguessable_secret() {
+        let (first, second) = (random_secret().unwrap(), random_secret().unwrap());
+        assert_eq!(first.len(), SECRET_BYTES * 2);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(first, second);
     }
 }

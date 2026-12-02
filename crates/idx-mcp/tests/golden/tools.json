@@ -1,5 +1,9 @@
 [
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Bandarmology for one or more IDX tickers from the broker summary: for the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral (within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose gross figures overstate their direction. `method` names the rules applied. With `investor` foreign or domestic, shares are of that side's own buying (`buy_value`) and selling (`sell_value`); that needs `board` all.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -73,9 +77,14 @@
       ],
       "type": "object"
     },
-    "name": "analyze_bandar"
+    "name": "analyze_bandar",
+    "title": "Bandar (broker accumulation) analysis"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Analyses that fail are listed under `errors`; the call fails only if every analysis fails.",
     "inputSchema": {
       "$defs": {
@@ -111,9 +120,14 @@
       ],
       "type": "object"
     },
-    "name": "analyze_stock"
+    "name": "analyze_stock",
+    "title": "Stock analysis"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Compare fundamental reports (growth, valuation, risk) across IDX tickers. Tickers that fail are listed under `failures`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -131,9 +145,14 @@
       ],
       "type": "object"
     },
-    "name": "compare_stocks"
+    "name": "compare_stocks",
+    "title": "Compare stocks"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots over a session or date range, each with lots (1 lot = 100 shares), value and average price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs `board` all). `rounded` = true means figures of a million and more carry one decimal of precision.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -193,9 +212,14 @@
       ],
       "type": "object"
     },
-    "name": "get_broker_summary"
+    "name": "get_broker_summary",
+    "title": "Broker summary"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news). Sections that fail are listed under `errors`; the call fails only if every section fails.",
     "inputSchema": {
       "$defs": {
@@ -233,9 +257,14 @@
       ],
       "type": "object"
     },
-    "name": "get_company"
+    "name": "get_company",
+    "title": "Company profile and financials"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Corporate actions of one IDX stock from the user's own Stockbit session, newest first: `kind` (dividend, stock-dividend, bonus, rights, warrant, split, reverse-split, meeting, expose, ipo, tender), `date` (the cum date for dividends, bonuses, rights and splits, i.e. the last day to buy and be entitled, or the ex date when `cum_date` is absent; else the event's first day), `ex_date`, `record_date`, `pay_date`, and per kind `cash_per_share` (IDR, may have decimals; in `currency`, an ISO code, when that is present), `ratio` {old, new} (1:5 split = 1 share becomes 5; 655:104 rights = 104 rights per 655 held), `factor` (price adjustment), `price` (rights, warrant exercise, tender or IPO price, IDR), `period` and `exercise` {start, end}, `shares`, `percentage_bps`, `time`, `venue`. Absent fields are omitted. One Stockbit request per kind (about 1 s each on a cold cache, then cached 6 hours). AUTHERROR means there is no session: call stockbit_status, then stockbit_login.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -271,9 +300,14 @@
       ],
       "type": "object"
     },
-    "name": "get_corporate_actions"
+    "name": "get_corporate_actions",
+    "title": "Corporate actions"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Corporate actions across IDX from the user's own Stockbit session, oldest first, dated from `from` to `to` (default today and the next 30 days), plus rights trading, tender offers and IPO offers still open in that range (their `period` overlaps it, though `date` may be earlier): upcoming cum dates, meetings, exposes, rights, warrants, IPOs and tender offers, and the past year. Each item has the same fields as get_corporate_actions, with `symbol`. One Stockbit request per kind (about 1 s each on a cold cache, then cached 6 hours); pass `kinds` to ask for less. AUTHERROR means there is no session: call stockbit_status, then stockbit_login.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -318,9 +352,14 @@
       },
       "type": "object"
     },
-    "name": "get_corporate_calendar"
+    "name": "get_corporate_calendar",
+    "title": "Corporate calendar"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Foreign investors' buying and selling of one IDX ticker, session by session (oldest first), with range totals; end of day. With `source` \"ipot\" (default): `foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, `value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and `non_regular_bps` are null, and `rounded` = true means one decimal of precision. With \"idx\": exact foreign share counts on the regular board, values estimated at the session's average price, the close, `change_bps` and `non_regular_bps`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -370,9 +409,14 @@
       ],
       "type": "object"
     },
-    "name": "get_foreign_flow"
+    "name": "get_foreign_flow",
+    "title": "Foreign flow"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the latest IDX session (a holiday, or Stockbit lagging), as in get_quotes. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -397,9 +441,14 @@
       ],
       "type": "object"
     },
-    "name": "get_intraday"
+    "name": "get_intraday",
+    "title": "Intraday prices"
   },
   {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Every IDX holding (above 1%) of one investor, matched by name.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -414,9 +463,14 @@
       ],
       "type": "object"
     },
-    "name": "get_investor_holdings"
+    "name": "get_investor_holdings",
+    "title": "Holdings of an investor"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Order book of one IDX stock from the user's own Stockbit session: `bids` and `offers` (best price first) of {price, shares, orders}, the session's OHLC, volume (shares), value and frequency, and foreign buy/sell/net in IDR (null while Stockbit marks them not current, as during trading; get_foreign_flow has them per session). `market_status` is Stockbit's state, verbatim: STATE_NAME_SESSION_1 or _2 is trading; in any other state the book is as the market left it. AUTHERROR means there is no session: call stockbit_status, then stockbit_login for a URL the user can open.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -441,9 +495,14 @@
       ],
       "type": "object"
     },
-    "name": "get_orderbook"
+    "name": "get_orderbook",
+    "title": "Order book"
   },
   {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Holder changes (new, exited, increased, decreased) between two KSEI release dates, optionally for one ticker. Rows come largest change first, one page at a time: `summary` covers all of them (counts by type, tickers with the most changes), and `next_offset` is the `offset` for the next page, or null after the last.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -491,9 +550,14 @@
       ],
       "type": "object"
     },
-    "name": "get_ownership_changes"
+    "name": "get_ownership_changes",
+    "title": "Ownership changes between releases"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "OHLCV price history for one IDX ticker.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -533,9 +597,14 @@
       ],
       "type": "object"
     },
-    "name": "get_price_history"
+    "name": "get_price_history",
+    "title": "Price history"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the latest IDX session, so the price is not that session's close: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -553,9 +622,14 @@
       ],
       "type": "object"
     },
-    "name": "get_quotes"
+    "name": "get_quotes",
+    "title": "Quotes"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Reported changes in insiders' and major holders' stakes in IDX stocks, from the user's own Stockbit session, newest first: IDX insider disclosures (directors, commissioners and other insiders, any size, with the trade price) and KSEI changes of holders at 5% and above (price estimated: `price_estimated`). One stock's, or the market's without `symbol`. Shares are exact and signed (`shares_change` < 0 is a sale); percentages are basis points as Stockbit rounds them, so a small insider can read 0. `more` is true when rows remain past `pages`; `incomplete`, when present, says a later page failed and the rows are those read before it (retry later for the rest). These are filings, not signals: many insiders buying at one price on one day is usually a share plan, and rows appear days after the change. AUTHERROR means there is no session: call stockbit_status, then stockbit_login.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -623,9 +697,14 @@
       },
       "type": "object"
     },
-    "name": "get_shareholder_movements"
+    "name": "get_shareholder_movements",
+    "title": "Shareholder movements"
   },
   {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Shareholders above 1% of an IDX ticker from the latest KSEI release, with concentration metrics (top1, top3, HHI, free float).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -640,18 +719,30 @@
       ],
       "type": "object"
     },
-    "name": "get_shareholders"
+    "name": "get_shareholders",
+    "title": "Shareholders of a ticker"
   },
   {
-    "description": "Ownership database status: whether it has data, and the imported KSEI release dates.",
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Ownership database status, read locally: whether it has data, the imported KSEI release dates, `latest_age_days` (days since the latest release's as-of date) and `newer_release_expected` (true once that is over 35 days, since KSEI publishes monthly). `next`, when present, is what to do about an empty or aging database.",
     "inputSchema": {
       "properties": {},
       "type": "object"
     },
-    "name": "ownership_status"
+    "name": "ownership_status",
+    "title": "Ownership database status"
   },
   {
-    "description": "Download or refresh the KSEI ownership snapshot (several MB) into the local database.",
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Bring the local ownership database up to the published KSEI snapshot. It reads a small manifest first and downloads the snapshot (several MB, checksum verified) only when that is newer, so calling it again is a quick no-op. `action` says what happened (installed, updated, refreshed, no_change, or skipped_newer and skipped_diverged for a local database it left alone) and `reason` why.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -663,9 +754,14 @@
       },
       "type": "object"
     },
-    "name": "ownership_sync"
+    "name": "ownership_sync",
+    "title": "Update the ownership database"
   },
   {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
     "description": "Run a stock screen (top/worst performers, high dividend, low P/E, 52-week highs/lows, high volume, large cap). Rows carry `as_of` and, for the IDX region, `behind_session` as in get_quotes.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -710,9 +806,14 @@
       },
       "type": "object"
     },
-    "name": "screen_stocks"
+    "name": "screen_stocks",
+    "title": "Stock screener"
   },
   {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Search investor names in the KSEI ownership database.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -737,10 +838,17 @@
       ],
       "type": "object"
     },
-    "name": "search_investors"
+    "name": "search_investors",
+    "title": "Search investors"
   },
   {
-    "description": "Start a Stockbit sign-in and return at once; this call does not wait for it. With method auto (the default), idx-mcp opens a browser window on Stockbit's own sign-in page when its machine has a display and is not reached over SSH (`method: \"browser\"` in the answer): the user signs in there and the window closes by itself. Otherwise it serves a page on 127.0.0.1 (`method: \"page\"`, with `url` and an `ssh -L` `forward` for a browser on another machine) that takes stockbit.com's session cookie from the user's own browser. Never ask the user for their password, and never type it. Then poll stockbit_status until `sign_in.state` is signed_in or failed. A session that already works answers state signed_in without opening anything; a second call while one is waiting returns it again (`already_open`).",
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Start a Stockbit sign-in and return at once; this call does not wait for it. With method auto (the default), idx-mcp opens a browser window on Stockbit's own sign-in page when its machine has a display and is not reached over SSH (`method: \"browser\"` in the answer): the user signs in there and the window closes by itself. Otherwise it serves a sign-in page (`method: \"page\"`) that takes stockbit.com's session cookie from the user's own browser, and answers its `url`: the operator's public address when one is configured, else 127.0.0.1 with an `ssh -L` `forward` for a browser on another machine. The page waits `expires_in_secs` (15 minutes). Never ask the user for their password, and never type it. Then poll stockbit_status until `sign_in.state` is signed_in or failed. A session that already works answers state signed_in without opening anything; a second call while one is waiting returns it again (`already_open`).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -756,14 +864,20 @@
       },
       "type": "object"
     },
-    "name": "stockbit_login"
+    "name": "stockbit_login",
+    "title": "Start a Stockbit sign-in"
   },
   {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Whether a Stockbit session is stored (or seeded by IDX_STOCKBIT_REFRESH_TOKEN) and when its tokens expire; never the tokens. Without one, get_orderbook fails and stockbit-provider quotes use Stockbit's delayed public page; the user adds one with stockbit_login, or `idx stockbit login` in a terminal. After stockbit_login, `sign_in.state` says whether that sign-in is waiting, signed_in or failed (with `sign_in.error`). While it waits, `sign_in.warning` is the latest problem it hit, such as Stockbit refusing the session the user signed in with: pass it on, since the user may need to sign in again.",
     "inputSchema": {
       "properties": {},
       "type": "object"
     },
-    "name": "stockbit_status"
+    "name": "stockbit_status",
+    "title": "Stockbit session status"
   }
 ]

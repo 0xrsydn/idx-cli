@@ -30,6 +30,7 @@ directories = "5"
 chrono.workspace = true
 thiserror = "2"
 fastrand = "2"
+getrandom = "0.4"
 # Decodes a Stockbit session JWT's expiry (`exp`); never verifies or signs.
 base64 = "0.22"
 rusqlite = { workspace = true, optional = true }

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use chrono::{NaiveDate, Utc};
 use idx_core::analysis::BandarQuery;
 use idx_core::analysis::bandar::{BandarReport, DEFAULT_TOP};
 use idx_core::analysis::fundamental::FundamentalReport;
@@ -16,7 +17,7 @@ use idx_core::corporate::types::{ActionKind, CalendarRange};
 use idx_core::error::IdxError;
 use idx_core::financial::{EarningsFilter, StatementFilter};
 use idx_core::flow::types::FlowRange;
-use idx_core::investor::{HolderSource, Investor};
+use idx_core::investor::{HolderSource, Investor, OwnershipStatus};
 use idx_core::market::{ScreenFilter, ScreenQuery, ScreenRegion};
 use idx_core::movements::types::MovementQuery;
 use idx_core::ownership::types::ChangeRow;
@@ -57,10 +58,67 @@ const INSTRUCTIONS: &str = "Indonesian stock market (IDX) data. Market and finan
 tools fetch live data (cached on disk) and wrap it as {data, source, fetched_at, stale}; \
 stale=true means an expired cache entry was served. An answer (or error) may carry \
 `warnings`: what idx worked around, such as a refused Stockbit session that made history \
-fall back to yahoo, or the failure behind a stale entry; pass on any that need the user. Ownership tools read a local KSEI \
-database of holders above 1%: call ownership_status first to see which release dates \
-exist. Percentages ending in _bps are basis points (5494 = 54.94%). Errors carry a \
-stable code, e.g. SYMBOLNOTFOUND, RATELIMITED, INVALIDINPUT.";
+fall back to yahoo, or the failure behind a stale entry; pass on any that need the user. \
+An answer may also carry `next`: the step to take before answering the user. Ownership tools \
+read a local database of KSEI's monthly releases of holders above 1%: call ownership_status \
+first to see which release dates exist and how old the latest is, and state the release \
+date when you present ownership data.";
+const INSTRUCTIONS_SYNC_ALLOWED: &str = " When ownership_status says \
+`newer_release_expected`, or the user asks for the newest ownership data, call \
+ownership_sync before answering: it is quick and changes nothing when no newer release is \
+published.";
+const INSTRUCTIONS_SYNC_WITHHELD: &str = " This server cannot update that database: when \
+ownership_status says `newer_release_expected`, tell the user the data may be a release \
+behind and that `idx ownership sync` refreshes it.";
+const INSTRUCTIONS_TAIL: &str = " Some tools need a Stockbit session and answer \
+AUTHERROR without one: call stockbit_status, then stockbit_login, and hand the user the URL \
+it returns; never ask for a password or a cookie. Percentages ending in _bps are basis \
+points (5494 = 54.94%). Errors carry a stable code, e.g. SYMBOLNOTFOUND, RATELIMITED, \
+INVALIDINPUT.";
+
+fn instructions(allow_sync: bool) -> String {
+    let sync = match allow_sync {
+        true => INSTRUCTIONS_SYNC_ALLOWED,
+        false => INSTRUCTIONS_SYNC_WITHHELD,
+    };
+    format!("{INSTRUCTIONS}{sync}{INSTRUCTIONS_TAIL}")
+}
+
+fn ownership_freshness(
+    status: OwnershipStatus,
+    today: NaiveDate,
+    allow_sync: bool,
+) -> Result<Value, IdxError> {
+    let age = status.latest_age_days(today);
+    let expected = status.newer_release_expected(today);
+    let next = match (status.populated, expected, allow_sync) {
+        (false, _, true) => Some("The database is empty: call ownership_sync.".to_string()),
+        (false, _, false) => Some(
+            "The database is empty: ask the user to run `idx ownership sync`, or to restart \
+             idx-mcp with --allow-sync."
+                .to_string(),
+        ),
+        (true, true, true) => Some(format!(
+            "The latest release is {} days old and KSEI publishes one a month: call \
+             ownership_sync before answering. It changes nothing when no newer release is \
+             published.",
+            age.unwrap_or_default()
+        )),
+        (true, true, false) => Some(format!(
+            "The latest release is {} days old and KSEI publishes one a month: tell the user \
+             the data may be a release behind, and that `idx ownership sync` refreshes it.",
+            age.unwrap_or_default()
+        )),
+        (true, false, _) => None,
+    };
+    let mut value = to_json(status)?;
+    value["latest_age_days"] = json!(age);
+    value["newer_release_expected"] = json!(expected);
+    if let Some(next) = next {
+        value["next"] = json!(next);
+    }
+    Ok(value)
+}
 
 type ToolResult = Result<CallToolResult, ErrorData>;
 
@@ -122,6 +180,8 @@ impl IdxServer {
 #[tool_router]
 impl IdxServer {
     #[tool(
+        title = "Quotes",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Latest quotes (price, change, volume, 52-week range, market cap) \
 for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true \
 when that is before the latest IDX session, so the price is not that session's close: the \
@@ -144,6 +204,8 @@ minutes."
     }
 
     #[tool(
+        title = "Intraday prices",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Today's session of one IDX stock or index from Stockbit's public page \
 (no login), whichever provider the server uses: `quote` (price, change, volume, \
 `market_status`, `bid`/`offer` only while the market is open, `session_note`) and \
@@ -166,6 +228,8 @@ UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry
     }
 
     #[tool(
+        title = "Order book",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Order book of one IDX stock from the user's own Stockbit session: \
 `bids` and `offers` (best price first) of {price, shares, orders}, the session's OHLC, \
 volume (shares), value and frequency, and foreign buy/sell/net in IDR (null while Stockbit \
@@ -188,26 +252,38 @@ the user can open."
         .await
     }
 
-    #[tool(description = "Whether a Stockbit session is stored (or seeded by \
+    #[tool(
+        title = "Stockbit session status",
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Whether a Stockbit session is stored (or seeded by \
 IDX_STOCKBIT_REFRESH_TOKEN) and when its tokens expire; never the tokens. Without one, \
 get_orderbook fails and stockbit-provider quotes use Stockbit's delayed public page; the \
 user adds one with stockbit_login, or `idx stockbit login` in a terminal. After \
 stockbit_login, `sign_in.state` says whether that sign-in is waiting, signed_in or failed \
 (with `sign_in.error`). While it waits, `sign_in.warning` is the latest problem it hit, such \
 as Stockbit refusing the session the user signed in with: pass it on, since the user may need \
-to sign in again.")]
+to sign in again."
+    )]
     async fn stockbit_status(&self) -> ToolResult {
         blocking(login_status).await
     }
 
     #[tool(
+        title = "Start a Stockbit sign-in",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
         description = "Start a Stockbit sign-in and return at once; this call does not wait \
 for it. With method auto (the default), idx-mcp opens a browser window on Stockbit's own \
 sign-in page when its machine has a display and is not reached over SSH (`method: \
 \"browser\"` in the answer): the user signs in there and the window closes by itself. \
-Otherwise it serves a page on 127.0.0.1 (`method: \"page\"`, with `url` and an `ssh -L` \
-`forward` for a browser on another machine) that takes stockbit.com's session cookie from the \
-user's own browser. Never ask the user for their password, and never type it. Then poll \
+Otherwise it serves a sign-in page (`method: \"page\"`) that takes stockbit.com's session \
+cookie from the user's own browser, and answers its `url`: the operator's public address when \
+one is configured, else 127.0.0.1 with an `ssh -L` `forward` for a browser on another machine. \
+The page waits `expires_in_secs` (15 minutes). Never ask the user for their password, and never type it. Then poll \
 stockbit_status until `sign_in.state` is signed_in or failed. A session that already works \
 answers state signed_in without opening anything; a second call while one is waiting returns \
 it again (`already_open`)."
@@ -217,7 +293,11 @@ it again (`already_open`)."
         blocking(move || start_login(method)).await
     }
 
-    #[tool(description = "OHLCV price history for one IDX ticker.")]
+    #[tool(
+        title = "Price history",
+        annotations(read_only_hint = true, open_world_hint = true),
+        description = "OHLCV price history for one IDX ticker."
+    )]
     async fn get_price_history(&self, params: Parameters<HistoryParams>) -> ToolResult {
         let HistoryParams {
             symbol,
@@ -235,6 +315,8 @@ it again (`already_open`)."
     }
 
     #[tool(
+        title = "Stock screener",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Run a stock screen (top/worst performers, high dividend, low P/E, \
 52-week highs/lows, high volume, large cap). Rows carry `as_of` and, for the IDX region, \
 `behind_session` as in get_quotes."
@@ -260,6 +342,8 @@ it again (`already_open`)."
     }
 
     #[tool(
+        title = "Broker summary",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers \
 by lots over a session or date range, each with lots (1 lot = 100 shares), value and average \
 price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can \
@@ -292,6 +376,8 @@ precision."
     }
 
     #[tool(
+        title = "Bandar (broker accumulation) analysis",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Bandarmology for one or more IDX tickers from the broker summary: for \
 the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value \
 traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral \
@@ -334,6 +420,8 @@ foreign or domestic, shares are of that side's own buying (`buy_value`) and sell
     }
 
     #[tool(
+        title = "Foreign flow",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Foreign investors' buying and selling of one IDX ticker, session by \
 session (oldest first), with range totals; end of day. With `source` \"ipot\" (default): \
 `foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, \
@@ -360,6 +448,8 @@ average price, the close, `change_bps` and `non_regular_bps`."
     }
 
     #[tool(
+        title = "Corporate actions",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Corporate actions of one IDX stock from the user's own Stockbit \
 session, newest first: `kind` (dividend, stock-dividend, bonus, rights, warrant, split, \
 reverse-split, meeting, expose, ipo, tender), `date` (the cum date for dividends, bonuses, \
@@ -386,6 +476,8 @@ fields are omitted. One Stockbit request per kind (about 1 s each on a cold cach
     }
 
     #[tool(
+        title = "Corporate calendar",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Corporate actions across IDX from the user's own Stockbit session, \
 oldest first, dated from `from` to `to` (default today and the next 30 days), plus rights \
 trading, tender offers and IPO offers still open in that range (their `period` overlaps it, \
@@ -411,6 +503,8 @@ AUTHERROR means there is no session: call stockbit_status, then stockbit_login."
     }
 
     #[tool(
+        title = "Shareholder movements",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Reported changes in insiders' and major holders' stakes in IDX stocks, \
 from the user's own Stockbit session, newest first: IDX insider disclosures (directors, \
 commissioners and other insiders, any size, with the trade price) and KSEI changes of holders \
@@ -448,6 +542,8 @@ session: call stockbit_status, then stockbit_login."
     }
 
     #[tool(
+        title = "Company profile and financials",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Company data for one IDX ticker: profile, financial statements, \
 earnings, analyst sentiment, insights, and news. News items carry `relevance`: \
 `company` (about this ticker) first, then `market` (general market news). Sections \
@@ -493,6 +589,8 @@ that fail are listed under `errors`; the call fails only if every section fails.
     }
 
     #[tool(
+        title = "Stock analysis",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Analyze one IDX ticker: technical signals (trend, RSI, MACD, \
 moving averages) and fundamental growth, valuation, and risk ratings. Analyses that fail \
 are listed under `errors`; the call fails only if every analysis fails."
@@ -528,6 +626,8 @@ are listed under `errors`; the call fails only if every analysis fails."
     }
 
     #[tool(
+        title = "Compare stocks",
+        annotations(read_only_hint = true, open_world_hint = true),
         description = "Compare fundamental reports (growth, valuation, risk) across IDX \
 tickers. Tickers that fail are listed under `failures`."
     )]
@@ -545,6 +645,8 @@ tickers. Tickers that fail are listed under `failures`."
     }
 
     #[tool(
+        title = "Shareholders of a ticker",
+        annotations(read_only_hint = true, open_world_hint = false),
         description = "Shareholders above 1% of an IDX ticker from the latest KSEI release, \
 with concentration metrics (top1, top3, HHI, free float)."
     )]
@@ -554,13 +656,21 @@ with concentration metrics (top1, top3, HHI, free float)."
             .await
     }
 
-    #[tool(description = "Every IDX holding (above 1%) of one investor, matched by name.")]
+    #[tool(
+        title = "Holdings of an investor",
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Every IDX holding (above 1%) of one investor, matched by name."
+    )]
     async fn get_investor_holdings(&self, params: Parameters<EntityParams>) -> ToolResult {
         let EntityParams { entity } = params.0;
         self.local(move |investor| investor.entity(&entity)).await
     }
 
-    #[tool(description = "Search investor names in the KSEI ownership database.")]
+    #[tool(
+        title = "Search investors",
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Search investor names in the KSEI ownership database."
+    )]
     async fn search_investors(&self, params: Parameters<SearchParams>) -> ToolResult {
         let SearchParams { query, limit } = params.0;
         self.local(move |investor| {
@@ -572,6 +682,8 @@ with concentration metrics (top1, top3, HHI, free float)."
     }
 
     #[tool(
+        title = "Ownership changes between releases",
+        annotations(read_only_hint = true, open_world_hint = false),
         description = "Holder changes (new, exited, increased, decreased) between two KSEI \
 release dates, optionally for one ticker. Rows come largest change first, one page at a time: \
 `summary` covers all of them (counts by type, tickers with the most changes), and \
@@ -621,22 +733,39 @@ release dates, optionally for one ticker. Rows come largest change first, one pa
     }
 
     #[tool(
-        description = "Ownership database status: whether it has data, and the imported \
-KSEI release dates."
+        title = "Ownership database status",
+        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Ownership database status, read locally: whether it has data, the \
+imported KSEI release dates, `latest_age_days` (days since the latest release's as-of date) \
+and `newer_release_expected` (true once that is over 35 days, since KSEI publishes monthly). \
+`next`, when present, is what to do about an empty or aging database."
     )]
     async fn ownership_status(&self) -> ToolResult {
         let investor = Investor::new(&self.config);
-        blocking(move || investor.status()).await
+        let allow_sync = self.allow_sync;
+        blocking(move || {
+            ownership_freshness(investor.status()?, Utc::now().date_naive(), allow_sync)
+        })
+        .await
     }
 
     #[tool(
-        description = "Download or refresh the KSEI ownership snapshot (several MB) into \
-the local database."
+        title = "Update the ownership database",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "Bring the local ownership database up to the published KSEI \
+snapshot. It reads a small manifest first and downloads the snapshot (several MB, checksum \
+verified) only when that is newer, so calling it again is a quick no-op. `action` says \
+what happened (installed, updated, refreshed, no_change, or skipped_newer and skipped_diverged \
+for a local database it left alone) and `reason` why."
     )]
     async fn ownership_sync(&self, params: Parameters<SyncParams>) -> ToolResult {
         let SyncParams { force } = params.0;
         let investor = Investor::new(&self.config);
-        // idx-core's database lock keeps the swap away from open readers.
         blocking(move || investor.sync(None, force)).await
     }
 }
@@ -646,7 +775,7 @@ impl ServerHandler for IdxServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("idx-mcp", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+            .with_instructions(instructions(self.allow_sync))
     }
 }
 
@@ -706,7 +835,7 @@ fn start_login(method: Option<LoginMethod>) -> Result<Value, IdxError> {
             Some(LoginMethod::Page) => signin::Method::Page,
         },
         port: None,
-        // The server cannot tell whether the user sits at this machine.
+        page: signin::PageSettings::load()?,
         open_page: false,
     };
     let progress = signin::start_background(&options)?;
@@ -719,11 +848,18 @@ fn start_login(method: Option<LoginMethod>) -> Result<Value, IdxError> {
              idx-mcp. Ask the user to sign in there; never ask for their password. Then poll \
              stockbit_status until sign_in.state is signed_in or failed."
         }
+        (_, signin::Started::Page { forward: None, .. }) => {
+            "Give the user the URL as it is: it opens from their own browser. In a browser \
+             signed in to stockbit.com, they follow the page's two steps; never ask for their \
+             password or the cookie. Then poll stockbit_status until sign_in.state is signed_in \
+             or failed; the page closes when expires_in_secs runs out."
+        }
         _ => {
-            "Give the user the URL (with `forward` when their browser is on another machine). \
-             With stockbit.com open and signed in, they click the page's bookmarklet; never ask \
-             for their password. Then poll stockbit_status until sign_in.state is signed_in or \
-             failed."
+            "Give the user the URL, and `forward` when their browser is on another machine: the \
+             page is on idx-mcp's machine, so they run that command first. In a browser signed \
+             in to stockbit.com, they follow the page's two steps; never ask for their password \
+             or the cookie. Then poll stockbit_status until sign_in.state is signed_in or \
+             failed; the page closes when expires_in_secs runs out."
         }
     };
     let mut value = to_json(progress)?;
@@ -901,4 +1037,78 @@ fn error_body(err: &IdxError) -> Map<String, Value> {
     body.insert("code".into(), json!(err.code().to_string()));
     body.insert("message".into(), json!(err.to_string()));
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(latest: Option<&str>) -> OwnershipStatus {
+        OwnershipStatus {
+            db_path: "ownership.db".to_string(),
+            populated: latest.is_some(),
+            latest_as_of_date: latest.map(|date| date.parse().unwrap()),
+            releases: Vec::new(),
+        }
+    }
+
+    fn freshness(latest: Option<&str>, today: &str, allow_sync: bool) -> Value {
+        ownership_freshness(status(latest), today.parse().unwrap(), allow_sync).unwrap()
+    }
+
+    #[test]
+    fn a_release_within_its_month_needs_no_next_step() {
+        let current = freshness(Some("2026-10-30"), "2026-12-04", true);
+        assert_eq!(current["latest_age_days"], 35);
+        assert_eq!(current["newer_release_expected"], false);
+        assert!(current.get("next").is_none(), "{current}");
+    }
+
+    #[test]
+    fn an_aging_release_names_the_step_this_server_allows() {
+        let allowed = freshness(Some("2026-10-30"), "2026-12-05", true);
+        assert_eq!(allowed["latest_age_days"], 36);
+        assert_eq!(allowed["newer_release_expected"], true);
+        let next = allowed["next"].as_str().unwrap();
+        assert!(
+            next.contains("36 days") && next.contains("call ownership_sync"),
+            "{next}"
+        );
+
+        let withheld = freshness(Some("2026-10-30"), "2026-12-05", false);
+        let next = withheld["next"].as_str().unwrap();
+        assert!(next.contains("idx ownership sync"), "{next}");
+        assert!(!next.contains("call ownership_sync"), "{next}");
+    }
+
+    #[test]
+    fn an_empty_database_has_no_age_and_says_how_to_fill_it() {
+        let empty = freshness(None, "2026-12-05", true);
+        assert!(empty["latest_age_days"].is_null(), "{empty}");
+        assert_eq!(empty["newer_release_expected"], false);
+        assert!(
+            empty["next"]
+                .as_str()
+                .unwrap()
+                .contains("call ownership_sync")
+        );
+        let withheld = freshness(None, "2026-12-05", false);
+        assert!(withheld["next"].as_str().unwrap().contains("--allow-sync"));
+    }
+
+    #[test]
+    fn instructions_only_name_the_sync_tool_when_it_is_served() {
+        assert!(instructions(true).contains(
+            "call \
+ownership_sync before answering"
+        ));
+        assert!(!instructions(false).contains("call ownership_sync"));
+        assert!(instructions(false).contains("idx ownership sync"));
+        for served in [true, false] {
+            assert!(
+                instructions(served).len() < 2000,
+                "clients cut long instructions short"
+            );
+        }
+    }
 }

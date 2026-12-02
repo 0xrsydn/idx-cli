@@ -515,6 +515,20 @@ pub struct OwnershipStatus {
     pub releases: Vec<OwnershipRelease>,
 }
 
+pub const NEWER_RELEASE_EXPECTED_AFTER_DAYS: i64 = 35;
+
+impl OwnershipStatus {
+    pub fn latest_age_days(&self, today: NaiveDate) -> Option<i64> {
+        self.latest_as_of_date
+            .map(|as_of| (today - as_of).num_days())
+    }
+
+    pub fn newer_release_expected(&self, today: NaiveDate) -> bool {
+        self.latest_age_days(today)
+            .is_some_and(|age| age > NEWER_RELEASE_EXPECTED_AFTER_DAYS)
+    }
+}
+
 fn lock_path(db_path: &Path) -> PathBuf {
     let mut name = db_path.as_os_str().to_os_string();
     name.push(".lock");
@@ -925,5 +939,21 @@ mod lock_tests {
 
         assert!(err.to_string().contains("busy"), "{err}");
         let _ = std::fs::remove_file(super::lock_path(&db));
+    }
+
+    #[test]
+    fn a_newer_release_is_expected_only_past_the_monthly_cadence() {
+        let status = |latest: Option<&str>| super::OwnershipStatus {
+            db_path: String::new(),
+            populated: latest.is_some(),
+            latest_as_of_date: latest.map(|date| date.parse().unwrap()),
+            releases: Vec::new(),
+        };
+        let today: chrono::NaiveDate = "2026-12-05".parse().unwrap();
+        assert_eq!(status(Some("2026-11-30")).latest_age_days(today), Some(5));
+        assert!(!status(Some("2026-10-31")).newer_release_expected(today));
+        assert!(status(Some("2026-10-30")).newer_release_expected(today));
+        assert_eq!(status(None).latest_age_days(today), None);
+        assert!(!status(None).newer_release_expected(today));
     }
 }
