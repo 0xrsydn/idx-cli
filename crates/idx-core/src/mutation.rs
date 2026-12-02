@@ -44,6 +44,18 @@ pub(crate) fn apply(original: &str, edits: &[Edit]) -> String {
     })
 }
 
+pub(crate) fn corrupt(bytes: &[u8], writes: &[(Index, u8)], cut: Option<Index>) -> Vec<u8> {
+    let mut corrupted = bytes.to_vec();
+    for (at, byte) in writes.iter().filter(|_| !bytes.is_empty()) {
+        let position = at.index(corrupted.len());
+        corrupted[position] = *byte;
+    }
+    if let Some(cut) = cut {
+        corrupted.truncate(cut.index(corrupted.len() + 1));
+    }
+    corrupted
+}
+
 fn floor_boundary(text: &str, mut position: usize) -> usize {
     position = position.min(text.len());
     while !text.is_char_boundary(position) {
