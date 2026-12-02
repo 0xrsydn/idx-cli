@@ -904,6 +904,75 @@ mod tests {
             }
         }
 
+        #[test]
+        fn threads_sharing_a_session_never_spend_a_refresh_token_twice() {
+            use std::sync::Mutex;
+            use std::sync::atomic::AtomicI64;
+
+            for round in 0..20 {
+                let dir = TempDir::new(&format!("threads-{round}"));
+                let stockbit = Mutex::new(Stockbit {
+                    generation: 0,
+                    issued_at: NOW,
+                    now: NOW,
+                    down: false,
+                    spent_tokens_seen: 0,
+                });
+                let signed_in = {
+                    let stockbit = stockbit.lock().unwrap();
+                    Session {
+                        access: stockbit.access(),
+                        refresh: stockbit.refresh(),
+                    }
+                };
+                SessionStore::at(dir.0.clone(), Session::default())
+                    .save(&signed_in)
+                    .unwrap();
+                let clock = AtomicI64::new(NOW);
+                let refresher = |presented: &str| {
+                    let mut stockbit = stockbit.lock().unwrap();
+                    stockbit.now = stockbit.now.max(clock.load(Ordering::SeqCst));
+                    stockbit.rotate(presented)
+                };
+
+                std::thread::scope(|scope| {
+                    for _ in 0..3 {
+                        let (dir, clock, refresher) = (&dir, &clock, &refresher);
+                        scope.spawn(move || {
+                            let process = SessionStore::at(dir.0.clone(), Session::default());
+                            for _ in 0..15 {
+                                let now = clock.fetch_add(DAY / 2, Ordering::SeqCst) + DAY / 2;
+                                let access = process
+                                    .access(refresher, now)
+                                    .expect("a reachable Stockbit and a live session give a token");
+                                assert!(
+                                    token_expiry(&access).is_some_and(|exp| now < exp),
+                                    "an expired access token was handed out"
+                                );
+                            }
+                        });
+                    }
+                });
+
+                let stockbit = stockbit.lock().unwrap();
+                assert_eq!(
+                    stockbit.spent_tokens_seen, 0,
+                    "round {round}: a spent refresh token was presented"
+                );
+                assert!(
+                    stockbit.generation > 0,
+                    "round {round}: the access tokens expired, so some thread refreshed"
+                );
+                assert_eq!(
+                    SessionStore::at(dir.0.clone(), Session::default())
+                        .load()
+                        .refresh,
+                    stockbit.refresh(),
+                    "round {round}: the file holds the one refresh token Stockbit still accepts"
+                );
+            }
+        }
+
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(96))]
 
