@@ -1353,6 +1353,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn every_state_a_crashed_sync_leaves_ends_with_a_database_and_no_backup() {
+        use std::fs;
+
+        use super::{
+            build_backup_path, build_temp_path, install_snapshot_file, recover_interrupted_install,
+            sidecar_path,
+        };
+
+        let (old, backed_up, new) = (
+            b"old database".as_slice(),
+            b"backed-up database".as_slice(),
+            b"new database".as_slice(),
+        );
+        for database_present in [false, true] {
+            for backup_present in [false, true] {
+                for sidecars_present in [false, true] {
+                    let state = format!(
+                        "database {database_present}, backup {backup_present}, sidecars {sidecars_present}"
+                    );
+                    let dir = std::env::temp_dir().join(format!("idx-crash-{}", fastrand::u64(..)));
+                    fs::create_dir_all(&dir).unwrap();
+                    let db = dir.join("ownership.db");
+                    let backup = build_backup_path(&db);
+                    if database_present {
+                        fs::write(&db, old).unwrap();
+                    }
+                    if backup_present {
+                        fs::write(&backup, backed_up).unwrap();
+                    }
+                    if sidecars_present {
+                        for suffix in ["-wal", "-shm"] {
+                            fs::write(sidecar_path(&db, suffix), b"stale").unwrap();
+                        }
+                    }
+
+                    recover_interrupted_install(&db).unwrap();
+                    assert!(!backup.exists(), "{state}: the backup is resolved");
+                    let expected = match (database_present, backup_present) {
+                        (true, _) => Some(old),
+                        (false, true) => Some(backed_up),
+                        (false, false) => None,
+                    };
+                    assert_eq!(
+                        fs::read(&db).ok().as_deref(),
+                        expected,
+                        "{state}: recovery keeps the old database or restores it, never neither"
+                    );
+
+                    let temp = build_temp_path(&db);
+                    fs::write(&temp, new).unwrap();
+                    install_snapshot_file(&temp, &db).unwrap();
+                    assert_eq!(
+                        fs::read(&db).unwrap(),
+                        new,
+                        "{state}: the new database is installed"
+                    );
+                    assert!(!temp.exists(), "{state}: the download is moved, not copied");
+                    for suffix in ["-wal", "-shm"] {
+                        assert!(
+                            !sidecar_path(&db, suffix).exists(),
+                            "{state}: no {suffix} outlives its database"
+                        );
+                    }
+
+                    let missing = dir.join(".never-downloaded.tmp");
+                    assert!(install_snapshot_file(&missing, &db).is_err());
+                    assert_eq!(
+                        fs::read(&db).unwrap(),
+                        new,
+                        "{state}: a failed install keeps what was there"
+                    );
+                    fs::remove_dir_all(&dir).unwrap();
+                }
+            }
+        }
+    }
+
     mod properties {
         use proptest::prelude::*;
 
