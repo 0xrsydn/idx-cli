@@ -421,7 +421,11 @@ fn parse_row_segments(texts: &[String]) -> KseiRawRow {
             continue;
         }
 
-        if row.investor_type.is_empty() && is_investor_type_marker(&candidate) {
+        let classification_before_locality =
+            !row.local_foreign.is_empty() && is_investor_classification(&candidate);
+        if row.investor_type.is_empty()
+            && (is_investor_type_marker(&candidate) || classification_before_locality)
+        {
             row.investor_type = remaining.pop().unwrap_or_default();
             continue;
         }
@@ -498,6 +502,12 @@ fn is_id_number_like(value: &str) -> bool {
 fn is_investor_type_marker(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty() && trimmed.len() <= 4 && trimmed.chars().all(|ch| ch.is_ascii_uppercase())
+}
+
+fn is_investor_classification(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.chars().next().is_some_and(char::is_uppercase)
+        && trimmed.chars().all(|ch| ch.is_alphabetic() || ch == ' ')
 }
 
 fn is_locality_marker(value: &str) -> bool {
@@ -706,6 +716,21 @@ mod tests {
     }
 
     #[test]
+    fn spaced_register_reads_the_classification_word_as_the_investor_type() {
+        let xml = include_str!("../../tests/fixtures/ksei_above1_spaced_stext_excerpt.xml");
+        let rows = parse_stext_xml(xml).expect("spaced register parses");
+        let holding = normalize_ksei_row(&rows[0]).expect("spaced row normalizes");
+        assert_eq!(
+            holding.investor_type.map(|code| code.0),
+            Some("CORPORATE".to_string()),
+            "stored as the XLSX register stores it"
+        );
+        assert_eq!(holding.nationality.as_deref(), Some("INDONESIA"));
+        assert_eq!(holding.domicile, None);
+        assert_eq!(holding.raw_investor_name, "PERSADA CAPITAL INVESTAMA");
+    }
+
+    #[test]
     fn classify_stext_xml_detects_supported_holder_register_schema() {
         let xml = include_str!("../../tests/fixtures/ksei_above1_stext_excerpt.xml");
         assert_eq!(classify_stext_xml(xml), OwnershipPdfSchema::HolderRegister);
@@ -857,5 +882,321 @@ mod tests {
                 other => other.to_string(),
             })
             .collect::<String>()
+    }
+
+    mod properties {
+        use chrono::NaiveDate;
+        use proptest::prelude::*;
+
+        use super::super::is_data_row;
+        use super::*;
+        use crate::mutation;
+        use crate::ownership::types::{InvestorTypeCode, KseiHoldingDraft, Locality};
+
+        const FIXTURES: &[&str] = &[
+            include_str!("../../tests/fixtures/ksei_above1_stext_excerpt.xml"),
+            include_str!("../../tests/fixtures/ksei_above1_spaced_stext_excerpt.xml"),
+            include_str!("../../tests/fixtures/ksei_above1_stext_excerpt_prev.xml"),
+            include_str!("../../tests/fixtures/ksei_above5_stext_excerpt.xml"),
+        ];
+        const TOKENS: &[&str] = &[
+            "<page>",
+            "</page>",
+            "<line>",
+            "</line>",
+            "<line bbox=\"28.68 91.01 0 0\" text=\"27-Feb-2026 AADI\"></line>",
+            "<line bbox=\"NaN inf 0 0\" text=\"41,10\"></line>",
+            "bbox=\"",
+            "text=\"",
+            "\"",
+            "<",
+            ">",
+            "&amp;",
+            "&bogus;",
+            "&#0;",
+            "&#xD800;",
+            " ",
+            "41,10",
+            "100,01",
+            "3.200.142.830",
+            "99999999999999999999",
+            "30-Feb-2026",
+            "27-Feb-2026",
+            "D",
+            "Corporate",
+            "CP",
+            "-",
+        ];
+
+        fn rows_are_holdings_within_the_rules(xml: &str) -> Result<(), TestCaseError> {
+            let _ = classify_stext_xml(xml);
+            for row in parse_stext_xml(xml).iter().flatten() {
+                prop_assert!(
+                    is_data_row(row),
+                    "a row without date, code, investor or percentage: {:?}",
+                    row
+                );
+                if let Ok(holding) = normalize_ksei_row(row) {
+                    let broken = holding.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, holding);
+                }
+            }
+            Ok(())
+        }
+
+        fn grouped(count: i64) -> String {
+            let digits = count.to_string();
+            let mut out = String::new();
+            for (index, digit) in digits.chars().enumerate() {
+                if index > 0 && (digits.len() - index).is_multiple_of(3) {
+                    out.push('.');
+                }
+                out.push(digit);
+            }
+            out
+        }
+
+        #[derive(Debug, Clone)]
+        struct Holder {
+            date: NaiveDate,
+            code: &'static str,
+            code_in_own_line: bool,
+            issuer: &'static str,
+            investor: &'static str,
+            investor_type: Option<&'static str>,
+            locality: (&'static str, Locality),
+            geo: (Option<&'static str>, Option<&'static str>),
+            scripless: i64,
+            scrip: Option<i64>,
+            total: i64,
+            percentage_bps: i64,
+        }
+
+        impl Holder {
+            fn segments(&self) -> Vec<String> {
+                let date = self.date.format("%d-%b-%Y").to_string();
+                let mut segments = match self.code_in_own_line {
+                    true => vec![date, self.code.to_string()],
+                    false => vec![format!("{date} {}", self.code)],
+                };
+                segments.push(self.issuer.to_string());
+                segments.push(self.investor.to_string());
+                segments.extend(self.investor_type.map(str::to_string));
+                segments.push(self.locality.0.to_string());
+                segments.extend(self.geo.0.map(str::to_string));
+                segments.extend(self.geo.1.map(str::to_string));
+                segments.push(grouped(self.scripless));
+                segments.extend(self.scrip.map(grouped));
+                segments.push(grouped(self.total));
+                segments.push(format!(
+                    "{},{:02}",
+                    self.percentage_bps / 100,
+                    self.percentage_bps % 100
+                ));
+                segments
+            }
+
+            fn holding(&self) -> KseiHoldingDraft {
+                KseiHoldingDraft {
+                    ticker_code: self.code.to_string(),
+                    issuer_name: Some(self.issuer.to_string()),
+                    raw_investor_name: self.investor.to_string(),
+                    investor_type: self
+                        .investor_type
+                        .map(|code| InvestorTypeCode(code.to_uppercase())),
+                    locality: Some(self.locality.1),
+                    nationality: self.geo.0.map(str::to_string),
+                    domicile: self.geo.1.map(str::to_string),
+                    holdings_scripless: self.scripless,
+                    holdings_scrip: self.scrip.unwrap_or(0),
+                    total_shares: self.total,
+                    percentage_bps: self.percentage_bps,
+                    report_date: self.date,
+                }
+            }
+        }
+
+        fn holder() -> impl Strategy<Value = Holder> {
+            let shares = 0..=100_000_000_000_000i64;
+            (
+                (
+                    (2000..2040i32, 1..=12u32, 1..=28u32).prop_map(|(year, month, day)| {
+                        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+                    }),
+                    prop::sample::select(vec!["AADI", "BBCA", "TRUE", "ZYRX", "BBRI"]),
+                    any::<bool>(),
+                    prop::sample::select(vec![
+                        "ADARO ANDALAN INDONESIA Tbk",
+                        "PT. BANK CENTRAL ASIA, Tbk.",
+                        "Unilever Indonesia Tbk",
+                    ]),
+                    prop::sample::select(vec![
+                        "PERSADA CAPITAL INVESTAMA",
+                        "IR. T. PERMADI RACHMAT",
+                        "BPJS KETENAGAKERJAAN - JHT",
+                        "UBS AG SINGAPORE S/A CLIENT 2",
+                        "PUBLIC",
+                    ]),
+                ),
+                (
+                    prop::sample::select(vec![
+                        None,
+                        Some("CP"),
+                        Some("ID"),
+                        Some("OT"),
+                        Some("Corporate"),
+                        Some("Individual"),
+                        Some("Private Bank"),
+                        Some("Financial Institutional"),
+                        Some("INSURANCE"),
+                    ]),
+                    prop::sample::select(vec![
+                        ("D", Locality::Local),
+                        ("L", Locality::Local),
+                        ("A", Locality::Foreign),
+                        ("F", Locality::Foreign),
+                    ]),
+                    prop::sample::select(vec![
+                        (Some("INDONESIA"), None),
+                        (Some("INDONESIAN"), Some("INDONESIA")),
+                        (Some("SINGAPORE"), Some("UNITED STATES")),
+                        (Some("Malaysia"), None),
+                        (None, None),
+                    ]),
+                    shares.clone(),
+                    proptest::option::of(shares.clone()),
+                    shares,
+                    0..=10_000i64,
+                ),
+            )
+                .prop_map(
+                    |(
+                        (date, code, code_in_own_line, issuer, investor),
+                        (investor_type, locality, geo, scripless, scrip, total, percentage_bps),
+                    )| Holder {
+                        date,
+                        code,
+                        code_in_own_line,
+                        issuer,
+                        investor,
+                        investor_type,
+                        locality,
+                        geo,
+                        scripless,
+                        scrip,
+                        total,
+                        percentage_bps,
+                    },
+                )
+        }
+
+        fn register(
+            pages: &[Vec<Holder>],
+            spaced_header: bool,
+            shuffled_lines: &[usize],
+            kept_segments: &[bool],
+        ) -> String {
+            let header = [
+                "DATE",
+                "SHARE_CODE",
+                "ISSUER_NAME",
+                "INVESTOR_NAME",
+                "INVESTOR_CLASSIFICATION",
+                "LOCAL_FOREIGN",
+                "NATIONALITY",
+                "DOMICILE",
+                "HOLDINGS_SCRIPLESS",
+                "HOLDINGS_SCRIP",
+                "TOTAL_HOLDING_SHARES",
+                "PERCENTAGE",
+            ];
+            let mut xml = String::from(r#"<?xml version="1.0"?><document>"#);
+            for (index, page) in pages.iter().enumerate() {
+                let mut lines: Vec<(f32, f32, String)> = header
+                    .iter()
+                    .enumerate()
+                    .map(|(column, label)| {
+                        let label = match spaced_header {
+                            true => label.replace('_', " "),
+                            false => label.to_string(),
+                        };
+                        (30.0 + column as f32 * 60.0, 86.33, label)
+                    })
+                    .collect();
+                for (row, holder) in page.iter().enumerate() {
+                    let y = 91.01 + row as f32 * 5.0;
+                    lines.extend(
+                        holder
+                            .segments()
+                            .into_iter()
+                            .enumerate()
+                            .filter(|(column, _)| {
+                                kept_segments
+                                    .get(row * 16 + column)
+                                    .copied()
+                                    .unwrap_or(true)
+                            })
+                            .map(|(column, text)| (28.68 + column as f32 * 55.0, y, text)),
+                    );
+                }
+                for (from, to) in shuffled_lines.iter().enumerate() {
+                    let (from, to) = (from % lines.len(), to % lines.len());
+                    lines.swap(from, to);
+                }
+                let lines: Vec<(f32, f32, &str)> = lines
+                    .iter()
+                    .map(|(x, y, text)| (*x, *y, text.as_str()))
+                    .collect();
+                append_page(&mut xml, &format!("page{index}"), &lines);
+            }
+            xml.push_str("</document>");
+            xml
+        }
+
+        proptest! {
+            #[test]
+            fn any_text_is_holder_rows_or_an_error(text in "\\PC{0,400}") {
+                rows_are_holdings_within_the_rules(&text)?;
+            }
+
+            #[test]
+            fn a_mutated_register_is_holder_rows_or_an_error(
+                fixture in prop::sample::select(FIXTURES),
+                edits in mutation::edits(TOKENS),
+            ) {
+                rows_are_holdings_within_the_rules(&mutation::apply(fixture, &edits))?;
+            }
+
+            #[test]
+            fn a_register_with_lines_lost_is_holdings_within_the_rules_or_an_error(
+                page in prop::collection::vec(holder(), 1..5),
+                kept_segments in prop::collection::vec(prop::bool::weighted(0.8), 64),
+            ) {
+                let xml = register(&[page], false, &[], &kept_segments);
+                for row in parse_stext_xml(&xml).expect("generated register parses") {
+                    if let Ok(holding) = normalize_ksei_row(&row) {
+                        let broken = holding.broken_rule();
+                        prop_assert!(broken.is_none(), "{:?}: {:?}", broken, holding);
+                    }
+                }
+            }
+
+            #[test]
+            fn a_register_row_reads_back_as_the_holding_it_describes(
+                pages in prop::collection::vec(prop::collection::vec(holder(), 1..5), 1..3),
+                spaced_header in any::<bool>(),
+                shuffled_lines in prop::collection::vec(any::<usize>(), 0..40),
+            ) {
+                let xml = register(&pages, spaced_header, &shuffled_lines, &[]);
+                prop_assert_eq!(classify_stext_xml(&xml), OwnershipPdfSchema::HolderRegister);
+                let holdings: Result<Vec<_>, _> = parse_stext_xml(&xml)
+                    .expect("generated register parses")
+                    .iter()
+                    .map(normalize_ksei_row)
+                    .collect();
+                let expected: Vec<_> = pages.iter().flatten().map(Holder::holding).collect();
+                prop_assert_eq!(holdings.as_ref().ok(), Some(&expected), "{:?}", holdings.as_ref().err());
+            }
+        }
     }
 }
