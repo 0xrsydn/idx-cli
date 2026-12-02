@@ -343,7 +343,7 @@ impl Request {
     }
 }
 
-fn read_request(stream: &mut TcpStream) -> Option<Request> {
+fn read_request(stream: &mut impl Read) -> Option<Request> {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 2048];
     let header_end = loop {
@@ -987,5 +987,176 @@ mod tests {
         assert_eq!(first.len(), SECRET_BYTES * 2);
         assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(first, second);
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+
+        struct Counted<'a> {
+            bytes: &'a [u8],
+            read: usize,
+        }
+
+        impl Read for Counted<'_> {
+            fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.bytes.read(into)?;
+                self.read += n;
+                Ok(n)
+            }
+        }
+
+        fn request(headers: Vec<(&str, String)>) -> Request {
+            Request {
+                method: "POST".to_string(),
+                path: "/login/x".to_string(),
+                headers: headers
+                    .into_iter()
+                    .map(|(name, value)| (name.to_string(), value))
+                    .collect(),
+                body: String::new(),
+            }
+        }
+
+        fn authority() -> impl Strategy<Value = String> {
+            "[a-z]{1,8}(\\.[a-z]{2,5}){0,2}(:[1-9][0-9]{1,3})?"
+        }
+
+        proptest! {
+            #[test]
+            fn any_bytes_are_a_request_or_nothing_within_the_size_cap(
+                bytes in proptest::collection::vec(any::<u8>(), 0..3 * MAX_BODY),
+            ) {
+                let mut stream = Counted { bytes: &bytes, read: 0 };
+                let request = read_request(&mut stream);
+                prop_assert!(stream.read <= 2 * (MAX_BODY + 2048), "read {}", stream.read);
+                if let Some(request) = request {
+                    prop_assert!(request.body.len() <= 3 * MAX_BODY);
+                }
+            }
+
+            #[test]
+            fn a_well_formed_request_is_read_back_as_sent(
+                method in "(GET|POST)",
+                path in "/[a-z0-9/]{0,40}",
+                query in "(\\?[a-z=&]{0,12})?",
+                origin in authority(),
+                body in "[ -~]{0,200}",
+            ) {
+                let raw = format!(
+                    "{method} {path}{query} HTTP/1.1\r\nHost: h\r\nOrigin: https://{origin}\r\n\
+                     Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let request = read_request(&mut raw.as_bytes()).expect("a request");
+                prop_assert_eq!(request.header("origin").unwrap(), format!("https://{origin}"));
+                prop_assert_eq!(request.method, method);
+                prop_assert_eq!(request.path, path);
+                prop_assert_eq!(request.body, body);
+            }
+
+            #[test]
+            fn only_a_path_ending_in_the_whole_secret_reaches_the_page(
+                secret in "[0-9a-f]{32}",
+                prefix in "(/[a-z0-9]{1,8}){0,3}",
+                other in "[ -~]{0,60}",
+            ) {
+                let site = Site {
+                    path: format!("/login/{secret}"),
+                    html: String::new(),
+                    public_authority: None,
+                };
+                let serves = |path: String| site.serves(&path);
+                let behind_a_prefix = format!("{prefix}/login/{secret}");
+                prop_assert!(serves(behind_a_prefix));
+                prop_assert_eq!(site.serves(&other), other.ends_with(&site.path));
+                for cut in 1..secret.len() {
+                    let truncated = format!("/login/{}", &secret[..cut]);
+                    prop_assert!(!serves(truncated));
+                }
+                let (slashed, longer) = (format!("/login/{secret}/"), format!("/login/{secret}x"));
+                prop_assert!(!serves(slashed));
+                prop_assert!(!serves(longer));
+            }
+
+            #[test]
+            fn a_browser_that_says_another_site_is_never_let_through(
+                site in "[a-z-]{0,12}",
+                origin in authority(),
+                host in authority(),
+                public in proptest::option::of(authority()),
+            ) {
+                prop_assume!(site != "same-origin");
+                let foreign = request(vec![
+                    ("sec-fetch-site", site),
+                    ("origin", format!("https://{origin}")),
+                    ("host", host),
+                ]);
+                prop_assert!(!foreign.is_same_origin(public.as_deref()));
+            }
+
+            #[test]
+            fn without_fetch_metadata_the_origin_must_be_the_page(
+                origin in authority(),
+                host in authority(),
+                public in proptest::option::of(authority()),
+                scheme in "(http|https)",
+            ) {
+                let known = [Some(host.as_str()), public.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|known| known.eq_ignore_ascii_case(&origin));
+                let sent = request(vec![
+                    ("origin", format!("{scheme}://{origin}")),
+                    ("host", host.clone()),
+                ]);
+                prop_assert_eq!(sent.is_same_origin(public.as_deref()), known);
+                let upper = request(vec![
+                    ("origin", format!("{scheme}://{}", host.to_uppercase())),
+                    ("host", host),
+                ]);
+                prop_assert!(upper.is_same_origin(None), "hosts compare without case");
+            }
+
+            #[test]
+            fn an_accepted_public_url_is_a_plain_link_prefix(raw in "\\PC{0,80}") {
+                if let Ok(url) = PublicUrl::parse(&raw) {
+                    let text = url.as_str();
+                    prop_assert!(text.starts_with("http://") || text.starts_with("https://"));
+                    prop_assert!(!text.ends_with('/'));
+                    prop_assert!(!url.authority().is_empty());
+                    prop_assert!(text.chars().all(|c| c.is_ascii_graphic()
+                        && !matches!(c, '?' | '#' | '"' | '\'' | '<' | '>' | '\\')));
+                    prop_assert_eq!(PublicUrl::parse(text).unwrap(), url);
+                }
+            }
+
+            #[test]
+            fn every_proxy_address_form_is_accepted_and_kept(
+                scheme in "(http|https)",
+                host in authority(),
+                path in "(/[a-zA-Z0-9._~-]{1,10}){0,3}",
+                slashes in "/{0,3}",
+            ) {
+                let url = PublicUrl::parse(&format!(" {scheme}://{host}{path}{slashes} ")).unwrap();
+                prop_assert_eq!(url.as_str(), format!("{scheme}://{host}{path}"));
+                prop_assert_eq!(url.authority(), host);
+            }
+
+            #[test]
+            fn any_ip_and_port_is_a_listen_address(
+                ip in any::<std::net::IpAddr>(),
+                port in any::<u16>(),
+                default_port in any::<u16>(),
+            ) {
+                let with_port = SocketAddr::new(ip, port);
+                prop_assert_eq!(parse_listen(&with_port.to_string(), default_port).unwrap(), with_port);
+                prop_assert_eq!(
+                    parse_listen(&format!(" {ip} "), default_port).unwrap(),
+                    SocketAddr::new(ip, default_port)
+                );
+            }
+        }
     }
 }

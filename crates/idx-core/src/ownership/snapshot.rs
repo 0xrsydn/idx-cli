@@ -1352,4 +1352,144 @@ mod tests {
         drop(editor);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::{LocalSnapshotState, build_sync_decision};
+        use super::*;
+
+        fn sha() -> impl Strategy<Value = String> {
+            prop::sample::select(vec!["a", "b", "c", "e"]).prop_map(|digit| digit.repeat(64))
+        }
+
+        fn month_end() -> impl Strategy<Value = NaiveDate> {
+            prop::sample::select(vec![(8, 31), (9, 30), (10, 30)])
+                .prop_map(|(month, day)| NaiveDate::from_ymd_opt(2026, month, day).unwrap())
+        }
+
+        fn row_count() -> impl Strategy<Value = usize> {
+            prop::sample::select(vec![7154usize, 7200])
+        }
+
+        fn release() -> impl Strategy<Value = OwnershipRelease> {
+            (sha(), month_end(), row_count()).prop_map(|(sha256, as_of_date, row_count)| {
+                OwnershipRelease {
+                    id: 1,
+                    source_url: None,
+                    sha256,
+                    as_of_date,
+                    row_count,
+                    imported_at: 0,
+                }
+            })
+        }
+
+        fn local() -> impl Strategy<Value = Option<LocalSnapshotState>> {
+            proptest::option::weighted(
+                0.9,
+                (
+                    proptest::option::weighted(0.9, sha()),
+                    proptest::option::weighted(0.9, release()),
+                    1..5usize,
+                )
+                    .prop_map(|(file_sha256, latest_release, release_count)| {
+                        LocalSnapshotState {
+                            file_sha256,
+                            latest_release,
+                            release_count,
+                        }
+                    }),
+            )
+        }
+
+        fn published() -> impl Strategy<Value = OwnershipSnapshotArtifact> {
+            (
+                sha(),
+                1..5usize,
+                month_end(),
+                sha(),
+                row_count(),
+                proptest::collection::vec(sha(), 0..3),
+            )
+                .prop_map(|(sqlite, releases, date, latest, rows, replaces)| {
+                    OwnershipSnapshotArtifact {
+                        sqlite_sha256: sqlite,
+                        release_count: releases,
+                        latest_as_of_date: date,
+                        latest_release_sha256: latest,
+                        latest_row_count: rows,
+                        ..same_date_snapshot(replaces)
+                    }
+                })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(2000))]
+
+            #[test]
+            fn a_sync_only_replaces_what_the_replacement_rules_allow(
+                local in local(),
+                snapshot in published(),
+                force in any::<bool>(),
+            ) {
+                let decision = build_sync_decision(local.as_ref(), &snapshot, force);
+                let replaces = matches!(
+                    decision.action,
+                    OwnershipSyncAction::Installed
+                        | OwnershipSyncAction::Updated
+                        | OwnershipSyncAction::Refreshed
+                );
+                prop_assert_eq!(decision.should_download, replaces, "{:?}", decision.action);
+                prop_assert!(!decision.reason.is_empty());
+                if force {
+                    prop_assert!(decision.should_download, "--force always replaces");
+                    return Ok(());
+                }
+                let Some(local) = local else {
+                    prop_assert_eq!(decision.action, OwnershipSyncAction::Installed);
+                    return Ok(());
+                };
+                let Some(latest) = &local.latest_release else {
+                    prop_assert_eq!(decision.action, OwnershipSyncAction::Updated);
+                    return Ok(());
+                };
+                if latest.as_of_date > snapshot.latest_as_of_date {
+                    prop_assert_eq!(decision.action, OwnershipSyncAction::SkippedNewer);
+                    return Ok(());
+                }
+                if latest.as_of_date < snapshot.latest_as_of_date {
+                    prop_assert_eq!(decision.action, OwnershipSyncAction::Updated);
+                    return Ok(());
+                }
+
+                let file = local.file_sha256.as_deref();
+                let is_the_published_file = file == Some(snapshot.sqlite_sha256.as_str());
+                let is_a_replaced_build = snapshot
+                    .replaces_sqlite_sha256
+                    .iter()
+                    .any(|earlier| file == Some(earlier.as_str()));
+                let same_latest_release = latest.sha256 == snapshot.latest_release_sha256
+                    && latest.row_count == snapshot.latest_row_count;
+                if is_the_published_file {
+                    prop_assert_eq!(decision.action, OwnershipSyncAction::NoChange);
+                }
+                if decision.should_download {
+                    prop_assert!(
+                        snapshot.release_count >= local.release_count,
+                        "a same-date sync dropped history: local {} releases, snapshot {}",
+                        local.release_count,
+                        snapshot.release_count
+                    );
+                    prop_assert!(
+                        is_a_replaced_build || same_latest_release,
+                        "a database the publisher never built was overwritten without --force"
+                    );
+                }
+                if !is_the_published_file && !is_a_replaced_build && !same_latest_release {
+                    prop_assert_eq!(decision.action, OwnershipSyncAction::SkippedDiverged);
+                }
+            }
+        }
+    }
 }
