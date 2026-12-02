@@ -411,6 +411,11 @@ fn parse_row_segments(texts: &[String]) -> KseiRawRow {
     }
 
     let mut geo_fields = Vec::new();
+    let has_locality = remaining
+        .iter()
+        .skip(2)
+        .any(|segment| is_locality_marker(segment));
+    let mut left_of_locality = false;
     while remaining.len() > 2 {
         let Some(candidate) = remaining.last().cloned() else {
             break;
@@ -418,14 +423,20 @@ fn parse_row_segments(texts: &[String]) -> KseiRawRow {
 
         if row.local_foreign.is_empty() && is_locality_marker(&candidate) {
             row.local_foreign = remaining.pop().unwrap_or_default();
+            left_of_locality = true;
             continue;
         }
 
-        let classification_before_locality =
-            !row.local_foreign.is_empty() && is_investor_classification(&candidate);
-        if row.investor_type.is_empty()
-            && (is_investor_type_marker(&candidate) || classification_before_locality)
-        {
+        let is_investor_type = match has_locality {
+            true => {
+                left_of_locality
+                    && (is_investor_type_marker(&candidate)
+                        || is_investor_classification(&candidate))
+            }
+            false => is_investor_type_marker(&candidate),
+        };
+        left_of_locality = false;
+        if row.investor_type.is_empty() && is_investor_type {
             row.investor_type = remaining.pop().unwrap_or_default();
             continue;
         }
@@ -507,7 +518,9 @@ fn is_investor_type_marker(value: &str) -> bool {
 fn is_investor_classification(value: &str) -> bool {
     let trimmed = value.trim();
     trimmed.chars().next().is_some_and(char::is_uppercase)
-        && trimmed.chars().all(|ch| ch.is_alphabetic() || ch == ' ')
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_alphabetic() || " ()&,.-/'".contains(ch))
 }
 
 fn is_locality_marker(value: &str) -> bool {
@@ -1048,6 +1061,7 @@ mod tests {
                         Some("Individual"),
                         Some("Private Bank"),
                         Some("Financial Institutional"),
+                        Some("Commanditaire Vennootschap (CV) Or Limited Partnership"),
                         Some("INSURANCE"),
                     ]),
                     prop::sample::select(vec![
@@ -1061,6 +1075,8 @@ mod tests {
                         (Some("INDONESIAN"), Some("INDONESIA")),
                         (Some("SINGAPORE"), Some("UNITED STATES")),
                         (Some("Malaysia"), None),
+                        (Some("THAI"), Some("THAILAND")),
+                        (Some("US"), None),
                         (None, None),
                     ]),
                     shares.clone(),
