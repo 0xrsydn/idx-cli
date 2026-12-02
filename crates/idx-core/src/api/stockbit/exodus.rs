@@ -29,6 +29,7 @@ use super::parse::number;
 use super::{USER_AGENT, pace, stockbit_code};
 use super::{corpaction, movement};
 use crate::api::types::{BookLevel, Interval, Ohlc, OrderBook, Period, Quote};
+use crate::api::{round_change, round_price};
 use crate::corporate::types::{ActionKind, CorporateAction};
 use crate::error::IdxError;
 use crate::movements::types::{MovementPage, MovementQuery};
@@ -350,6 +351,14 @@ fn whole(value: Option<&Value>) -> Option<i64> {
     value.and_then(number).map(|n| n.round() as i64)
 }
 
+fn price(value: Option<&Value>) -> Option<i64> {
+    value.and_then(number).and_then(round_price)
+}
+
+fn change(value: Option<&Value>) -> Option<i64> {
+    value.and_then(number).and_then(round_change)
+}
+
 fn count(value: Option<&Value>) -> Option<u64> {
     value
         .and_then(number)
@@ -365,7 +374,7 @@ pub fn parse_orderbook(
     market_status: Option<String>,
 ) -> Result<OrderBook, IdxError> {
     let d = data(body, "order book")?;
-    let price = whole(d.get("lastprice").or_else(|| d.get("close")))
+    let last_price = price(d.get("lastprice").or_else(|| d.get("close")))
         .ok_or_else(|| IdxError::ParseError("stockbit order book: no last price".to_string()))?;
     let levels = |key: &str| -> Vec<BookLevel> {
         d.get(key)
@@ -374,7 +383,7 @@ pub fn parse_orderbook(
                 rows.iter()
                     .filter_map(|row| {
                         Some(BookLevel {
-                            price: whole(row.get("price")).filter(|p| *p > 0)?,
+                            price: price(row.get("price")).filter(|p| *p > 0)?,
                             shares: count(row.get("volume")).unwrap_or(0),
                             orders: count(row.get("que_num")).unwrap_or(0),
                         })
@@ -400,13 +409,13 @@ pub fn parse_orderbook(
     Ok(OrderBook {
         symbol: resolved.to_string(),
         name: d.get("name").and_then(Value::as_str).map(str::to_string),
-        price,
-        change: whole(d.get("change")),
+        price: last_price,
+        change: change(d.get("change")),
         change_pct: d.get("percentage_change").and_then(number),
-        prev_close: whole(d.get("previous")),
-        open: whole(d.get("open")),
-        high: whole(d.get("high")),
-        low: whole(d.get("low")),
+        prev_close: price(d.get("previous")),
+        open: price(d.get("open")),
+        high: price(d.get("high")),
+        low: price(d.get("low")),
         volume,
         value: count(d.get("value")),
         frequency: count(d.get("frequency")),
@@ -497,7 +506,7 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
         .ok_or_else(|| IdxError::ParseError("stockbit chart: no prices".to_string()))?;
     let mut bars = Vec::with_capacity(rows.len());
     for row in rows {
-        let Some(close) = whole(row.get("value")) else {
+        let Some(close) = price(row.get("value")) else {
             continue;
         };
         let Some(date) = row
@@ -511,9 +520,9 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
         };
         bars.push(Ohlc {
             date,
-            open: whole(row.get("open")).unwrap_or(close),
-            high: whole(row.get("high")).unwrap_or(close),
-            low: whole(row.get("low")).unwrap_or(close),
+            open: price(row.get("open")).unwrap_or(close),
+            high: price(row.get("high")).unwrap_or(close),
+            low: price(row.get("low")).unwrap_or(close),
             close,
             volume: count(row.get("volume")).unwrap_or(0).saturating_mul(100),
         });
@@ -750,5 +759,70 @@ mod tests {
         assert_eq!(history_window(&Period::TwoYears, &Interval::Day), None);
         assert_eq!(history_window(&Period::OneYear, &Interval::Week), None);
         assert_eq!(history_window(&Period::OneDay, &Interval::Day), None);
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+        use crate::mutation;
+
+        const BOOKS: &[&str] = &[
+            include_str!("../../../tests/fixtures/stockbit_exodus_orderbook_bbca.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_orderbook_bbca_in_session.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_orderbook_ihsg.json"),
+        ];
+        const CANDLES: &[&str] = &[
+            include_str!("../../../tests/fixtures/stockbit_exodus_chart_candle_bbca_1m.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_chart_candle_bbca_1y.json"),
+        ];
+        const SESSIONS: &[&str] = &[
+            include_str!("../../../tests/fixtures/stockbit_exodus_market_session.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_market_session_break.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_market_session_trading.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_unauthorized.json"),
+        ];
+
+        proptest! {
+            #[test]
+            fn a_mutated_order_book_is_a_book_and_quote_within_bounds_or_an_error(
+                fixture in prop::sample::select(BOOKS),
+                edits in mutation::json_edits(),
+            ) {
+                let raw = mutation::apply_json(fixture, &edits);
+                if let Ok(book) = parse_orderbook("BBCA.JK", &raw, Some("open".to_string())) {
+                    let broken = book.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, book);
+                    let quote = quote_from_book(&book);
+                    let broken = quote.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, quote);
+                }
+            }
+
+            #[test]
+            fn a_mutated_chart_is_candles_within_bounds_or_an_error(
+                fixture in prop::sample::select(CANDLES),
+                edits in mutation::json_edits(),
+            ) {
+                let raw = mutation::apply_json(fixture, &edits);
+                for candle in parse_daily(&raw).iter().flatten() {
+                    let broken = candle.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, candle);
+                }
+            }
+
+            #[test]
+            fn a_mutated_session_or_error_body_reads_without_panicking(
+                fixture in prop::sample::select(SESSIONS),
+                edits in mutation::json_edits(),
+                text in "\\PC{0,200}",
+            ) {
+                let raw = mutation::apply_json(fixture, &edits);
+                let _ = parse_market_status(&raw);
+                let _ = error_type(&raw);
+                let _ = parse_market_status(&text);
+                let _ = error_type(&text);
+            }
+        }
     }
 }

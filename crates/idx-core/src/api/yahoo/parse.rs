@@ -160,4 +160,45 @@ mod tests {
         let err = parse_quote_from_str("INVALID.JK", raw).expect_err("expected symbol error");
         assert!(matches!(err, crate::error::IdxError::SymbolNotFound(_)));
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+        use crate::mutation;
+
+        const CHARTS: &[&str] = &[
+            include_str!("../../../tests/fixtures/chart_bbca_1d.json"),
+            include_str!("../../../tests/fixtures/chart_bbca_3mo.json"),
+            include_str!("../../../tests/fixtures/chart_bbca_with_gap.json"),
+        ];
+        const QUOTE_SUMMARY: &str = include_str!("../../../tests/fixtures/quotesummary_bbca.json");
+
+        proptest! {
+            #[test]
+            fn a_mutated_chart_is_a_quote_and_candles_within_bounds_or_an_error(
+                fixture in prop::sample::select(CHARTS),
+                edits in mutation::json_edits(),
+            ) {
+                let raw = mutation::apply_json(fixture, &edits);
+                if let Ok(quote) = parse_quote_from_str("BBCA.JK", &raw) {
+                    let broken = quote.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, quote);
+                }
+                for candle in parse_history_from_str("BBCA.JK", &raw).iter().flatten() {
+                    let broken = candle.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, candle);
+                }
+            }
+
+            #[test]
+            fn a_mutated_quote_summary_is_finite_fundamentals_or_an_error(edits in mutation::json_edits()) {
+                let raw = mutation::apply_json(QUOTE_SUMMARY, &edits);
+                if let Ok(fundamentals) = parse_fundamentals_from_str("BBCA.JK", &raw) {
+                    let broken = fundamentals.broken_rule();
+                    prop_assert!(broken.is_none(), "{:?}: {:?}", broken, fundamentals);
+                }
+            }
+        }
+    }
 }

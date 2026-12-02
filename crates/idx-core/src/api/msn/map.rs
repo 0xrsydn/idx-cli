@@ -9,6 +9,7 @@ use crate::api::types::{
     InstrumentInfo, NewsItem, NewsRelevance, Officer, Ohlc, Quote, SentimentData, SentimentPeriod,
     StatementSection,
 };
+use crate::api::{round_change, round_price};
 use crate::error::IdxError;
 use chrono::DateTime;
 use std::collections::HashMap;
@@ -201,19 +202,6 @@ fn normalize_percentish(value: Option<f64>) -> Option<f64> {
 
 fn sanitize_current_ratio(value: Option<f64>) -> Option<f64> {
     value.filter(|number| number.is_finite() && *number >= 0.01)
-}
-
-/// Prices are IDR; anything non-finite, negative, or above this is not a
-/// real quote, and treating it as missing keeps arithmetic from overflowing.
-const MAX_PRICE: f64 = 1e12;
-
-fn round_price(value: f64) -> Option<i64> {
-    (value.is_finite() && (0.0..=MAX_PRICE).contains(&value)).then(|| value.round() as i64)
-}
-
-/// A price change can be negative; same bound on its size.
-fn round_change(value: f64) -> Option<i64> {
-    (value.is_finite() && value.abs() <= MAX_PRICE).then(|| value.round() as i64)
 }
 
 fn round_u64(value: Option<f64>) -> Option<u64> {
@@ -1224,5 +1212,135 @@ mod tests {
         assert_eq!(history[0].low, 8000);
         assert_eq!(history[0].close, 8000);
         assert_eq!(history[0].volume, 0);
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+        use serde::Serialize;
+        use serde::de::DeserializeOwned;
+
+        use super::super::*;
+        use crate::mutation::{self, JsonEdit};
+
+        const QUOTE: &str = include_str!("../../../tests/fixtures/msn_quote_bbca.json");
+        const KEY_RATIOS: &[&str] = &[
+            include_str!("../../../tests/fixtures/msn_keyratios_bbca.json"),
+            include_str!("../../../tests/fixtures/msn_keyratios_industry_only.json"),
+            include_str!("../../../tests/fixtures/msn_keyratios_infinity.json"),
+            include_str!("../../../tests/fixtures/msn_keyratios_negative_infinity.json"),
+        ];
+        const CHARTS: &[&str] = &[
+            include_str!("../../../tests/fixtures/msn_chart_bbca_3m.json"),
+            include_str!("../../../tests/fixtures/msn_chart_bbca_3mo.json"),
+        ];
+        const PROFILE: &str = include_str!("../../../tests/fixtures/msn_profile_bbca.json");
+        const FINANCIALS: &str = include_str!("../../../tests/fixtures/msn_financials_bbca.json");
+        const EARNINGS: &str = include_str!("../../../tests/fixtures/msn_earnings_bbca.json");
+        const SENTIMENT: &str = include_str!("../../../tests/fixtures/msn_sentiment_bbca.json");
+        const INSIGHTS: &str = include_str!("../../../tests/fixtures/msn_insights_bbca.json");
+        const NEWS: &str = include_str!("../../../tests/fixtures/msn_news_bbca.json");
+        const SCREENER: &str =
+            include_str!("../../../tests/fixtures/msn_screener_id_topperfs.json");
+
+        fn mutated<R: DeserializeOwned>(fixture: &str, edits: &[JsonEdit]) -> Option<R> {
+            serde_json::from_str(&mutation::apply_json(fixture, edits)).ok()
+        }
+
+        fn renders<T: Serialize>(parsed: &Result<T, IdxError>) -> Result<(), TestCaseError> {
+            if let Ok(value) = parsed {
+                let json = serde_json::to_string(value);
+                prop_assert!(json.is_ok(), "{:?}", json.err());
+            }
+            Ok(())
+        }
+
+        fn quote_holds(quote: &Quote) -> Result<(), TestCaseError> {
+            let broken = quote.broken_rule();
+            prop_assert!(broken.is_none(), "{:?}: {:?}", broken, quote);
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn a_mutated_quote_is_a_quote_within_bounds_or_an_error(edits in mutation::json_edits()) {
+                if let Some(quotes) = mutated::<Vec<MsnQuote>>(QUOTE, &edits) {
+                    let parsed = parse_quote("BBCA.JK", &quotes);
+                    if let Ok(quote) = &parsed {
+                        quote_holds(quote)?;
+                    }
+                    renders(&parsed)?;
+                }
+            }
+
+            #[test]
+            fn a_mutated_screener_is_quotes_within_bounds_or_an_error(edits in mutation::json_edits()) {
+                if let Some(raw) = mutated::<RawScreenerResponse>(SCREENER, &edits) {
+                    let parsed = parse_screener_results(&raw);
+                    for quote in parsed.iter().flatten() {
+                        quote_holds(quote)?;
+                    }
+                    renders(&parsed)?;
+                }
+            }
+
+            #[test]
+            fn mutated_key_ratios_are_fundamentals_or_an_error(
+                fixture in prop::sample::select(KEY_RATIOS),
+                edits in mutation::json_edits(),
+                quote_edits in mutation::json_edits(),
+            ) {
+                if let Some(ratios) = mutated::<Vec<KeyRatios>>(fixture, &edits) {
+                    let quotes = mutated::<Vec<MsnQuote>>(QUOTE, &quote_edits).unwrap_or_default();
+                    let parsed = parse_fundamentals(&ratios, quotes.first());
+                    if let Ok(fundamentals) = &parsed {
+                        let broken = fundamentals.broken_rule();
+                        prop_assert!(broken.is_none(), "{:?}: {:?}", broken, fundamentals);
+                    }
+                    renders(&parsed)?;
+                }
+            }
+
+            #[test]
+            fn a_mutated_chart_is_candles_within_bounds_or_an_error(
+                fixture in prop::sample::select(CHARTS),
+                edits in mutation::json_edits(),
+            ) {
+                if let Some(charts) = mutated::<Vec<RawChartResponse>>(fixture, &edits) {
+                    let parsed = parse_history("BBCA.JK", &charts);
+                    for candle in parsed.iter().flatten() {
+                        let broken = candle.broken_rule();
+                        prop_assert!(broken.is_none(), "{:?}: {:?}", broken, candle);
+                    }
+                    renders(&parsed)?;
+                }
+            }
+
+            #[test]
+            fn mutated_company_pages_are_documents_or_errors(edits in mutation::json_edits()) {
+                if let Some(raw) = mutated::<Vec<RawEquity>>(PROFILE, &edits) {
+                    renders(&parse_profile("BBCA.JK", &raw))?;
+                }
+                if let Some(raw) = mutated::<Vec<RawFinancialStatement>>(FINANCIALS, &edits) {
+                    renders(&parse_financial_statements("BBCA.JK", &raw))?;
+                }
+                if let Some(raw) = mutated::<RawEarningsResponse>(EARNINGS, &edits) {
+                    renders(&parse_earnings("BBCA.JK", &raw))?;
+                }
+                if let Some(raw) = mutated::<Vec<RawSentiment>>(SENTIMENT, &edits) {
+                    renders(&parse_sentiment("BBCA.JK", &raw))?;
+                }
+                if let Some(raw) = mutated::<Vec<RawInsight>>(INSIGHTS, &edits) {
+                    renders(&parse_insights("BBCA.JK", &raw))?;
+                }
+                if let Some(raw) = mutated::<RawNewsFeed>(NEWS, &edits) {
+                    let names = company_names(Some("Bank Central Asia"), Some("BCA"));
+                    let parsed = parse_news("BBCA.JK", "bn91jc", &names, &raw, 10);
+                    if let Ok(items) = &parsed {
+                        prop_assert!(items.len() <= 10, "the news limit holds: {}", items.len());
+                    }
+                    renders(&parsed)?;
+                }
+            }
+        }
     }
 }
