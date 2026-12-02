@@ -1056,6 +1056,53 @@ mod tests {
         ownership_freshness(status(latest), today.parse().unwrap(), allow_sync).unwrap()
     }
 
+    mod properties {
+        use chrono::{Days, NaiveDate};
+        use idx_core::investor::NEWER_RELEASE_EXPECTED_AFTER_DAYS;
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn day() -> impl Strategy<Value = NaiveDate> {
+            (0..20_000u64)
+                .prop_map(|offset| NaiveDate::from_ymd_opt(2000, 1, 1).unwrap() + Days::new(offset))
+        }
+
+        proptest! {
+            #[test]
+            fn next_appears_exactly_when_the_database_is_empty_or_a_release_is_due(
+                latest in proptest::option::weighted(0.9, day()),
+                age_days in prop_oneof![3 => 30..=40i64, 1 => -400..20_000i64],
+                later_by in 0..400u64,
+                allow_sync in any::<bool>(),
+            ) {
+                let today = latest.unwrap_or(NaiveDate::from_ymd_opt(2026, 12, 2).unwrap())
+                    + chrono::Duration::days(age_days);
+                let as_of = latest.map(|date| date.to_string());
+                let status = status(as_of.as_deref());
+                let age = status.latest_age_days(today);
+                prop_assert_eq!(age, latest.map(|date| (today - date).num_days()));
+                let later_age = status.latest_age_days(today + Days::new(later_by));
+                prop_assert!(later_age >= age, "a later day made the release younger: {:?} then {:?}", age, later_age);
+
+                let value = ownership_freshness(status, today, allow_sync).unwrap();
+                let due = age.is_some_and(|age| age > NEWER_RELEASE_EXPECTED_AFTER_DAYS);
+                prop_assert_eq!(&value["newer_release_expected"], &json!(due));
+                prop_assert_eq!(&value["latest_age_days"], &json!(age));
+                let next = value.get("next").and_then(Value::as_str);
+                prop_assert_eq!(next.is_some(), latest.is_none() || due, "{}", value);
+                if let Some(next) = next {
+                    prop_assert_eq!(
+                        next.contains("ownership_sync"),
+                        allow_sync,
+                        "next names the sync tool only when this server serves it: {}",
+                        next
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_release_within_its_month_needs_no_next_step() {
         let current = freshness(Some("2026-10-30"), "2026-12-04", true);

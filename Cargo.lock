@@ -1081,6 +1081,7 @@ dependencies = [
  "chrono",
  "clap",
  "idx-core",
+ "proptest",
  "rmcp",
  "schemars",
  "serde",
