@@ -141,7 +141,7 @@ pub struct KseiHolding {
 }
 
 /// Draft holding before entity resolution (without persisted row id and entity id).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KseiHoldingDraft {
     /// Exchange ticker code, for example `BBCA`.
     pub ticker_code: String,
@@ -167,6 +167,51 @@ pub struct KseiHoldingDraft {
     pub percentage_bps: i64,
     /// Snapshot as-of date.
     pub report_date: NaiveDate,
+}
+
+#[cfg(test)]
+impl KseiHoldingDraft {
+    pub(crate) fn broken_rule(&self) -> Option<&'static str> {
+        let present_and_trimmed = |text: &str| !text.is_empty() && text.trim() == text;
+        let blank_or_padded = |field: &Option<String>| {
+            field
+                .as_deref()
+                .is_some_and(|text| !present_and_trimmed(text))
+        };
+        if !present_and_trimmed(&self.ticker_code) {
+            return Some("the ticker code is blank or padded");
+        }
+        if !present_and_trimmed(&self.raw_investor_name) {
+            return Some("the investor name is blank or padded");
+        }
+        if [&self.issuer_name, &self.nationality, &self.domicile]
+            .into_iter()
+            .any(blank_or_padded)
+        {
+            return Some("an optional text field is present but blank or padded");
+        }
+        if self
+            .investor_type
+            .as_ref()
+            .is_some_and(|code| !present_and_trimmed(&code.0))
+        {
+            return Some("the investor type is present but blank or padded");
+        }
+        if [
+            self.holdings_scripless,
+            self.holdings_scrip,
+            self.total_shares,
+        ]
+        .iter()
+        .any(|shares| *shares < 0)
+        {
+            return Some("a share count is negative");
+        }
+        if !(0..=10_000).contains(&self.percentage_bps) {
+            return Some("the percentage is outside 0% to 100%");
+        }
+        None
+    }
 }
 
 /// Single Bing institutional ownership row.

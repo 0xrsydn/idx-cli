@@ -117,27 +117,35 @@ pub fn parse_balancepos_text(raw: &str) -> Result<Vec<KseiHoldingDraft>, IdxErro
             continue;
         }
 
+        let row = line_number + 2;
         let report_date = parse_archive_date(columns[0])?;
         let ticker_code = columns[1].trim().to_uppercase();
-        let sec_num = parse_archive_number(columns[3], line_number + 2, "Sec. Num")?;
+        let sec_num = parse_archive_number(columns[3], row, "Sec. Num")?;
         if sec_num <= 0 {
             continue;
         }
+        if ticker_code.is_empty() {
+            return Err(IdxError::ParseError(format!(
+                "invalid KSEI archive TXT row {row}: missing Code"
+            )));
+        }
 
-        append_bucket_drafts(
-            &mut drafts,
-            &ticker_code,
+        let issue = ArchiveIssue {
+            row,
+            ticker_code: &ticker_code,
             report_date,
             sec_num,
+        };
+        append_bucket_drafts(
+            &mut drafts,
+            &issue,
             columns.as_slice(),
             Locality::Local,
             LOCAL_BUCKETS,
         )?;
         append_bucket_drafts(
             &mut drafts,
-            &ticker_code,
-            report_date,
-            sec_num,
+            &issue,
             columns.as_slice(),
             Locality::Foreign,
             FOREIGN_BUCKETS,
@@ -238,25 +246,38 @@ fn parse_archive_number(raw: &str, line_number: usize, field: &str) -> Result<i6
     })
 }
 
-fn append_bucket_drafts(
-    drafts: &mut Vec<KseiHoldingDraft>,
-    ticker_code: &str,
+struct ArchiveIssue<'a> {
+    row: usize,
+    ticker_code: &'a str,
     report_date: NaiveDate,
     sec_num: i64,
+}
+
+fn append_bucket_drafts(
+    drafts: &mut Vec<KseiHoldingDraft>,
+    issue: &ArchiveIssue<'_>,
     columns: &[&str],
     locality: Locality,
     buckets: &[(&str, usize)],
 ) -> Result<(), IdxError> {
+    let ArchiveIssue {
+        row,
+        ticker_code,
+        report_date,
+        sec_num,
+    } = *issue;
     for (investor_type, column_index) in buckets {
-        let shares =
-            parse_archive_number(columns[*column_index], 0, investor_type).map_err(|_| {
-                IdxError::ParseError(format!(
-                    "invalid KSEI archive TXT share count for {ticker_code} {investor_type}"
-                ))
-            })?;
+        let field = format!("{} {investor_type}", synthetic_side(locality));
+        let shares = parse_archive_number(columns[*column_index], row, &field)?;
         if shares <= 0 {
             continue;
         }
+        let percentage_bps = percentage_of_issue_bps(shares, sec_num).ok_or_else(|| {
+            IdxError::ParseError(format!(
+                "invalid KSEI archive TXT row {row}: {ticker_code} {field} holds {shares} shares, \
+                 more than its Sec. Num {sec_num}"
+            ))
+        })?;
 
         drafts.push(KseiHoldingDraft {
             ticker_code: ticker_code.to_string(),
@@ -269,12 +290,19 @@ fn append_bucket_drafts(
             holdings_scripless: shares,
             holdings_scrip: 0,
             total_shares: shares,
-            percentage_bps: compute_percentage_bps(shares, sec_num),
+            percentage_bps,
             report_date,
         });
     }
 
     Ok(())
+}
+
+fn synthetic_side(locality: Locality) -> &'static str {
+    match locality {
+        Locality::Local => "Local",
+        Locality::Foreign => "Foreign",
+    }
 }
 
 fn synthetic_holder_name(locality: Locality, investor_type: &str) -> String {
@@ -285,11 +313,12 @@ fn synthetic_holder_name(locality: Locality, investor_type: &str) -> String {
     format!("KSEI AGGREGATE {prefix} {investor_type}")
 }
 
-fn compute_percentage_bps(shares: i64, sec_num: i64) -> i64 {
-    let shares_i128 = i128::from(shares);
-    let sec_num_i128 = i128::from(sec_num);
-    let rounded = ((shares_i128 * 10_000) + (sec_num_i128 / 2)) / sec_num_i128;
-    i64::try_from(rounded).unwrap_or(0)
+fn percentage_of_issue_bps(shares: i64, sec_num: i64) -> Option<i64> {
+    if shares > sec_num {
+        return None;
+    }
+    let rounded = (i128::from(shares) * 10_000 + i128::from(sec_num) / 2) / i128::from(sec_num);
+    i64::try_from(rounded).ok()
 }
 
 #[cfg(test)]
@@ -357,6 +386,35 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_bucket_above_its_issue_and_a_blank_code() {
+        let header = super::EXPECTED_HEADER.join("|");
+        let archive = |code: &str, foreign_sc: &str| {
+            format!(
+                "{header}\n27-FEB-2026|{code}|EQUITY|1|9250|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|{foreign_sc}|0|0|{foreign_sc}"
+            )
+        };
+        for (code, foreign_sc, rule) in [
+            (
+                "AADI",
+                "2",
+                "Foreign SC holds 2 shares, more than its Sec. Num 1",
+            ),
+            ("AADI", "922337203685477580", "more than its Sec. Num 1"),
+            ("  ", "1", "missing Code"),
+        ] {
+            let err = parse_balancepos_text(&archive(code, foreign_sc))
+                .expect_err("an impossible holding fails the import");
+            assert!(err.to_string().contains("row 2"), "{err}");
+            assert!(err.to_string().contains(rule), "{err}");
+        }
+        assert_eq!(
+            parse_balancepos_text(&archive("AADI", "1")).unwrap()[0].percentage_bps,
+            10_000,
+            "a bucket holding the whole issue is 100%"
+        );
+    }
+
+    #[test]
     fn non_ascii_archive_dates_are_parse_errors_not_panics() {
         assert!(
             super::parse_archive_date("1éJan-2026").is_err(),
@@ -366,5 +424,249 @@ mod tests {
             super::parse_archive_date("27-FEB-2026").unwrap(),
             chrono::NaiveDate::from_ymd_opt(2026, 2, 27).unwrap()
         );
+    }
+
+    mod properties {
+        use chrono::NaiveDate;
+        use proptest::prelude::*;
+
+        use super::super::{EXPECTED_HEADER, FOREIGN_BUCKETS, LOCAL_BUCKETS};
+        use super::*;
+        use crate::error::IdxError;
+        use crate::mutation;
+        use crate::ownership::types::{InvestorTypeCode, KseiHoldingDraft};
+
+        const FIXTURE: &str =
+            include_str!("../../tests/fixtures/ksei_balancepos_20260227_excerpt.txt");
+        const TOKENS: &[&str] = &[
+            "|",
+            "||",
+            "\n",
+            "\r\n",
+            "EQUITY",
+            "CORPORATE BOND",
+            "0",
+            "-1",
+            "-7786891760",
+            "9223372036854775807",
+            "99999999999999999999",
+            "27-FEB-2026",
+            "30-FEB-2026",
+            "1\u{e9}Jan-2026",
+            " ",
+            "",
+        ];
+
+        #[derive(Debug, Clone)]
+        struct Row {
+            date: (&'static str, NaiveDate),
+            code: &'static str,
+            kind: &'static str,
+            sec_num: i64,
+            local: Vec<i64>,
+            foreign: Vec<i64>,
+        }
+
+        impl Row {
+            fn line(&self) -> String {
+                let total = |buckets: &[i64]| {
+                    buckets
+                        .iter()
+                        .map(|shares| i128::from(*shares))
+                        .sum::<i128>()
+                };
+                let mut columns = vec![
+                    self.date.0.to_string(),
+                    self.code.to_string(),
+                    self.kind.to_string(),
+                    self.sec_num.to_string(),
+                    "9250".to_string(),
+                ];
+                columns.extend(self.local.iter().map(i64::to_string));
+                columns.push(total(&self.local).to_string());
+                columns.extend(self.foreign.iter().map(i64::to_string));
+                columns.push(total(&self.foreign).to_string());
+                columns.join("|")
+            }
+
+            fn holdings(&self) -> Option<Vec<KseiHoldingDraft>> {
+                if !self.kind.eq_ignore_ascii_case("EQUITY") || self.sec_num <= 0 {
+                    return Some(Vec::new());
+                }
+                let oversized = self
+                    .local
+                    .iter()
+                    .chain(&self.foreign)
+                    .any(|shares| *shares > self.sec_num);
+                if self.code.trim().is_empty() || oversized {
+                    return None;
+                }
+                let side =
+                    |locality: Locality, name: &str, buckets: &[i64], codes: &[(&str, usize)]| {
+                        buckets
+                            .iter()
+                            .zip(codes)
+                            .filter(|(shares, _)| **shares > 0)
+                            .map(|(shares, (code, _))| KseiHoldingDraft {
+                                ticker_code: self.code.trim().to_uppercase(),
+                                issuer_name: None,
+                                raw_investor_name: format!("KSEI AGGREGATE {name} {code}"),
+                                investor_type: Some(InvestorTypeCode(code.to_string())),
+                                locality: Some(locality),
+                                nationality: None,
+                                domicile: None,
+                                holdings_scripless: *shares,
+                                holdings_scrip: 0,
+                                total_shares: *shares,
+                                percentage_bps: ((i128::from(*shares) * 10_000
+                                    + i128::from(self.sec_num) / 2)
+                                    / i128::from(self.sec_num))
+                                    as i64,
+                                report_date: self.date.1,
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                let mut holdings = side(Locality::Local, "LOCAL", &self.local, LOCAL_BUCKETS);
+                holdings.extend(side(
+                    Locality::Foreign,
+                    "FOREIGN",
+                    &self.foreign,
+                    FOREIGN_BUCKETS,
+                ));
+                Some(holdings)
+            }
+        }
+
+        fn date() -> impl Strategy<Value = (&'static str, NaiveDate)> {
+            prop::sample::select(vec![
+                ("27-FEB-2026", (2026, 2, 27)),
+                ("30-jan-2026", (2026, 1, 30)),
+                ("31-Dec-2025", (2025, 12, 31)),
+            ])
+            .prop_map(|(text, (year, month, day))| {
+                (text, NaiveDate::from_ymd_opt(year, month, day).unwrap())
+            })
+        }
+
+        fn issue() -> impl Strategy<Value = Row> {
+            let sec_num = prop_oneof![
+                4 => 1..=10_000_000_000i64,
+                1 => prop::sample::select(vec![0i64, -1, 1, i64::MAX]),
+            ];
+            (
+                date(),
+                prop::sample::select(vec!["AADI", "bbca", " TLKM ", " "]),
+                prop::sample::select(vec!["EQUITY", "equity", "CORPORATE BOND", "WARRANT"]),
+                sec_num,
+            )
+                .prop_flat_map(|(date, code, kind, sec_num)| {
+                    let bucket = prop_oneof![
+                        2 => Just(0i64),
+                        1 => -5..0i64,
+                        8 => 0..=sec_num.max(0),
+                        1 => sec_num.max(0).saturating_add(1)..=i64::MAX,
+                    ];
+                    (
+                        Just((date, code, kind, sec_num)),
+                        prop::collection::vec(bucket.clone(), 9),
+                        prop::collection::vec(bucket, 9),
+                    )
+                })
+                .prop_map(|((date, code, kind, sec_num), local, foreign)| Row {
+                    date,
+                    code,
+                    kind,
+                    sec_num,
+                    local,
+                    foreign,
+                })
+        }
+
+        fn any_issue() -> impl Strategy<Value = Row> {
+            let shares = prop_oneof![
+                3 => 0..=10_000_000_000i64,
+                1 => any::<i64>(),
+            ];
+            (
+                date(),
+                prop::sample::select(vec!["AADI", "", " "]),
+                shares.clone(),
+                prop::collection::vec(shares.clone(), 9),
+                prop::collection::vec(shares, 9),
+            )
+                .prop_map(|(date, code, sec_num, local, foreign)| Row {
+                    date,
+                    code,
+                    kind: "EQUITY",
+                    sec_num,
+                    local,
+                    foreign,
+                })
+        }
+
+        fn archive(rows: &[Row]) -> String {
+            std::iter::once(EXPECTED_HEADER.join("|"))
+                .chain(rows.iter().map(Row::line))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        fn holdings_within_the_rules(
+            parsed: Result<Vec<KseiHoldingDraft>, IdxError>,
+        ) -> Result<(), TestCaseError> {
+            for holding in parsed.iter().flatten() {
+                let broken = holding.broken_rule();
+                prop_assert!(broken.is_none(), "{:?}: {:?}", broken, holding);
+            }
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn any_text_is_bucket_holdings_or_an_error(
+                body in "(\\PC{0,60}\n){0,4}",
+                with_header in any::<bool>(),
+            ) {
+                let text = match with_header {
+                    true => format!("{}\n{body}", EXPECTED_HEADER.join("|")),
+                    false => body,
+                };
+                holdings_within_the_rules(parse_balancepos_text(&text))?;
+            }
+
+            #[test]
+            fn a_mutated_archive_is_bucket_holdings_or_an_error(
+                edits in mutation::edits(TOKENS),
+            ) {
+                holdings_within_the_rules(parse_balancepos_text(&mutation::apply(FIXTURE, &edits)))?;
+            }
+
+            #[test]
+            fn any_numbers_give_holdings_within_the_rules_or_an_error(
+                rows in prop::collection::vec(any_issue(), 1..4),
+            ) {
+                holdings_within_the_rules(parse_balancepos_text(&archive(&rows)))?;
+            }
+
+            #[test]
+            fn each_positive_equity_bucket_is_one_holding_of_its_share_of_the_issue(
+                rows in prop::collection::vec(issue(), 1..5),
+            ) {
+                let expected = rows
+                    .iter()
+                    .map(Row::holdings)
+                    .collect::<Option<Vec<_>>>()
+                    .map(|holdings| holdings.concat())
+                    .filter(|holdings| !holdings.is_empty());
+                let parsed = parse_balancepos_text(&archive(&rows));
+                prop_assert_eq!(
+                    parsed.as_ref().ok(),
+                    expected.as_ref(),
+                    "a blank Code or a bucket above Sec. Num fails the import, and so does an archive without holdings: {:?}",
+                    parsed.as_ref().err()
+                );
+                holdings_within_the_rules(parsed)?;
+            }
+        }
     }
 }

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4222a2a3fce34ae2f08242d5ae709f5ac3a5b8d01403a9726ec8f3ba90a1ccfc # shrinks to rows = [Row { date: ("27-FEB-2026", 2026-02-27), code: "AADI", kind: "EQUITY", sec_num: 1, local: [0, 0, 0, 0, 0, 0, 0, 0, 0], foreign: [0, 0, 0, 0, 0, 0, 2, 0, 0] }]
