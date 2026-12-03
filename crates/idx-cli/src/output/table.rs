@@ -49,24 +49,37 @@ fn format_52w_range_bar(position: Option<f64>) -> String {
     format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled))
 }
 
+pub fn print_screener(quotes: &[Quote], no_color: bool) -> Result<(), IdxError> {
+    if quotes.is_empty() {
+        println!("No stocks matched this screen.");
+        return Ok(());
+    }
+    print_quotes(quotes, no_color)
+}
+
 pub fn print_quotes(quotes: &[Quote], no_color: bool) -> Result<(), IdxError> {
+    let with_dividend_yield = quotes.iter().any(|q| q.dividend_yield_pct.is_some());
+    let mut header = vec![
+        "SYMBOL",
+        "PRICE",
+        "CHG",
+        "CHG%",
+        "VOLUME",
+        "MKT CAP",
+        "52W RANGE",
+    ];
+    if with_dividend_yield {
+        header.push("DIV YIELD");
+    }
     let mut table = Table::new();
     table
         .load_preset(UTF8_FULL)
         .set_content_arrangement(ContentArrangement::Dynamic)
-        .set_header(vec![
-            "SYMBOL",
-            "PRICE",
-            "CHG",
-            "CHG%",
-            "VOLUME",
-            "MKT CAP",
-            "52W RANGE",
-        ]);
+        .set_header(header);
 
     for q in quotes {
         let pct_cell = pct_cell(q.change_pct, no_color);
-        table.add_row(vec![
+        let mut row = vec![
             cell(&q.symbol),
             cell(format_idr(q.price)),
             cell(
@@ -82,7 +95,15 @@ pub fn print_quotes(quotes: &[Quote], no_color: bool) -> Result<(), IdxError> {
                     .unwrap_or_else(|| "-".to_string()),
             ),
             cell(format_52w_range_bar(q.week52_position)),
-        ]);
+        ];
+        if with_dividend_yield {
+            row.push(cell(
+                q.dividend_yield_pct
+                    .map(|pct| format!("{pct:.2}%"))
+                    .unwrap_or_else(|| "-".to_string()),
+            ));
+        }
+        table.add_row(row);
     }
 
     println!("{table}");
@@ -2070,6 +2091,7 @@ mod tests {
             offer: None,
             market_status: None,
             session_note: None,
+            dividend_yield_pct: None,
         }
     }
 

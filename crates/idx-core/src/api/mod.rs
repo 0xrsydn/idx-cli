@@ -162,6 +162,7 @@ pub struct ScreenerScope {
     pub universe: ScreenerUniverse,
     pub region: ScreenRegion,
     pub limit: Option<usize>,
+    pub with_dividend_yield: bool,
 }
 
 #[allow(dead_code)]

@@ -347,13 +347,20 @@ curl-impersonate and a network IDX's Cloudflare lets through.",
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
-    #[command(about = "MSN screener")]
+    #[command(
+        about = "MSN screener",
+        after_help = "Filters:\n  top-performers, worst-performers  MSN's performer lists, ranked by day change\n  large-cap, high-volume            every listed stock, ranked by market cap or volume\n  52w-high, 52w-low                 every listed stock in the top or bottom 5% of its 52-week range\n  high-dividend                     MSN's high-dividend list, ranked by trailing dividend\n                                    yield (dividend_yield_pct, in percent)\n  low-pe                            MSN's low P/E list in MSN's order, without P/E figures;\n                                    it can be empty\n\nIDX rows behind the latest session rank after current ones. Regions other than id\nreturn each exchange's own symbols. A us screen of every listed stock ranks the\n5000 largest, the most MSN returns.\n\nExamples:\n  idx stocks screen --filter large-cap --limit 10\n  idx stocks screen --filter top-performers --region us\n  idx stocks screen --filter high-dividend | jq -r '.[].symbol' | idx stocks compare -"
+    )]
     Screen {
-        #[arg(long, default_value = "top-performers")]
+        #[arg(
+            long,
+            default_value = "top-performers",
+            help = "Screen to run (see Filters below)"
+        )]
         filter: String,
-        #[arg(long, default_value = "id")]
+        #[arg(long, default_value = "id", help = "Market: id, us, sg, hk or jp")]
         region: String,
-        #[arg(long, default_value_t = 50)]
+        #[arg(long, default_value_t = 50, help = "Most rows to return")]
         limit: usize,
     },
     #[command(

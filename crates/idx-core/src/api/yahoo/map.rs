@@ -96,6 +96,7 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         offer: None,
         market_status: None,
         session_note: None,
+        dividend_yield_pct: None,
     })
 }
 

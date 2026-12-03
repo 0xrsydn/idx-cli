@@ -342,7 +342,11 @@ impl MsnClient {
         let mut req = ScreenerRequest {
             filter,
             order,
-            return_value_type: vec!["quote".to_string()],
+            return_value_type: if scope.with_dividend_yield {
+                vec!["quote".to_string(), "equity".to_string()]
+            } else {
+                vec!["quote".to_string()]
+            },
             screener_type: "stock".to_string(),
             limit: scope.limit.unwrap_or(MSN_SCREENER_FIRST_BATCH),
             page_index: 0,

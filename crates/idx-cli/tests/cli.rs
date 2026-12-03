@@ -3528,6 +3528,107 @@ fn msn_large_cap_and_high_volume_rank_every_listed_stock() {
 }
 
 #[test]
+fn msn_screen_with_no_matching_stocks_is_an_empty_result() {
+    let root = test_env_dir("screen-empty-list");
+    let fixture = fixture_path("msn_screener_id_lowpe.json");
+    let output = screener_fixture_command(&root, &fixture, "low-pe", 50)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows, serde_json::json!([]));
+
+    let mut table = bin_with_root(&root);
+    table
+        .env("IDX_PROVIDER", "msn")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_MOCK_MSN_SCREENER_FIXTURE", &fixture)
+        .args(["-o", "table", "stocks", "screen", "--filter", "low-pe"]);
+    assert_eq!(
+        run_success_stdout(&mut table).trim(),
+        "No stocks matched this screen."
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn msn_week52_screens_return_only_stocks_at_that_end_of_their_range() {
+    let root = test_env_dir("screen-week52");
+    let fixture = fixture_path("msn_screener_id_universe.json");
+    let positions = |rows: &Value| -> Vec<f64> {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["week52_position"].as_f64().unwrap())
+            .collect()
+    };
+
+    let high = run_success_json(&mut screener_fixture_command(
+        &root, &fixture, "52w-high", 50,
+    ));
+    let mut symbols = screener_symbols(&high);
+    symbols.sort_unstable();
+    assert_eq!(
+        symbols,
+        [
+            "AYAM.JK", "BDMN.JK", "BIKE.JK", "IBST.JK", "IDEA.JK", "TRUK.JK"
+        ],
+        "every listed stock within 5% of its 52-week high, and no other"
+    );
+    assert!(positions(&high).iter().all(|p| *p >= 0.95), "{high}");
+
+    let low = run_success_json(&mut screener_fixture_command(
+        &root, &fixture, "52w-low", 50,
+    ));
+    let low_positions = positions(&low);
+    assert!(!low_positions.is_empty());
+    assert!(low_positions.iter().all(|p| *p <= 0.05), "{low}");
+    assert!(screener_symbols(&low).contains(&"FILM.JK"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn msn_high_dividend_ranks_by_trailing_dividend_yield() {
+    let root = test_env_dir("screen-high-dividend");
+    let fixture = fixture_path("msn_screener_id_highdividend.json");
+    let rows = run_success_json(&mut screener_fixture_command(
+        &root,
+        &fixture,
+        "high-dividend",
+        3,
+    ));
+    assert_eq!(screener_symbols(&rows), ["PSAB.JK", "DMAS.JK", "ASGR.JK"]);
+    let yields: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["dividend_yield_pct"].as_f64().unwrap())
+        .collect();
+    assert_eq!(yields, [36.6282, 27.0833, 21.7094]);
+
+    let mut table = bin_with_root(&root);
+    table
+        .env("IDX_PROVIDER", "msn")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_MOCK_MSN_SCREENER_FIXTURE", &fixture)
+        .args([
+            "-o",
+            "table",
+            "stocks",
+            "screen",
+            "--filter",
+            "high-dividend",
+            "--limit",
+            "1",
+        ]);
+    let table = run_success_stdout(&mut table);
+    assert!(table.contains("DIV YIELD"), "{table}");
+    assert!(table.contains("36.63%"), "{table}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn msn_screen_flags_idx_rows_behind_the_session() {
     let root = test_env_dir("screen-behind-session");
     let fixture = write_large_screener_fixture(&root, Some(503));

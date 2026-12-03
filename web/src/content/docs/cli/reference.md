@@ -900,17 +900,35 @@ MSN screener
 Usage: idx stocks screen [OPTIONS]
 
 Options:
-      --filter <FILTER>      [default: top-performers]
+      --filter <FILTER>      Screen to run (see Filters below) [default: top-performers]
   -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --no-color             Disable colored output
-      --region <REGION>      [default: id]
-      --limit <LIMIT>        [default: 50]
+      --region <REGION>      Market: id, us, sg, hk or jp [default: id]
+      --limit <LIMIT>        Most rows to return [default: 50]
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
       --provider <PROVIDER>  Market data provider [default: general.provider, else msn] [possible values: yahoo, msn, stockbit]
       --offline              Run without network requests
       --no-cache             Bypass local cache
   -h, --help                 Print help
+
+Filters:
+  top-performers, worst-performers  MSN's performer lists, ranked by day change
+  large-cap, high-volume            every listed stock, ranked by market cap or volume
+  52w-high, 52w-low                 every listed stock in the top or bottom 5% of its 52-week range
+  high-dividend                     MSN's high-dividend list, ranked by trailing dividend
+                                    yield (dividend_yield_pct, in percent)
+  low-pe                            MSN's low P/E list in MSN's order, without P/E figures;
+                                    it can be empty
+
+IDX rows behind the latest session rank after current ones. Regions other than id
+return each exchange's own symbols. A us screen of every listed stock ranks the
+5000 largest, the most MSN returns.
+
+Examples:
+  idx stocks screen --filter large-cap --limit 10
+  idx stocks screen --filter top-performers --region us
+  idx stocks screen --filter high-dividend | jq -r '.[].symbol' | idx stocks compare -
 ```
 
 ### `idx stocks compare`

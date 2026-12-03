@@ -76,6 +76,7 @@ pub(super) fn parse_quote(symbol: &str, quotes: &[MsnQuote]) -> Result<Quote, Id
         offer: None,
         market_status: None,
         session_note: None,
+        dividend_yield_pct: None,
     })
 }
 
@@ -684,6 +685,25 @@ fn screener_symbol(upstream: &str, region: ScreenRegion) -> Option<String> {
     }
 }
 
+const MAX_DIVIDEND_YIELD_PCT: f64 = 1000.0;
+
+fn screener_dividend_yields(raw: &RawScreenerResponse) -> HashMap<&str, f64> {
+    raw.equity
+        .iter()
+        .filter_map(|equity| {
+            let id = equity.instrument_id.as_deref()?;
+            let yield_pct = equity
+                .analysis
+                .as_ref()?
+                .company_metrics
+                .as_ref()?
+                .trailing_annual_dividend_yield
+                .filter(|pct| (0.0..=MAX_DIVIDEND_YIELD_PCT).contains(pct))?;
+            Some((id, yield_pct))
+        })
+        .collect()
+}
+
 pub(super) fn parse_screener_results(
     raw: &RawScreenerResponse,
     region: ScreenRegion,
@@ -692,6 +712,10 @@ pub(super) fn parse_screener_results(
         .quote
         .as_ref()
         .ok_or_else(|| IdxError::ParseError("no screener data".into()))?;
+    if quotes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dividend_yields = screener_dividend_yields(raw);
 
     let results: Vec<Quote> = quotes
         .iter()
@@ -736,6 +760,10 @@ pub(super) fn parse_screener_results(
                 offer: None,
                 market_status: None,
                 session_note: None,
+                dividend_yield_pct: q
+                    .instrument_id
+                    .as_deref()
+                    .and_then(|id| dividend_yields.get(id).copied()),
             })
         })
         .collect();
@@ -1110,6 +1138,50 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_screener_list_is_no_stocks_not_a_parse_error() {
+        let raw: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_id_lowpe.json"
+        ))
+        .expect("screener fixture should deserialize");
+
+        let quotes = parse_screener_results(&raw, ScreenRegion::Id)
+            .expect("MSN listing no stocks is a valid answer");
+        assert!(quotes.is_empty());
+    }
+
+    #[test]
+    fn high_dividend_rows_carry_the_trailing_dividend_yield() {
+        let raw: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_id_highdividend.json"
+        ))
+        .expect("screener fixture should deserialize");
+
+        let quotes = parse_screener_results(&raw, ScreenRegion::Id).expect("screener should parse");
+        let yields: Vec<_> = quotes
+            .iter()
+            .map(|q| (q.symbol.as_str(), q.dividend_yield_pct))
+            .collect();
+        assert_eq!(yields[0], ("WIIM.JK", Some(6.6076)));
+        assert_eq!(yields[6], ("PSAB.JK", Some(36.6282)));
+        assert!(
+            yields.iter().all(|(_, pct)| pct.is_some()),
+            "every row joins its equity row by instrumentId: {yields:?}"
+        );
+
+        let topperfs: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_id_topperfs.json"
+        ))
+        .expect("screener fixture should deserialize");
+        let without_equity =
+            parse_screener_results(&topperfs, ScreenRegion::Id).expect("screener should parse");
+        assert!(
+            without_equity
+                .iter()
+                .all(|q| q.dividend_yield_pct.is_none())
+        );
+    }
+
+    #[test]
     fn parse_screener_results_filters_invalid_rows() {
         let raw: RawScreenerResponse = serde_json::from_str(
             r#"{
@@ -1272,8 +1344,12 @@ mod tests {
         const SENTIMENT: &str = include_str!("../../../tests/fixtures/msn_sentiment_bbca.json");
         const INSIGHTS: &str = include_str!("../../../tests/fixtures/msn_insights_bbca.json");
         const NEWS: &str = include_str!("../../../tests/fixtures/msn_news_bbca.json");
-        const SCREENER: &str =
-            include_str!("../../../tests/fixtures/msn_screener_id_topperfs.json");
+        const SCREENERS: [&str; 4] = [
+            include_str!("../../../tests/fixtures/msn_screener_id_topperfs.json"),
+            include_str!("../../../tests/fixtures/msn_screener_id_highdividend.json"),
+            include_str!("../../../tests/fixtures/msn_screener_id_universe.json"),
+            include_str!("../../../tests/fixtures/msn_screener_us_topperfs.json"),
+        ];
 
         fn mutated<R: DeserializeOwned>(fixture: &str, edits: &[JsonEdit]) -> Option<R> {
             serde_json::from_str(&mutation::apply_json(fixture, edits)).ok()
@@ -1306,8 +1382,11 @@ mod tests {
             }
 
             #[test]
-            fn a_mutated_screener_is_quotes_within_bounds_or_an_error(edits in mutation::json_edits()) {
-                if let Some(raw) = mutated::<RawScreenerResponse>(SCREENER, &edits) {
+            fn a_mutated_screener_is_quotes_within_bounds_or_an_error(
+                fixture in prop::sample::select(&SCREENERS[..]),
+                edits in mutation::json_edits(),
+            ) {
+                if let Some(raw) = mutated::<RawScreenerResponse>(fixture, &edits) {
                     let parsed = parse_screener_results(&raw, ScreenRegion::Id);
                     for quote in parsed.iter().flatten() {
                         quote_holds(quote)?;

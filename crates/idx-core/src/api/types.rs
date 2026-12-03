@@ -75,6 +75,8 @@ pub struct Quote {
     /// delisted, or no trades. Never inferred.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dividend_yield_pct: Option<f64>,
 }
 
 /// One price of today's session, minute by minute (Stockbit's chart).
@@ -536,6 +538,12 @@ impl Quote {
         }
         if not_finite(self.change_pct) || not_finite(self.week52_position) {
             return Some("a ratio is not a finite number");
+        }
+        if self
+            .dividend_yield_pct
+            .is_some_and(|pct| !(pct.is_finite() && pct >= 0.0))
+        {
+            return Some("a dividend yield is negative or not a finite number");
         }
         None
     }

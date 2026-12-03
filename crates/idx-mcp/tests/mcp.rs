@@ -245,6 +245,40 @@ fn screen_stocks_large_cap_ranks_the_whole_market() {
 }
 
 #[test]
+fn screen_stocks_with_no_matching_stocks_returns_no_rows() {
+    let screen = screen_with_fixture(
+        "msn_screener_id_lowpe.json",
+        json!({"filter": "low-pe", "region": "id"}),
+    );
+    assert_fetched(&screen);
+    assert_eq!(screen["data"], json!([]));
+}
+
+#[test]
+fn screen_stocks_52w_high_returns_only_stocks_near_the_high() {
+    let screen = screen_with_fixture(
+        "msn_screener_id_universe.json",
+        json!({"filter": "52w-high", "region": "id", "limit": 50}),
+    );
+    let rows = screen["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 6);
+    for row in rows {
+        assert!(row["week52_position"].as_f64().unwrap() >= 0.95, "{row}");
+    }
+}
+
+#[test]
+fn screen_stocks_high_dividend_carries_the_yield() {
+    let screen = screen_with_fixture(
+        "msn_screener_id_highdividend.json",
+        json!({"filter": "high-dividend", "region": "id", "limit": 2}),
+    );
+    assert_eq!(screen["data"][0]["symbol"], "PSAB.JK");
+    assert_eq!(screen["data"][0]["dividend_yield_pct"], 36.6282);
+    assert_eq!(screen["data"][1]["dividend_yield_pct"], 27.0833);
+}
+
+#[test]
 fn lists_grouped_tools_and_hides_sync_unless_allowed() {
     let mut client = Client::start(&[], false);
     assert_eq!(client.tool_names(), TOOLS);

@@ -10,6 +10,8 @@ pub(crate) struct MsnQuote {
     #[serde(default)]
     pub(crate) symbol: Option<String>,
     #[serde(default)]
+    pub(crate) instrument_id: Option<String>,
+    #[serde(default)]
     pub(crate) short_name: Option<String>,
     #[serde(default)]
     pub(crate) display_name: Option<String>,
@@ -335,6 +337,31 @@ pub(super) struct ScreenerOrder {
 pub(super) struct RawScreenerResponse {
     pub(super) count: Option<i32>,
     pub(super) quote: Option<Vec<MsnQuote>>,
+    #[serde(default)]
+    pub(super) equity: Vec<RawScreenerEquity>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawScreenerEquity {
+    #[serde(default)]
+    pub(super) instrument_id: Option<String>,
+    #[serde(default)]
+    pub(super) analysis: Option<RawScreenerAnalysis>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawScreenerAnalysis {
+    #[serde(default)]
+    pub(super) company_metrics: Option<RawScreenerCompanyMetrics>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawScreenerCompanyMetrics {
+    #[serde(default, deserialize_with = "de_opt_f64_lenient")]
+    pub(super) trailing_annual_dividend_yield: Option<f64>,
 }
 
 #[allow(dead_code)]

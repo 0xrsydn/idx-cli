@@ -313,7 +313,7 @@ pub fn render_screener(
     no_color: bool,
 ) -> Result<(), IdxError> {
     match format {
-        OutputFormat::Table => table::print_quotes(quotes, no_color),
+        OutputFormat::Table => table::print_screener(quotes, no_color),
         OutputFormat::Json | OutputFormat::Jsonl => json::print_json(quotes),
     }
 }

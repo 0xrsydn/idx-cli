@@ -187,8 +187,19 @@ idx stocks compare BBCA BBRI BMRI
 idx stocks screen --filter high-dividend --limit 20
 ```
 
-Filters: `top-performers` (default), `worst-performers`, `high-dividend`,
-`low-pe`, `52w-high`, `52w-low`, `high-volume`, `large-cap`.
+| Filter | What it returns |
+| --- | --- |
+| `top-performers` (default), `worst-performers` | MSN's performer lists, ranked by day change |
+| `large-cap`, `high-volume` | every listed stock, ranked by market cap or volume |
+| `52w-high`, `52w-low` | every listed stock in the top or bottom 5% of its 52-week range |
+| `high-dividend` | MSN's high-dividend list, ranked by trailing 12-month dividend yield (`dividend_yield_pct`) |
+| `low-pe` | MSN's low P/E list in MSN's order, without P/E figures; it can be empty |
+
+A screen nothing matches prints `No stocks matched this screen.` (`[]` in
+JSON). IDX rows MSN has not updated since an earlier session rank after
+current ones. `--region us|sg|hk|jp` screens those exchanges and returns
+their own symbols; a `us` screen of every listed stock ranks its 5000
+largest, the most MSN returns.
 
 Screen results pipe straight into `compare`:
 

@@ -259,6 +259,7 @@ impl Market<'_> {
             universe: filter.universe(),
             region,
             limit: (!filter.needs_full_list()).then_some(limit),
+            with_dividend_yield: filter == ScreenFilter::HighDividend,
         };
         let bucket = idx.bucket("screen");
         let universe = match scope.universe {
@@ -290,6 +291,7 @@ impl Market<'_> {
                 mark_behind_session(quote, session);
             }
         }
+        fetched.data.retain(|quote| filter.admits(quote));
         rank_screener_quotes(&mut fetched.data, filter);
         fetched.data.truncate(limit);
         Ok(fetched)
@@ -338,6 +340,9 @@ pub struct ScreenQuery {
     pub limit: usize,
 }
 
+pub const AT_52W_HIGH_MIN_POSITION: f64 = 0.95;
+pub const AT_52W_LOW_MAX_POSITION: f64 = 0.05;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenFilter {
     TopPerformers,
@@ -381,18 +386,27 @@ impl ScreenFilter {
             Self::WorstPerformers => ScreenerUniverse::List("st_list_poorperfs"),
             Self::HighDividend => ScreenerUniverse::List("st_list_highdividend"),
             Self::LowPe => ScreenerUniverse::List("st_list_lowpe"),
-            Self::Week52High => ScreenerUniverse::List("st_list_52wkhi"),
-            Self::Week52Low => ScreenerUniverse::List("st_list_52wklow"),
-            Self::HighVolume | Self::LargeCap => ScreenerUniverse::EveryListedStock,
+            Self::Week52High | Self::Week52Low | Self::HighVolume | Self::LargeCap => {
+                ScreenerUniverse::EveryListedStock
+            }
+        }
+    }
+
+    fn admits(self, quote: &Quote) -> bool {
+        match self {
+            Self::Week52High => quote
+                .week52_position
+                .is_some_and(|position| position >= AT_52W_HIGH_MIN_POSITION),
+            Self::Week52Low => quote
+                .week52_position
+                .is_some_and(|position| position <= AT_52W_LOW_MAX_POSITION),
+            _ => true,
         }
     }
 
     /// Filters ranked locally need every candidate before `limit` applies.
     fn needs_full_list(self) -> bool {
-        matches!(
-            self,
-            Self::HighVolume | Self::LargeCap | Self::TopPerformers | Self::WorstPerformers
-        )
+        self != Self::LowPe
     }
 }
 
@@ -516,15 +530,22 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
         ScreenFilter::LargeCap => {
             quotes.sort_by_key(|quote| std::cmp::Reverse(quote.market_cap.unwrap_or(0)));
         }
-        ScreenFilter::HighDividend | ScreenFilter::LowPe => {}
+        ScreenFilter::HighDividend => {
+            quotes.sort_by(|a, b| {
+                let ya = a.dividend_yield_pct.unwrap_or(f64::MIN);
+                let yb = b.dividend_yield_pct.unwrap_or(f64::MIN);
+                yb.partial_cmp(&ya).unwrap_or(Ordering::Equal)
+            });
+        }
+        ScreenFilter::LowPe => {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ScreenFilter, ScreenRegion, latest_session, mark_behind_session, rank_screener_quotes,
-        sort_screener_quotes,
+        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, ScreenRegion,
+        latest_session, mark_behind_session, rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::Quote;
     use crate::error::IdxError;
@@ -560,6 +581,7 @@ mod tests {
             offer: None,
             market_status: None,
             session_note: None,
+            dividend_yield_pct: None,
         }
     }
 
@@ -658,6 +680,55 @@ mod tests {
         sort_screener_quotes(&mut quotes, ScreenFilter::TopPerformers);
         let pcts: Vec<f64> = quotes.iter().filter_map(|q| q.change_pct).collect();
         assert_eq!(pcts, vec![5.0, 3.0, 1.0]);
+    }
+
+    #[test]
+    fn week52_screens_admit_only_rows_at_the_extreme_of_their_range() {
+        let at = |position: Option<f64>| Quote {
+            week52_position: position,
+            ..sample_quote("A", None)
+        };
+        for (filter, admitted, refused) in [
+            (
+                ScreenFilter::Week52High,
+                [AT_52W_HIGH_MIN_POSITION, 1.0],
+                [0.949, 0.43],
+            ),
+            (
+                ScreenFilter::Week52Low,
+                [0.0, AT_52W_LOW_MAX_POSITION],
+                [0.051, 0.43],
+            ),
+        ] {
+            for position in admitted {
+                assert!(filter.admits(&at(Some(position))), "{filter} {position}");
+            }
+            for position in refused {
+                assert!(!filter.admits(&at(Some(position))), "{filter} {position}");
+            }
+            assert!(
+                !filter.admits(&at(None)),
+                "{filter}: a stock with no 52-week range is at neither end of it"
+            );
+        }
+        assert!(ScreenFilter::LargeCap.admits(&at(None)));
+    }
+
+    #[test]
+    fn high_dividend_ranks_by_yield_with_unknown_yield_last() {
+        let paying = |symbol: &str, dividend_yield_pct: Option<f64>| Quote {
+            dividend_yield_pct,
+            ..sample_quote(symbol, None)
+        };
+        let mut quotes = vec![
+            paying("WIIM", Some(6.6)),
+            paying("NONE", None),
+            paying("PSAB", Some(36.6)),
+            paying("TOTL", Some(12.9)),
+        ];
+        rank_screener_quotes(&mut quotes, ScreenFilter::HighDividend);
+        let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
+        assert_eq!(symbols, ["PSAB", "TOTL", "WIIM", "NONE"]);
     }
 
     #[test]

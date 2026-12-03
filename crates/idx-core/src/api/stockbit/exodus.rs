@@ -458,6 +458,7 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
             .as_ref()
             .map(|_| if open { "open" } else { "close" }.to_string()),
         session_note: book.session_note.clone(),
+        dividend_yield_pct: None,
     }
 }
 

@@ -115,13 +115,21 @@ WIB as the fallback.
   JSON consumers must not assume these fields are always numeric.
 - Listed MSN instruments without a price return `NOMARKETDATA`; unknown symbols
   still return `SYMBOLNOTFOUND`. Empty sentiment responses represent no votes.
-- Screens draw from one of two MSN universes. Performer, dividend, P/E and
-  52-week screens query an MSN list (`st_list_*`, ordered by one-year return).
-  High-volume and large-cap screens query the region with no list filter and no
-  order key, which is every listed stock (887 on IDX) in MSN's default order,
-  roughly market cap descending; MSN has no list key for either (`st_list_largecap`,
-  `st_list_highvol` and `st_list_mostactive` return no rows). Screens request
-  `quote` rows only; `equity` rows are ~25 KB a stock.
+- Screens draw from one of two MSN universes. Performer, dividend and P/E
+  screens query an MSN list (`st_list_*`, ordered by one-year return).
+  High-volume, large-cap and 52-week screens query the region with no list
+  filter and no order key, which is every listed stock (887 on IDX) in MSN's
+  default order, roughly market cap descending; MSN has no list key for the
+  first two (`st_list_largecap`, `st_list_highvol` and `st_list_mostactive`
+  return no rows), and its `st_list_52wkhi`/`st_list_52wklow` lists hold
+  stocks far from either end of their range while missing ones at it.
+- 52-week screens keep rows with `week52_position` at least
+  `AT_52W_HIGH_MIN_POSITION` (0.95) or at most `AT_52W_LOW_MAX_POSITION` (0.05).
+- Screens request `quote` rows only, except `high-dividend`, which also
+  requests `equity` rows (~25 KB a stock) for
+  `analysis.companyMetrics.trailingAnnualDividendYield`, joined to quotes by
+  `instrumentId` and returned as `dividend_yield_pct`. A list MSN answers with
+  no rows (`low-pe` on IDX) is an empty screen, not a parse error.
 - Ranked screens fetch the complete candidate list before local ranking and
   `--limit`. MSN ignores `pageIndex`, so the provider uses the response's
   `count` to request the full list when the initial batch is incomplete, and
