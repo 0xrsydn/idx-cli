@@ -3485,6 +3485,25 @@ fn msn_screen_ranks_complete_candidates_and_caches_before_limit() {
 }
 
 #[test]
+fn msn_screen_outside_idx_returns_the_exchange_symbols() {
+    let root = test_env_dir("screen-regional-symbols");
+    let fixture = fixture_path("msn_screener_us_topperfs.json");
+    for region in ["us", "sg", "hk", "jp"] {
+        let mut cmd = screener_fixture_command(&root, &fixture, "top-performers", 4);
+        cmd.args(["--region", region]);
+        let rows = run_success_json(&mut cmd);
+        let mut symbols = screener_symbols(&rows);
+        symbols.sort_unstable();
+        assert_eq!(
+            symbols,
+            ["AXTI", "MGRT", "OBX", "SNDK"],
+            "{region}: a non-IDX screen must not relabel its rows as IDX tickers"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn msn_screen_flags_idx_rows_behind_the_session() {
     let root = test_env_dir("screen-behind-session");
     let fixture = write_large_screener_fixture(&root, Some(503));

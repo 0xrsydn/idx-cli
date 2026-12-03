@@ -272,7 +272,7 @@ impl Market<'_> {
                 source: idx.provider.kind().as_str(),
             },
             policy,
-            || screener.screener(filter.msn_key(), region.msn_key(), fetch_limit),
+            || screener.screener(filter.msn_key(), region, fetch_limit),
             Ok,
         )?;
         sort_screener_quotes(&mut fetched.data, filter);
@@ -431,7 +431,7 @@ impl ScreenRegion {
         }
     }
 
-    fn msn_key(self) -> &'static str {
+    pub(crate) fn msn_key(self) -> &'static str {
         match self {
             Self::Id => "st_reg_id",
             Self::Us => "st_reg_us",

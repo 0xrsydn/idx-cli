@@ -196,6 +196,45 @@ fn assert_fetched(value: &Value) {
     assert!(value["fetched_at"].is_string(), "{value}");
 }
 
+fn screen_with_fixture(fixture: &str, arguments: Value) -> Value {
+    let path = core_dir().join("tests/fixtures").join(fixture);
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[
+            ("IDX_PROVIDER", "msn"),
+            ("IDX_MOCK_MSN_SCREENER_FIXTURE", path.to_str().unwrap()),
+        ],
+    );
+    client.ok("screen_stocks", arguments)
+}
+
+fn screen_symbols(screen: &Value) -> Vec<String> {
+    screen["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["symbol"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn screen_stocks_outside_idx_returns_the_exchange_symbols() {
+    for region in ["us", "sg", "hk", "jp"] {
+        let screen = screen_with_fixture(
+            "msn_screener_us_topperfs.json",
+            json!({"filter": "top-performers", "region": region, "limit": 3}),
+        );
+        assert_fetched(&screen);
+        let symbols = screen_symbols(&screen);
+        assert_eq!(symbols.len(), 3, "{region}");
+        assert!(
+            symbols.iter().all(|symbol| !symbol.ends_with(".JK")),
+            "{region}: {symbols:?}"
+        );
+    }
+}
+
 #[test]
 fn lists_grouped_tools_and_hides_sync_unless_allowed() {
     let mut client = Client::start(&[], false);

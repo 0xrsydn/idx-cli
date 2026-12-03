@@ -12,6 +12,7 @@ use crate::api::types::{
 };
 use crate::api::{round_change, round_price};
 use crate::error::IdxError;
+use crate::market::ScreenRegion;
 use chrono::DateTime;
 use std::collections::HashMap;
 
@@ -670,7 +671,23 @@ pub(super) fn company_names(short_name: Option<&str>, display_name: Option<&str>
     names
 }
 
-pub(super) fn parse_screener_results(raw: &RawScreenerResponse) -> Result<Vec<Quote>, IdxError> {
+fn screener_symbol(upstream: &str, region: ScreenRegion) -> Option<String> {
+    match region {
+        ScreenRegion::Id => {
+            let ticker = ticker_from_symbol(upstream).filter(|ticker| !ticker.is_empty())?;
+            Some(normalized_symbol(&ticker, &ticker))
+        }
+        _ => {
+            let symbol = upstream.trim();
+            (!symbol.is_empty()).then(|| symbol.to_string())
+        }
+    }
+}
+
+pub(super) fn parse_screener_results(
+    raw: &RawScreenerResponse,
+    region: ScreenRegion,
+) -> Result<Vec<Quote>, IdxError> {
     let quotes = raw
         .quote
         .as_ref()
@@ -685,11 +702,7 @@ pub(super) fn parse_screener_results(raw: &RawScreenerResponse) -> Result<Vec<Qu
             let change = prev_close
                 .map(|pc| price - pc)
                 .or_else(|| q.price_change.and_then(round_change));
-            let ticker = q
-                .symbol
-                .as_deref()
-                .and_then(ticker_from_symbol)
-                .filter(|ticker| !ticker.is_empty())?;
+            let symbol = screener_symbol(q.symbol.as_deref()?, region)?;
             let (week52_position, range_signal) = match (q.price_52w_low, q.price_52w_high) {
                 (Some(low), Some(high)) if high > low => {
                     let pos = (raw_price - low) / (high - low);
@@ -705,7 +718,7 @@ pub(super) fn parse_screener_results(raw: &RawScreenerResponse) -> Result<Vec<Qu
                 _ => (None, None),
             };
             Some(Quote {
-                symbol: normalized_symbol(&ticker, &ticker),
+                symbol,
                 price,
                 change,
                 change_pct: q.price_change_percent,
@@ -865,6 +878,7 @@ mod tests {
         parse_sentiment,
     };
     use crate::error::IdxError;
+    use crate::market::ScreenRegion;
 
     #[test]
     fn parses_sentiment_fixture_statistics() {
@@ -1059,7 +1073,7 @@ mod tests {
         ))
         .expect("screener fixture should deserialize");
 
-        let quotes = parse_screener_results(&raw).expect("screener should parse");
+        let quotes = parse_screener_results(&raw, ScreenRegion::Id).expect("screener should parse");
 
         assert_eq!(quotes.len(), 2);
         assert_eq!(quotes[0].symbol, "BBCA.JK");
@@ -1068,6 +1082,31 @@ mod tests {
         assert_eq!(quotes[0].market_cap, Some(1_215_200_000_000_000));
         assert_eq!(quotes[0].range_signal.as_deref(), Some("upper"));
         assert_eq!(quotes[0].avg_volume, Some(10_000_000));
+    }
+
+    #[test]
+    fn screener_rows_outside_idx_keep_their_exchange_symbol() {
+        let raw: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_us_topperfs.json"
+        ))
+        .expect("screener fixture should deserialize");
+
+        for region in [
+            ScreenRegion::Us,
+            ScreenRegion::Sg,
+            ScreenRegion::Hk,
+            ScreenRegion::Jp,
+        ] {
+            let quotes = parse_screener_results(&raw, region).expect("screener should parse");
+            let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
+            assert_eq!(
+                symbols,
+                ["OBX", "SNDK", "MGRT", "AXTI"],
+                "{region}: only IDX rows take the .JK suffix"
+            );
+        }
+        let as_idx = parse_screener_results(&raw, ScreenRegion::Id).expect("screener should parse");
+        assert_eq!(as_idx[0].symbol, "OBX.JK");
     }
 
     #[test]
@@ -1084,7 +1123,7 @@ mod tests {
         )
         .expect("screener fixture should deserialize");
 
-        let quotes = parse_screener_results(&raw).expect("screener should parse");
+        let quotes = parse_screener_results(&raw, ScreenRegion::Id).expect("screener should parse");
 
         assert_eq!(quotes.len(), 1);
         assert_eq!(quotes[0].symbol, "BBCA.JK");
@@ -1103,7 +1142,8 @@ mod tests {
         )
         .expect("screener fixture should deserialize");
 
-        let err = parse_screener_results(&raw).expect_err("invalid screener rows should fail");
+        let err = parse_screener_results(&raw, ScreenRegion::Id)
+            .expect_err("invalid screener rows should fail");
 
         assert!(matches!(err, IdxError::ParseError(_)));
         assert_eq!(
@@ -1268,7 +1308,7 @@ mod tests {
             #[test]
             fn a_mutated_screener_is_quotes_within_bounds_or_an_error(edits in mutation::json_edits()) {
                 if let Some(raw) = mutated::<RawScreenerResponse>(SCREENER, &edits) {
-                    let parsed = parse_screener_results(&raw);
+                    let parsed = parse_screener_results(&raw, ScreenRegion::Id);
                     for quote in parsed.iter().flatten() {
                         quote_holds(quote)?;
                     }

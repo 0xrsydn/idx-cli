@@ -12,6 +12,7 @@ use chrono::FixedOffset;
 use crate::broker::types::BrokerQuery;
 use crate::config::{HistoryProviderKind, ProviderKind};
 use crate::error::IdxError;
+use crate::market::ScreenRegion;
 use types::{
     Bar, CompanyProfile, EarningsReport, FinancialStatements, Fundamentals, InsightData, Interval,
     Intraday, NewsItem, OrderBook, Period, Quote, SentimentData,
@@ -156,7 +157,7 @@ pub trait ScreenerProvider {
     fn screener(
         &self,
         filter: &str,
-        region: &str,
+        region: ScreenRegion,
         limit: Option<usize>,
     ) -> Result<Vec<Quote>, IdxError>;
 }

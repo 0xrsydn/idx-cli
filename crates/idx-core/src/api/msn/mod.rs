@@ -17,6 +17,7 @@ use crate::api::{
     NewsProvider, ProfileProvider, QuoteProvider, ScreenerProvider, SentimentProvider,
 };
 use crate::error::IdxError;
+use crate::market::ScreenRegion;
 
 use client::MsnClient;
 use map::{
@@ -125,10 +126,12 @@ impl ScreenerProvider for MsnProvider {
     fn screener(
         &self,
         filter: &str,
-        region: &str,
+        region: ScreenRegion,
         limit: Option<usize>,
     ) -> Result<Vec<Quote>, IdxError> {
-        let raw = self.client.fetch_screener(filter, region, limit)?;
-        parse_screener_results(&raw)
+        let raw = self
+            .client
+            .fetch_screener(filter, region.msn_key(), limit)?;
+        parse_screener_results(&raw, region)
     }
 }
