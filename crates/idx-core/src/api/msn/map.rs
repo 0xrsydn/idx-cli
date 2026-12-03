@@ -419,8 +419,7 @@ pub(super) fn parse_financial_statements(
     symbol: &str,
     raw: &[RawFinancialStatement],
 ) -> Result<FinancialStatements, IdxError> {
-    let item = raw
-        .first()
+    let item = latest_statement(raw)
         .ok_or_else(|| IdxError::ParseError("no financial statements".into()))?;
     let instrument = item.underlying_instrument.as_ref();
     Ok(FinancialStatements {
@@ -449,6 +448,32 @@ pub(super) fn parse_financial_statements(
             .as_ref()
             .map(|section| parse_statement_section(Statement::Income, section)),
     })
+}
+
+fn latest_statement(raw: &[RawFinancialStatement]) -> Option<&RawFinancialStatement> {
+    raw.iter()
+        .rev()
+        .max_by_key(|item| (statement_period_end(item), !is_annual_statement(item)))
+}
+
+fn statement_period_end(item: &RawFinancialStatement) -> Option<chrono::NaiveDate> {
+    [
+        &item.balance_sheets,
+        &item.income_statements,
+        &item.cash_flow,
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|section| {
+        let end_date = section.end_date.as_deref()?;
+        chrono::NaiveDate::parse_from_str(end_date.get(..10)?, "%Y-%m-%d").ok()
+    })
+}
+
+fn is_annual_statement(item: &RawFinancialStatement) -> bool {
+    item.period
+        .as_deref()
+        .is_some_and(|period| period.eq_ignore_ascii_case("annual"))
 }
 
 pub(super) fn parse_earnings(
@@ -1092,6 +1117,63 @@ mod tests {
         assert_eq!(financials.instrument.id, "bn91jc");
         assert_eq!(financials.instrument.symbol, "BBCA.JK");
         assert_eq!(financials.instrument.name, "Bank Central Asia Tbk PT");
+    }
+
+    fn statements_ending(periods: &[(&str, &str, f64)]) -> Vec<RawFinancialStatement> {
+        let items: Vec<_> = periods
+            .iter()
+            .map(|(period, end_date, total_assets)| {
+                serde_json::json!({
+                    "type": period,
+                    "balanceSheets": {
+                        "currency": "IDR",
+                        "endDate": end_date,
+                        "assets": {"totalAssets": total_assets}
+                    }
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::Value::Array(items))
+            .expect("financial statements should deserialize")
+    }
+
+    #[test]
+    fn financial_statements_show_the_latest_period_whatever_order_msn_sends() {
+        let raw = statements_ending(&[
+            ("q1", "2026-03-31T00:00:00Z", 1.0),
+            ("q2", "2026-06-30T00:00:00Z", 2.0),
+            ("q3", "2026-09-30T00:00:00Z", 3.0),
+            ("q1", "2025-03-31T00:00:00Z", 4.0),
+            ("q4", "2025-12-31T00:00:00Z", 5.0),
+            ("annual", "2025-12-31T00:00:00Z", 6.0),
+        ]);
+
+        let balance_sheet = parse_financial_statements("BBCA.JK", &raw)
+            .expect("financials should parse")
+            .balance_sheet
+            .expect("balance sheet should be present");
+
+        assert_eq!(
+            balance_sheet.end_date, "2026-09-30T00:00:00Z",
+            "MSN lists 2026 Q1 before Q3; the newest period must win"
+        );
+        assert_eq!(balance_sheet.values.get("totalAssets"), Some(&3.0));
+    }
+
+    #[test]
+    fn a_quarter_and_a_year_ending_the_same_day_show_the_quarter() {
+        let raw = statements_ending(&[
+            ("annual", "2025-12-31T00:00:00Z", 6.0),
+            ("q4", "2025-12-31T00:00:00Z", 5.0),
+            ("q3", "2025-09-30T00:00:00Z", 3.0),
+        ]);
+
+        let balance_sheet = parse_financial_statements("BBCA.JK", &raw)
+            .expect("financials should parse")
+            .balance_sheet
+            .expect("balance sheet should be present");
+
+        assert_eq!(balance_sheet.values.get("totalAssets"), Some(&5.0));
     }
 
     #[test]

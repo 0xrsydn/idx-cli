@@ -165,6 +165,8 @@ pub(super) struct RawFinancialStatement {
     pub(super) cash_flow: Option<RawStatementSection>,
     #[serde(rename = "incomeStatement")]
     pub(super) income_statements: Option<RawStatementSection>,
+    #[serde(rename = "type")]
+    pub(super) period: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
