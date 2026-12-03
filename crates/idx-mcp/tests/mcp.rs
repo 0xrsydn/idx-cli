@@ -653,6 +653,58 @@ fn the_order_book_needs_a_session_and_status_never_shows_tokens() {
     }
 }
 
+fn plant_cached_book(client: &Client, book: &Value, age: chrono::Duration) {
+    let path = client
+        ._home
+        .path()
+        .join("cache/idx/stockbit-orderbook/BBCA.JK.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let entry = json!({
+        "fetched_at": (chrono::Utc::now() - age).to_rfc3339(),
+        "ttl_secs": 5,
+        "schema_version": 1,
+        "data": book,
+    });
+    std::fs::write(path, entry.to_string()).unwrap();
+}
+
+#[test]
+fn an_old_order_book_is_an_error_result_not_a_stale_answer() {
+    let mut live = Client::start_with_env(&[], false, &[TEST_SESSION]);
+    let book = live.ok("get_orderbook", json!({"symbol": "BBCA"}))["data"].clone();
+    let twenty_days = chrono::Duration::days(20);
+
+    let mut refused = Client::start_with_env(
+        &[],
+        false,
+        &[TEST_SESSION, ("IDX_MOCK_STOCKBIT_STATUS", "401")],
+    );
+    for age in [twenty_days, chrono::Duration::minutes(5)] {
+        plant_cached_book(&refused, &book, age);
+        let (is_error, body) = refused.call("get_orderbook", json!({"symbol": "BBCA"}));
+        assert!(
+            is_error,
+            "issue #99: a refused session at {age} must not answer: {body}"
+        );
+        assert_eq!(body["code"], "AUTHERROR", "{body}");
+        assert!(body.get("data").is_none(), "{body}");
+    }
+
+    let mut unreachable =
+        Client::start_with_env(&[], false, &[TEST_SESSION, ("IDX_MOCK_ERROR", "1")]);
+    plant_cached_book(&unreachable, &book, twenty_days);
+    let (is_error, body) = unreachable.call("get_orderbook", json!({"symbol": "BBCA"}));
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{body}");
+
+    plant_cached_book(&unreachable, &book, chrono::Duration::minutes(5));
+    let stale = unreachable.ok("get_orderbook", json!({"symbol": "BBCA"}));
+    assert_eq!(stale["stale"], true, "{stale}");
+    assert_eq!(stale["data"], book);
+    let warnings = stale["warnings"].to_string();
+    assert!(warnings.contains("serving stale cache"), "{warnings}");
+}
+
 #[test]
 fn corporate_actions_need_a_session_and_keep_kinds_apart() {
     let mut client = Client::start(&[], false);

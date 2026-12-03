@@ -82,6 +82,12 @@ Quotes are cached for `quote_ttl` seconds and fundamentals for
 `fundamental_ttl`. `--offline` makes no network requests and serves cached
 data, even when stale; `--no-cache` always fetches.
 
+When a fetch fails, an expired cache entry is served in its place (with a
+warning) only while it is young enough: 15 minutes for quotes, order books and
+intraday data, 3 days for price history, 7 days for corporate actions and
+shareholder movements. Past that the error is reported. A refused Stockbit
+session is always an `AUTHERROR`; run `idx stockbit login` again.
+
 :::note
 A config created by `idx config init` before v0.3 pins `output = "table"`.
 Run `idx config set general.output auto` to get JSON when piped.

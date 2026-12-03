@@ -56,7 +56,9 @@ static CALL_SLOTS: Semaphore = Semaphore::const_new(4);
 
 const INSTRUCTIONS: &str = "Indonesian stock market (IDX) data. Market and financial \
 tools fetch live data (cached on disk) and wrap it as {data, source, fetched_at, stale}; \
-stale=true means an expired cache entry was served. An answer (or error) may carry \
+stale=true means a fetch failed and an expired cache entry was served instead: never \
+for a refused Stockbit session (that is AUTHERROR), and for quotes, order books and intraday \
+data only when it is at most 15 minutes old. An answer (or error) may carry \
 `warnings`: what idx worked around, such as a refused Stockbit session that made history \
 fall back to yahoo, or the failure behind a stale entry; pass on any that need the user. \
 An answer may also carry `next`: the step to take before answering the user. Ownership tools \

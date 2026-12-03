@@ -4142,3 +4142,121 @@ fn actions_kind_takes_the_old_json_names() {
     assert!(kinds.contains(&"expose"), "{kinds:?}");
     let _ = fs::remove_dir_all(root);
 }
+
+fn age_cache_entry(root: &Path, bucket: &str, key: &str, age: chrono::Duration) {
+    let path = root
+        .join("cache")
+        .join("idx")
+        .join(bucket)
+        .join(format!("{key}.json"));
+    let mut entry: Value =
+        serde_json::from_str(&fs::read_to_string(&path).expect("cached entry")).unwrap();
+    entry["fetched_at"] = (chrono::Utc::now() - age).to_rfc3339().into();
+    fs::write(&path, entry.to_string()).unwrap();
+}
+
+fn stockbit_cmd(root: &Path, failure: Option<(&str, &str)>, args: &[&str]) -> Command {
+    let mut cmd = mock_bin_with_root(root);
+    cmd.env("IDX_STOCKBIT_REFRESH_TOKEN", FAKE_STOCKBIT_TOKEN)
+        .args(["-o", "json"])
+        .args(args);
+    if let Some((name, value)) = failure {
+        cmd.env(name, value);
+    }
+    cmd
+}
+
+#[test]
+fn an_order_book_older_than_the_session_bound_is_an_error_not_a_stale_answer() {
+    let root = test_env_dir("orderbook-stale-bound");
+    let book = ["stocks", "orderbook", "BBCA"];
+    let live = run_success_json(&mut stockbit_cmd(&root, None, &book));
+    let refused = Some(("IDX_MOCK_STOCKBIT_STATUS", "401"));
+    let unreachable = Some(("IDX_MOCK_ERROR", "1"));
+
+    age_cache_entry(
+        &root,
+        "stockbit-orderbook",
+        "BBCA.JK",
+        chrono::Duration::days(20),
+    );
+    run_error_json_for(
+        &mut stockbit_cmd(&root, refused, &book),
+        "AUTHERROR",
+        "issue #99: a refused session with a 20-day-old book cached",
+    );
+    run_error_json_for(
+        &mut stockbit_cmd(&root, unreachable, &book),
+        "PROVIDERUNAVAILABLE",
+        "a 20-day-old book is past the live-session bound",
+    );
+
+    age_cache_entry(
+        &root,
+        "stockbit-orderbook",
+        "BBCA.JK",
+        chrono::Duration::minutes(5),
+    );
+    run_error_json_for(
+        &mut stockbit_cmd(&root, refused, &book),
+        "AUTHERROR",
+        "a refused session is not masked even by a minutes-old book",
+    );
+    let output = stockbit_cmd(&root, unreachable, &book)
+        .output()
+        .expect("run orderbook");
+    assert!(output.status.success(), "{output:?}");
+    let stale: Value = serde_json::from_slice(&output.stdout).expect("JSON on stdout");
+    assert_eq!(
+        stale, live,
+        "a minutes-old book stands in for a failed fetch"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("serving stale cache"), "{stderr}");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn stockbit_announcements_answer_autherror_on_a_refused_session_whatever_is_cached() {
+    let root = test_env_dir("stockbit-refused-cached");
+    let refused = Some(("IDX_MOCK_STOCKBIT_STATUS", "401"));
+    let unreachable = Some(("IDX_MOCK_ERROR", "1"));
+    let cases: [(&[&str], &str, &str); 3] = [
+        (
+            &["stocks", "actions", "BBCA", "--kind", "dividend"],
+            "stockbit-corpaction",
+            "dividend:BBCA.JK",
+        ),
+        (
+            &["stocks", "calendar", "--kind", "stock-dividend"],
+            "stockbit-corpaction",
+            "stock-dividend:market",
+        ),
+        (
+            &["ownership", "movements", "BBCA"],
+            "stockbit-movements",
+            "BBCA.JK:-:-:-:-:-:1p",
+        ),
+    ];
+    for (args, bucket, key) in cases {
+        let warm = run_success_json(&mut stockbit_cmd(&root, None, args));
+        age_cache_entry(&root, bucket, key, chrono::Duration::hours(7));
+        run_error_json_for(
+            &mut stockbit_cmd(&root, refused, args),
+            "AUTHERROR",
+            &format!("{args:?}: expired by an hour and refused"),
+        );
+        assert_eq!(
+            run_success_json(&mut stockbit_cmd(&root, unreachable, args)),
+            warm,
+            "{args:?}: within a week, an announcements entry stands in for a failed fetch"
+        );
+        age_cache_entry(&root, bucket, key, chrono::Duration::days(8));
+        run_error_json_for(
+            &mut stockbit_cmd(&root, unreachable, args),
+            "PROVIDERUNAVAILABLE",
+            &format!("{args:?}: past a week, announcements are too old to stand in"),
+        );
+    }
+    let _ = fs::remove_dir_all(root);
+}

@@ -484,3 +484,18 @@ CLI flags > environment variables > config file > defaults
   In JSON mode warnings and info are JSON lines,
   `{"level": "warning", "message": "..."}`, so stderr stays parseable.
   Staleness is not yet represented by a versioned JSON result envelope.
+- Under `CachePolicy::Default` a failed fetch falls back to an expired entry
+  (`stale: true`, warning naming the failure and `fetched_at`) only when the
+  bucket's `CacheSpec::stale_fallback` admits its age:
+  `StaleFallback::LIVE_SESSION` (15 min) for quotes, order books, intraday,
+  the screener and today's broker/stock summaries, a bound shorter than any
+  IDX trading break (lunch is at least 90 min), so a stale answer never crosses into
+  another session; `PRICE_HISTORY` (3 days, a weekend) for history and
+  technical reports; `ANNOUNCEMENTS` (7 days) for corporate actions and
+  shareholder movements, feeds that gain rows daily; `AnyAge` for
+  fundamentals, financials, profiles and closed sessions. An older entry is
+  not served and the fetch's error surfaces. An `AuthError` never falls back
+  at any age: a refused session needs a new sign-in, and masking it made each
+  Stockbit tool's answer depend on which of its cache keys happened to exist
+  (one stale, the next `AUTHERROR`). `--offline` is unchanged and serves any
+  age.

@@ -30,7 +30,13 @@ Tools that fetch live data return:
 
 `source` is the provider (`msn`, `yahoo`, `ipot`, `idx` or `stockbit`). Results are cached on disk;
 `stale` is true when an expired cache entry was served because a fresh fetch
-failed. Ownership tools return their data directly, from the local
+failed. A cached entry stands in only while it is young enough: 15 minutes for
+quotes, order books, intraday data, the screener and today's broker and flow
+summaries; 3 days for price history and technical analysis; 7 days for
+corporate actions and shareholder movements; any age for profiles, financials
+and past sessions. Older, the fetch's error comes back instead. A refused
+Stockbit session is always `AUTHERROR`, whatever is cached, since only signing
+in again fixes it. Ownership tools return their data directly, from the local
 database.
 
 What `idx` prints as a warning in a terminal comes back in `warnings`, on an

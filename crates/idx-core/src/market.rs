@@ -10,7 +10,7 @@ use crate::api::types::{Interval, Intraday, Ohlc, OrderBook, Period, Quote};
 use crate::api::{
     history_provider, history_source, idx_offset, intraday_provider, orderbook_provider, stockbit,
 };
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::{HistoryProviderKind, ProviderKind};
 use crate::error::IdxError;
 
@@ -71,6 +71,7 @@ impl Market<'_> {
                     bucket: &bucket,
                     key: &resolved,
                     ttl_secs,
+                    stale_fallback: StaleFallback::LIVE_SESSION,
                     subject: &resolved,
                     source: provider.kind().as_str(),
                 },
@@ -103,6 +104,7 @@ impl Market<'_> {
                 bucket: "stockbit-intraday",
                 key: &resolved,
                 ttl_secs: idx.config.quote_ttl.min(stockbit::CACHE_TTL_SECS),
+                stale_fallback: StaleFallback::LIVE_SESSION,
                 subject: &resolved,
                 source: stockbit::SOURCE,
             },
@@ -157,6 +159,7 @@ impl Market<'_> {
                     bucket: &bucket,
                     key: &key,
                     ttl_secs: idx.config.quote_ttl,
+                    stale_fallback: StaleFallback::PRICE_HISTORY,
                     subject: &resolved,
                     source: source.provider.as_str(),
                 },
@@ -207,6 +210,7 @@ impl Market<'_> {
                 bucket: "stockbit-orderbook",
                 key: &resolved,
                 ttl_secs: idx.config.quote_ttl.min(stockbit::CACHE_TTL_SECS),
+                stale_fallback: StaleFallback::LIVE_SESSION,
                 subject: &resolved,
                 source: stockbit::SOURCE,
             },
@@ -257,6 +261,7 @@ impl Market<'_> {
                 bucket: &bucket,
                 key: &key,
                 ttl_secs: idx.config.quote_ttl,
+                stale_fallback: StaleFallback::LIVE_SESSION,
                 subject: "screen",
                 source: idx.provider.kind().as_str(),
             },

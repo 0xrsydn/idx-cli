@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use crate::api::history_provider;
 use crate::api::types::{Fundamentals, Interval, Period};
 use crate::broker::types::{BrokerBoard, BrokerInvestor, BrokerRange};
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::HistoryProviderKind;
 use crate::error::IdxError;
 use crate::market::HistorySource;
@@ -138,6 +138,7 @@ impl Analysis<'_> {
                     bucket: &bucket,
                     key: &resolved,
                     ttl_secs: idx.config.quote_ttl,
+                    stale_fallback: StaleFallback::PRICE_HISTORY,
                     subject: &resolved,
                     source: source.provider.as_str(),
                 },
@@ -220,6 +221,7 @@ impl Analysis<'_> {
                 bucket: &bucket,
                 key: &resolved,
                 ttl_secs: idx.config.fundamental_ttl,
+                stale_fallback: StaleFallback::AnyAge,
                 subject: &resolved,
                 source: idx.provider.kind().as_str(),
             },

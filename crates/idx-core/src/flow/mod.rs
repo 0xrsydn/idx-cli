@@ -9,7 +9,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 
 use crate::api::{today_wib, trading_summary_provider};
 use crate::broker::types::{BrokerBoard, BrokerInvestor, BrokerQuery, BrokerSummary};
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use types::{FlowRange, FlowSource, ForeignFlow, ForeignFlowDay, StockDay};
 
@@ -224,6 +224,11 @@ impl Flow<'_> {
                     TTL_CLOSED_SECS
                 } else {
                     TTL_TODAY_SECS
+                },
+                stale_fallback: if date < today {
+                    StaleFallback::AnyAge
+                } else {
+                    StaleFallback::LIVE_SESSION
                 },
                 subject: &key,
                 source: FlowSource::Idx.as_str(),

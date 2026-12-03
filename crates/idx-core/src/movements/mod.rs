@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use chrono::Utc;
 
 use crate::api::{ShareholderMovementProvider, shareholder_movement_provider, stockbit};
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use crate::runtime;
 use types::{MAX_PAGES, MovementList, MovementQuery};
@@ -61,6 +61,7 @@ impl Movements<'_> {
                 bucket: BUCKET,
                 key: &key,
                 ttl_secs: TTL_SECS,
+                stale_fallback: StaleFallback::ANNOUNCEMENTS,
                 subject: &subject,
                 source: stockbit::SOURCE,
             },

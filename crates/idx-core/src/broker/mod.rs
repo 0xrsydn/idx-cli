@@ -10,7 +10,7 @@ use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use crate::api::ipot::BrokerSummaryRaw;
 use crate::api::{broker_provider, today_wib};
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use types::{BrokerBoard, BrokerInvestor, BrokerQuery, BrokerRange, BrokerSummary};
 
@@ -109,6 +109,11 @@ impl Broker<'_> {
                     TTL_CLOSED_SECS
                 } else {
                     TTL_TODAY_SECS
+                },
+                stale_fallback: if query.to < today {
+                    StaleFallback::AnyAge
+                } else {
+                    StaleFallback::LIVE_SESSION
                 },
                 subject: &resolved,
                 source: SOURCE,

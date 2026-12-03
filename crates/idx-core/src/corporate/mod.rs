@@ -9,7 +9,7 @@ pub mod types;
 use chrono::{NaiveDate, Utc};
 
 use crate::api::{corporate_action_provider, stockbit, today_wib};
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use types::{ActionKind, CalendarRange, CorporateAction};
 
@@ -109,6 +109,7 @@ impl Corporate<'_> {
                     bucket: BUCKET,
                     key: &key,
                     ttl_secs: TTL_SECS,
+                    stale_fallback: StaleFallback::ANNOUNCEMENTS,
                     subject,
                     source: stockbit::SOURCE,
                 },

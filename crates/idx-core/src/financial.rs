@@ -5,7 +5,7 @@ use crate::api::types::{
     CompanyProfile, EarningsData, EarningsReport, FinancialStatements, InsightData, NewsItem,
     SentimentData,
 };
-use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, cached_fetch};
+use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 
 pub struct Financial<'a> {
@@ -162,6 +162,7 @@ impl Financial<'_> {
                 bucket: &bucket,
                 key,
                 ttl_secs,
+                stale_fallback: StaleFallback::AnyAge,
                 subject,
                 source: self.idx.provider.kind().as_str(),
             },
