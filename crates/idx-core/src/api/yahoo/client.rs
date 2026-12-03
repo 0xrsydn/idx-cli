@@ -47,12 +47,9 @@ impl YahooClient {
         }
     }
 
-    /// Yahoo's name for a resolved symbol. An index has no exchange suffix
-    /// there (`^JKSE`, not the `^JKSE.JK` idx resolves it to), and its caret
-    /// is escaped for the URL path.
     fn yahoo_symbol(symbol: &str) -> String {
         match symbol.strip_prefix('^') {
-            Some(index) => format!("%5E{}", index.strip_suffix(".JK").unwrap_or(index)),
+            Some(index) => format!("%5E{index}"),
             None => symbol.to_string(),
         }
     }
@@ -324,7 +321,7 @@ mod tests {
     /// Yahoo lists an index without the exchange suffix idx resolves it to.
     #[test]
     fn index_tickers_drop_the_exchange_suffix() {
-        assert_eq!(YahooClient::yahoo_symbol("^JKSE.JK"), "%5EJKSE");
+        assert_eq!(YahooClient::yahoo_symbol("^JKSE"), "%5EJKSE");
         assert_eq!(YahooClient::yahoo_symbol("^GSPC"), "%5EGSPC");
         assert_eq!(YahooClient::yahoo_symbol("BBCA.JK"), "BBCA.JK");
     }

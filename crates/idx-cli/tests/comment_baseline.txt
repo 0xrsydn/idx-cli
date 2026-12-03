@@ -34,7 +34,7 @@
 40 crates/idx-core/src/api/stockbit/parse.rs
 69 crates/idx-core/src/api/stockbit/signin.rs
 75 crates/idx-core/src/api/types.rs
-8 crates/idx-core/src/api/yahoo/client.rs
+5 crates/idx-core/src/api/yahoo/client.rs
 7 crates/idx-core/src/api/yahoo/map.rs
 27 crates/idx-core/src/broker/mod.rs
 47 crates/idx-core/src/broker/types.rs

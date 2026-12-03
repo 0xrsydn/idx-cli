@@ -105,12 +105,11 @@ pub fn stockbit_code(resolved: &str) -> Result<String, IdxError> {
             "{resolved}: Stockbit covers IDX (.JK) symbols only"
         ))
     };
-    let code = resolved.strip_suffix(".JK").ok_or_else(unsupported)?;
-    let code = match code.strip_prefix('^') {
+    let code = match resolved.strip_prefix('^') {
         Some("JKSE") => "IHSG",
         Some("JKLQ45") => "LQ45",
         Some(_) => return Err(unsupported()),
-        None => code,
+        None => resolved.strip_suffix(".JK").ok_or_else(unsupported)?,
     };
     let plain = |c: char| c.is_ascii_alphanumeric();
     if !code.starts_with(plain) || !code.chars().all(|c| plain(c) || c == '-') {
@@ -362,7 +361,7 @@ mod tests {
 
     #[test]
     fn index_keeps_decimals_in_the_series_and_rounds_the_quote() {
-        let day = parse_symbol_page("^JKSE.JK", &fixture("stockbit_symbol_ihsg.html")).unwrap();
+        let day = parse_symbol_page("^JKSE", &fixture("stockbit_symbol_ihsg.html")).unwrap();
         let q = &day.quote;
         assert_eq!(
             (q.price, q.prev_close, q.change),
@@ -445,8 +444,12 @@ mod tests {
     #[test]
     fn codes_map_idx_symbols_and_index_tickers() {
         assert_eq!(stockbit_code("BBCA.JK").unwrap(), "BBCA");
-        assert_eq!(stockbit_code("^JKSE.JK").unwrap(), "IHSG");
-        assert_eq!(stockbit_code("^JKLQ45.JK").unwrap(), "LQ45");
+        assert_eq!(stockbit_code("^JKSE").unwrap(), "IHSG");
+        assert_eq!(stockbit_code("^JKLQ45").unwrap(), "LQ45");
+        assert!(matches!(
+            stockbit_code("^GSPC"),
+            Err(IdxError::Unsupported(_))
+        ));
         assert_eq!(
             stockbit_code("INET-W.JK").unwrap(),
             "INET-W",

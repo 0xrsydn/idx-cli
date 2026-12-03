@@ -1,7 +1,9 @@
 ### Bug Fixes
 
 - `ownership entity` and `get_investor_holdings` report an unknown investor as not found instead of a parse error, and so do `ownership graph` for an unknown root and `ownership resolve merge` for an unknown entity id. (#102)
+- An index such as `^JKSE` keeps its own name in quotes, intraday, technical reports and errors instead of gaining an exchange suffix (`^JKSE.JK`); `^JKSE.JK` typed by hand still names the index. (#102)
 
 ### Output Changes
 
 - An unknown investor (`ownership entity`, `get_investor_holdings`), graph root or merge id now fails with `SYMBOLNOTFOUND` and exit code 3 instead of `PARSEERROR` and exit code 1; a known ticker with no holders (for the chosen `--source`) fails with `NOMARKETDATA` and exit code 3 instead of `PARSEERROR`. (#102)
+- The `symbol` of an index in JSON and MCP results (`quote.symbol` from `get_intraday`, `symbol` in technical reports and `compare_stocks` failures) is `^JKSE`, not `^JKSE.JK`; a broker summary or foreign flow asked of an index fails at once with `UNSUPPORTED` instead of timing out upstream. (#102)

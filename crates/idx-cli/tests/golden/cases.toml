@@ -253,7 +253,7 @@ args = ["stocks", "intraday", "BBCA"]
 [[case]]
 name = "stocks-intraday-index"
 args = ["stocks", "intraday", "^JKSE"]
-formats = ["table"]
+formats = ["json", "table"]
 
 [[case]]
 name = "stocks-intraday-suspended"

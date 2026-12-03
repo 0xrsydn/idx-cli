@@ -344,6 +344,12 @@ fn intraday_is_stockbit_whichever_provider_and_empty_sessions_are_data() {
     assert_eq!(points.len(), 2);
     assert_eq!(points[1]["time"], "2026-10-22T16:14:00+07:00");
 
+    let index = client.ok("get_intraday", json!({"symbol": "^JKSE", "tail": 5}));
+    assert_eq!(
+        index["data"]["quote"]["symbol"], "^JKSE",
+        "an index takes no exchange suffix"
+    );
+
     let suspended = client.ok("get_intraday", json!({"symbol": "MABA"}));
     assert_eq!(suspended["data"]["points"], json!([]));
     assert_eq!(

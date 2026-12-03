@@ -79,7 +79,7 @@ impl Market<'_> {
                 || provider.market().quote(&resolved),
                 Ok,
             )?;
-            if resolved.ends_with(".JK") {
+            if resolved.ends_with(".JK") || crate::api::is_index_symbol(&resolved) {
                 mark_behind_session(&mut quote.data, session);
             }
             quotes.push(quote);
@@ -501,10 +501,10 @@ mod tests {
     fn an_index_asked_of_msn_goes_to_yahoo() {
         use super::quote_route;
         use crate::config::ProviderKind::{Msn, Stockbit, Yahoo};
-        assert_eq!(quote_route(Msn, "^JKSE.JK"), Yahoo);
+        assert_eq!(quote_route(Msn, "^JKSE"), Yahoo);
         assert_eq!(quote_route(Msn, "BBCA.JK"), Msn);
-        assert_eq!(quote_route(Stockbit, "^JKSE.JK"), Stockbit);
-        assert_eq!(quote_route(Yahoo, "^JKSE.JK"), Yahoo);
+        assert_eq!(quote_route(Stockbit, "^JKSE"), Stockbit);
+        assert_eq!(quote_route(Yahoo, "^JKSE"), Yahoo);
     }
 
     fn sample_quote(symbol: &str, change_pct: Option<f64>) -> Quote {

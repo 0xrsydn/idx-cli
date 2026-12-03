@@ -246,13 +246,25 @@ pub fn resolve_symbol(symbol: &str, exchange: &str) -> Result<String, IdxError> 
             symbol.trim()
         )));
     }
+    let exchange = exchange.trim().to_uppercase();
+    if is_index_symbol(&trimmed) {
+        let listed_suffix = format!(".{exchange}");
+        return Ok(trimmed
+            .strip_suffix(listed_suffix.as_str())
+            .unwrap_or(&trimmed)
+            .to_string());
+    }
     if let Some((base, suffix)) = trimmed.rsplit_once('.')
         && !base.is_empty()
         && !suffix.is_empty()
     {
         return Ok(trimmed);
     }
-    Ok(format!("{trimmed}.{}", exchange.trim().to_uppercase()))
+    Ok(format!("{trimmed}.{exchange}"))
+}
+
+pub(crate) fn is_index_symbol(resolved: &str) -> bool {
+    resolved.starts_with('^')
 }
 
 pub fn default_provider(provider: ProviderKind, verbose: bool) -> SelectedProvider {
@@ -477,7 +489,17 @@ mod tests {
                 "{bad:?} accepted"
             );
         }
-        assert_eq!(resolve_symbol("^jkse", "JK").unwrap(), "^JKSE.JK");
+        assert_eq!(
+            resolve_symbol("^jkse", "JK").unwrap(),
+            "^JKSE",
+            "an index is not listed on an exchange, so it takes no suffix"
+        );
+        assert_eq!(resolve_symbol("^JKLQ45", "jk").unwrap(), "^JKLQ45");
+        assert_eq!(
+            resolve_symbol("^jkse.jk", "JK").unwrap(),
+            "^JKSE",
+            "the suffixed form older releases printed still names the index"
+        );
         assert_eq!(resolve_symbol("BRK-B.US", "JK").unwrap(), "BRK-B.US");
     }
 
