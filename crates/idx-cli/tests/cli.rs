@@ -2171,6 +2171,66 @@ fn ownership_import_file_xlsx_supports_ticker_and_releases() {
     assert_eq!(releases[0]["row_count"].as_u64(), Some(17));
 }
 
+#[test]
+fn ownership_lookups_of_an_unknown_name_are_not_found_rather_than_parse_errors() {
+    let root = test_env_dir("ownership-unknown-lookups");
+    let db_path = root.join("ownership.db");
+    let xlsx_path = root.join("peng-2026-08-00017-satu-persen.xlsx");
+    fs::write(
+        &xlsx_path,
+        include_bytes!("../../idx-core/tests/fixtures/ksei_above1_20260831_excerpt.xlsx"),
+    )
+    .expect("write xlsx fixture");
+    bin_with_root(&root)
+        .args([
+            "config",
+            "set",
+            "ownership.db_path",
+            db_path.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    run_success_json(bin_with_root(&root).args([
+        "-o",
+        "json",
+        "ownership",
+        "import",
+        "--file",
+        xlsx_path.to_str().unwrap(),
+    ]));
+
+    for args in [
+        ["ownership", "entity", "ZZZZZZNOTANINVESTOR"],
+        ["ownership", "ticker", "ZZZZ"],
+        ["ownership", "graph", "ZZZZZZNOTANINVESTOR"],
+    ] {
+        let case = args.join(" ");
+        let output = bin_with_root(&root)
+            .args(["-o", "json"])
+            .args(args)
+            .output()
+            .expect("run lookup");
+        assert_eq!(output.status.code(), Some(3), "{case}: {output:?}");
+        run_error_json_for(
+            bin_with_root(&root).args(["-o", "json"]).args(args),
+            "SYMBOLNOTFOUND",
+            &case,
+        );
+    }
+
+    let known = run_success_json(bin_with_root(&root).args([
+        "-o",
+        "json",
+        "ownership",
+        "entity",
+        "dwimuria",
+    ]));
+    assert_eq!(
+        known["entity"]["canonical_name"],
+        "DWIMURIA INVESTAMA ANDALAN"
+    );
+}
+
 /// A report fetched by other means (a browser when IDX refuses curl) keeps its
 /// provenance: `--source-url` is recorded as an import by `--url` would.
 #[test]

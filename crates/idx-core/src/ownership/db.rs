@@ -1202,8 +1202,8 @@ pub fn merge_entities(conn: &Connection, keep_id: i64, merge_id: i64) -> Result<
             .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
         if keep_exists != 1 || merge_exists != 1 {
-            return Err(IdxError::ParseError(format!(
-                "entity not found: keep_id={keep_id}, merge_id={merge_id}"
+            return Err(IdxError::SymbolNotFound(format!(
+                "entity keep_id={keep_id} or merge_id={merge_id}"
             )));
         }
 

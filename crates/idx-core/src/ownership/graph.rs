@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::IdxError;
 use crate::ownership::types::{GraphEdge, GraphNode, GraphNodeType, OwnershipSource};
@@ -145,7 +145,8 @@ fn detect_root_node(conn: &Connection, root: &str) -> Result<String, IdxError> {
             params![root],
             |row| row.get::<_, String>(0),
         )
-        .ok();
+        .optional()
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
     if let Some(code) = maybe_ticker {
         return Ok(format!("ticker:{code}"));
@@ -162,14 +163,15 @@ fn detect_root_node(conn: &Connection, root: &str) -> Result<String, IdxError> {
             params![q],
             |row| row.get::<_, i64>(0),
         )
-        .ok();
+        .optional()
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
     if let Some(entity_id) = maybe_entity_id {
         return Ok(format!("entity:{entity_id}"));
     }
 
-    Err(IdxError::ParseError(format!(
-        "graph root not found as ticker or entity: {root}"
+    Err(IdxError::SymbolNotFound(format!(
+        "graph root {root} (neither a ticker nor an investor)"
     )))
 }
 

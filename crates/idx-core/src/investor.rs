@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use chrono::{NaiveDate, Utc};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -107,7 +107,7 @@ impl Investor {
         let symbol = symbol.trim().to_uppercase();
         let mut data = db::query_ticker_holdings(&conn, &symbol)?;
         if data.holders.is_empty() {
-            return Err(IdxError::ParseError(format!(
+            return Err(IdxError::NoMarketData(format!(
                 "no ownership data found for symbol {symbol}"
             )));
         }
@@ -126,7 +126,7 @@ impl Investor {
         }
 
         if data.holders.is_empty() {
-            return Err(IdxError::ParseError(format!(
+            return Err(IdxError::NoMarketData(format!(
                 "no {source} ownership data found for symbol {symbol}"
             )));
         }
@@ -151,7 +151,9 @@ impl Investor {
                 rusqlite::params![pattern],
                 |row| row.get::<_, i64>(0),
             )
-            .map_err(|_| IdxError::ParseError(format!("entity not found: {name}")))?;
+            .optional()
+            .map_err(|e| IdxError::DatabaseError(e.to_string()))?
+            .ok_or_else(|| IdxError::SymbolNotFound(format!("investor {name}")))?;
         db::query_entity_holdings(&conn, entity_id)
     }
 

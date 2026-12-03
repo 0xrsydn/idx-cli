@@ -926,6 +926,17 @@ fn ownership_tools_read_the_local_database() {
 
     let (is_error, body) = client.call("get_shareholders", json!({"ticker": "ZZZZ"}));
     assert!(is_error, "{body}");
+    assert_eq!(body["code"], "SYMBOLNOTFOUND", "{body}");
+
+    let (is_error, body) = client.call(
+        "get_investor_holdings",
+        json!({"entity": "ZZZZZZNOTANINVESTOR"}),
+    );
+    assert!(is_error, "{body}");
+    assert_eq!(
+        body["code"], "SYMBOLNOTFOUND",
+        "an unknown investor is not found, not a parse failure: {body}"
+    );
 
     let holdings = client.ok("get_investor_holdings", json!({"entity": "DWIMURIA"}));
     assert!(
