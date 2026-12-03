@@ -1,3 +1,4 @@
+use crate::api::round_price;
 use crate::api::types::{Fundamentals, Ohlc, Quote};
 use crate::error::IdxError;
 
@@ -231,14 +232,6 @@ pub(super) fn parse_fundamentals(
                     .map(|n| n.round() as u64)
             }),
     })
-}
-
-/// Prices are IDR; anything non-finite, negative, or above this is not a
-/// real quote, and treating it as missing keeps arithmetic from overflowing.
-const MAX_PRICE: f64 = 1e12;
-
-fn round_price(value: f64) -> Option<i64> {
-    (value.is_finite() && (0.0..=MAX_PRICE).contains(&value)).then(|| value.round() as i64)
 }
 
 pub(super) fn map_yahoo_error(symbol: &str, endpoint: &str, err: &ChartError) -> IdxError {

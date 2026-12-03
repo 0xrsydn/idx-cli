@@ -670,4 +670,411 @@ mod tests {
     fn rejects_non_xlsx_bytes() {
         assert!(parse_above1_xlsx_bytes(b"%PDF-1.7 not a workbook").is_err());
     }
+
+    mod properties {
+        use proptest::prelude::*;
+        use proptest::sample::Index;
+
+        use super::*;
+        use crate::mutation;
+        use crate::ownership::types::{InvestorTypeCode, Locality};
+
+        const AUGUST: &[u8] =
+            include_bytes!("../../tests/fixtures/ksei_above1_20260831_excerpt.xlsx");
+        const OCTOBER: &[u8] =
+            include_bytes!("../../tests/fixtures/ksei_above1_20261030_excerpt.xlsx");
+        const XML_TOKENS: &[&str] = &[
+            "<row>",
+            "</row>",
+            "<row r=\"9\">",
+            "<row r=\"-1\">",
+            "<c r=\"A9\">",
+            "<c>",
+            "</c>",
+            "<c r=\"B9\" t=\"s\"><v>",
+            "<c r=\"C9\" t=\"b\"><v>",
+            "<c r=\"D9\" t=\"inlineStr\"><is><t>",
+            "<v>",
+            "</v>",
+            "<v>-1</v>",
+            "<v>1e400</v>",
+            "<v>NaN</v>",
+            "<v>99999</v>",
+            "<si><t>DATE</t></si>",
+            "<si/>",
+            "<rPh><t>",
+            "&amp;",
+            "&bogus;",
+            "&#0;",
+            "\"",
+            "<",
+            ">",
+        ];
+        const CELL_VALUES: &[&str] = &[
+            "",
+            " ",
+            "0",
+            "-0",
+            "-1",
+            "1e3",
+            "1e400",
+            "NaN",
+            "inf",
+            "-inf",
+            "1,000",
+            "100",
+            "100.0",
+            "100.004",
+            "99.995",
+            "-0.001",
+            "0.5",
+            "9223372036854775807",
+            "9223372036854775808",
+            "46265",
+            "46265.75",
+            "0",
+            "2958465",
+            "2958466",
+            "31-Aug-2026",
+            "31-aug-2026",
+            "30-Feb-2026",
+            "BBCA",
+            "TRUE",
+            "PT DWIMURIA",
+            "CORPORATE",
+            "L",
+            "F",
+            "D",
+            "A",
+            "X",
+            "\u{661}\u{662}",
+            "\u{a0}12",
+        ];
+        const LETTERS: [&str; 13] = [
+            "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        ];
+
+        fn unpacked(bytes: &'static [u8]) -> (String, String) {
+            let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("fixture is a zip");
+            let strings = read_zip_entry(&mut zip, "xl/sharedStrings.xml")
+                .expect("fixture shared strings read")
+                .expect("fixture has shared strings");
+            let sheet_name = first_worksheet_name(&mut zip).expect("fixture has a sheet");
+            let sheet = read_zip_entry(&mut zip, &sheet_name)
+                .expect("fixture sheet read")
+                .expect("fixture sheet present");
+            (strings, sheet)
+        }
+
+        fn layout() -> impl Strategy<Value = (HashMap<&'static str, &'static str>, Vec<SheetRow>)> {
+            (
+                Just(LETTERS.to_vec()).prop_shuffle(),
+                any::<bool>(),
+                any::<bool>(),
+                0..4usize,
+            )
+                .prop_map(|(letters, controller, legacy_label, disclaimers)| {
+                    let mut labels: Vec<&'static str> = EXPECTED_HEADER.to_vec();
+                    if controller {
+                        labels.push("CONTROLLER_OR_AFFILIATE");
+                    }
+                    let columns: HashMap<_, _> = labels.iter().copied().zip(letters).collect();
+                    let header = SheetRow {
+                        number: disclaimers + 1,
+                        cells: columns
+                            .iter()
+                            .map(|(label, letter)| {
+                                let label = match (*label, legacy_label) {
+                                    ("INVESTOR_CLASSIFICATION", true) => "investor type",
+                                    (label, _) => label,
+                                };
+                                (letter.to_string(), label.to_string())
+                            })
+                            .collect(),
+                    };
+                    let mut preamble: Vec<SheetRow> = (0..disclaimers)
+                        .map(|index| SheetRow {
+                            number: index + 1,
+                            cells: HashMap::from([(
+                                "A".to_string(),
+                                "[PUBLIC] DISCLAIMER".to_string(),
+                            )]),
+                        })
+                        .collect();
+                    preamble.push(header);
+                    (columns, preamble)
+                })
+        }
+
+        #[derive(Debug, Clone)]
+        struct Holder {
+            ticker: &'static str,
+            issuer: &'static str,
+            investor: &'static str,
+            classification: (&'static str, Option<&'static str>),
+            locality: (&'static str, Option<Locality>),
+            nationality: &'static str,
+            domicile: &'static str,
+            scripless: Option<i64>,
+            scrip: Option<i64>,
+            total: i64,
+            percentage_bps: i64,
+            noise: i64,
+            date: NaiveDate,
+            date_as_text: bool,
+            controller: &'static str,
+        }
+
+        impl Holder {
+            fn cells(
+                &self,
+                columns: &HashMap<&'static str, &'static str>,
+            ) -> HashMap<String, String> {
+                let shares =
+                    |count: Option<i64>| count.map(|count| count.to_string()).unwrap_or_default();
+                let percent = self.percentage_bps as f64 / 100.0;
+                let noisy = match percent > 0.0 {
+                    true => f64::from_bits(percent.to_bits().wrapping_add_signed(self.noise)),
+                    false => percent,
+                };
+                let epoch = NaiveDate::from_ymd_opt(1899, 12, 30).unwrap();
+                let date = match self.date_as_text {
+                    true => self.date.format("%d-%b-%Y").to_string(),
+                    false => (self.date - epoch).num_days().to_string(),
+                };
+                [
+                    ("DATE", date),
+                    ("SHARE_CODE", self.ticker.to_string()),
+                    ("ISSUER_NAME", self.issuer.to_string()),
+                    ("INVESTOR_NAME", self.investor.to_string()),
+                    ("INVESTOR_CLASSIFICATION", self.classification.0.to_string()),
+                    ("LOCAL_FOREIGN", self.locality.0.to_string()),
+                    ("NATIONALITY", self.nationality.to_string()),
+                    ("DOMICILE", self.domicile.to_string()),
+                    ("HOLDINGS_SCRIPLESS", shares(self.scripless)),
+                    ("HOLDINGS_SCRIP", shares(self.scrip)),
+                    ("TOTAL_HOLDING_SHARES", self.total.to_string()),
+                    ("PERCENTAGE", noisy.to_string()),
+                    ("CONTROLLER_OR_AFFILIATE", self.controller.to_string()),
+                ]
+                .into_iter()
+                .filter_map(|(label, value)| {
+                    columns.get(label).map(|letter| (letter.to_string(), value))
+                })
+                .collect()
+            }
+
+            fn holding(&self) -> KseiHoldingDraft {
+                let text =
+                    |value: &str| Some(value.trim().to_string()).filter(|value| !value.is_empty());
+                KseiHoldingDraft {
+                    ticker_code: self.ticker.trim().to_string(),
+                    issuer_name: text(self.issuer),
+                    raw_investor_name: self.investor.trim().to_string(),
+                    investor_type: self
+                        .classification
+                        .1
+                        .map(|code| InvestorTypeCode(code.to_string())),
+                    locality: self.locality.1,
+                    nationality: text(self.nationality),
+                    domicile: text(self.domicile),
+                    holdings_scripless: self.scripless.unwrap_or(0),
+                    holdings_scrip: self.scrip.unwrap_or(0),
+                    total_shares: self.total,
+                    percentage_bps: self.percentage_bps,
+                    report_date: self.date,
+                }
+            }
+        }
+
+        fn holder() -> impl Strategy<Value = Holder> {
+            let shares = 0..=1_000_000_000_000_000i64;
+            let date = (2000..2040i32, 1..=12u32, 1..=28u32)
+                .prop_map(|(year, month, day)| NaiveDate::from_ymd_opt(year, month, day).unwrap());
+            (
+                (
+                    prop::sample::select(vec!["BBCA", "TRUE", " ZYRX "]),
+                    prop::sample::select(vec!["BANK CENTRAL ASIA Tbk", "", "  "]),
+                    prop::sample::select(vec![
+                        "PT DWIMURIA INVESTAMA ANDALAN",
+                        " TIMOTHY SIDDIK SHU ",
+                        "&",
+                    ]),
+                    prop::sample::select(vec![
+                        ("CORPORATE", Some("CORPORATE")),
+                        ("cp", Some("CP")),
+                        ("", None),
+                    ]),
+                    prop::sample::select(vec![
+                        ("L         ", Some(Locality::Local)),
+                        ("a", Some(Locality::Foreign)),
+                        ("LOCAL", None),
+                        ("", None),
+                    ]),
+                    prop::sample::select(vec!["INDONESIAN", ""]),
+                    prop::sample::select(vec!["INDONESIA", " SINGAPORE", ""]),
+                ),
+                (
+                    proptest::option::of(shares.clone()),
+                    proptest::option::of(shares.clone()),
+                    shares,
+                    0..=10_000i64,
+                    -2..=2i64,
+                    date,
+                    any::<bool>(),
+                    prop::sample::select(vec!["CONTROLLER", "AFFILIATE OF THE CONTROLLER", ""]),
+                ),
+            )
+                .prop_map(
+                    |(
+                        (ticker, issuer, investor, classification, locality, nationality, domicile),
+                        (
+                            scripless,
+                            scrip,
+                            total,
+                            percentage_bps,
+                            noise,
+                            date,
+                            date_as_text,
+                            controller,
+                        ),
+                    )| Holder {
+                        ticker,
+                        issuer,
+                        investor,
+                        classification,
+                        locality,
+                        nationality,
+                        domicile,
+                        scripless,
+                        scrip,
+                        total,
+                        percentage_bps,
+                        noise,
+                        date,
+                        date_as_text,
+                        controller,
+                    },
+                )
+        }
+
+        fn row_values() -> impl Strategy<Value = Vec<(&'static str, &'static str)>> {
+            let typical = |label: &str| -> Vec<&'static str> {
+                match label {
+                    "DATE" => vec!["46265", "46265.75", "31-Aug-2026", "1", "2958465"],
+                    "SHARE_CODE" | "INVESTOR_NAME" => vec!["BBCA", "TRUE", " PT DWIMURIA "],
+                    "HOLDINGS_SCRIPLESS" | "HOLDINGS_SCRIP" | "TOTAL_HOLDING_SHARES" => {
+                        vec!["0", "454011607", "1,000", "1e3", "100.0"]
+                    }
+                    "PERCENTAGE" => vec!["0", "54.94", "1.1499999999999999", "100", "99.995"],
+                    _ => vec!["CORPORATE", "L", "INDONESIA", ""],
+                }
+            };
+            EXPECTED_HEADER
+                .iter()
+                .chain(&IGNORED_HEADER)
+                .map(|label| {
+                    let value = prop_oneof![
+                        6 => prop::sample::select(typical(label)),
+                        1 => prop::sample::select(CELL_VALUES),
+                    ];
+                    (Just(*label), value)
+                })
+                .collect::<Vec<_>>()
+        }
+
+        fn holdings_within_the_rules(
+            parsed: &Result<Vec<KseiHoldingDraft>, IdxError>,
+        ) -> Result<(), TestCaseError> {
+            for holding in parsed.iter().flatten() {
+                let broken = holding.broken_rule();
+                prop_assert!(broken.is_none(), "{:?}: {:?}", broken, holding);
+            }
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn any_bytes_are_a_register_or_an_error(
+                bytes in prop::collection::vec(any::<u8>(), 0..2048),
+                zip_magic in any::<bool>(),
+            ) {
+                let bytes = match zip_magic {
+                    true => [b"PK\x03\x04".as_slice(), &bytes].concat(),
+                    false => bytes,
+                };
+                holdings_within_the_rules(&parse_above1_xlsx_bytes(&bytes))?;
+            }
+
+            #[test]
+            fn a_corrupted_workbook_is_a_register_or_an_error(
+                october in any::<bool>(),
+                writes in prop::collection::vec((any::<Index>(), any::<u8>()), 1..8),
+                cut in proptest::option::weighted(0.2, any::<Index>()),
+            ) {
+                let workbook = if october { OCTOBER } else { AUGUST };
+                let corrupted = mutation::corrupt(workbook, &writes, cut);
+                holdings_within_the_rules(&parse_above1_xlsx_bytes(&corrupted))?;
+            }
+
+            #[test]
+            fn a_mutated_worksheet_is_a_register_or_an_error(
+                october in any::<bool>(),
+                sheet_edits in mutation::edits(XML_TOKENS),
+                string_edits in proptest::option::weighted(0.3, mutation::edits(XML_TOKENS)),
+            ) {
+                let (strings, sheet) = unpacked(if october { OCTOBER } else { AUGUST });
+                let strings = match &string_edits {
+                    Some(edits) => mutation::apply(&strings, edits),
+                    None => strings,
+                };
+                let parsed = parse_shared_strings(&strings)
+                    .and_then(|strings| parse_sheet_rows(&mutation::apply(&sheet, &sheet_edits), &strings))
+                    .and_then(|rows| drafts_from_rows(&rows));
+                holdings_within_the_rules(&parsed)?;
+            }
+
+            #[test]
+            fn any_cell_values_are_holdings_within_the_rules_or_an_error(
+                (columns, mut rows) in layout(),
+                values in prop::collection::vec(row_values(), 1..4),
+            ) {
+                let first = rows.len() + 1;
+                rows.extend(values.iter().enumerate().map(|(index, values)| SheetRow {
+                    number: first + index,
+                    cells: values
+                        .iter()
+                        .filter_map(|(label, value)| columns.get(label).map(|letter| (letter.to_string(), value.to_string())))
+                        .collect(),
+                }));
+                let parsed = drafts_from_rows(&rows);
+                if let Err(err) = &parsed {
+                    let message = err.to_string();
+                    let names_a_row = (first..first + values.len())
+                        .any(|row| message.contains(&format!("row {row}:")) || message.contains(&format!("row {row} ")));
+                    prop_assert!(names_a_row || message.contains("no holder rows"), "{}", message);
+                }
+                holdings_within_the_rules(&parsed)?;
+            }
+
+            #[test]
+            fn a_register_row_reads_back_as_the_holding_it_describes(
+                (columns, mut rows) in layout(),
+                holders in prop::collection::vec(holder(), 1..6),
+                blank_after in prop::collection::vec(any::<bool>(), 6),
+            ) {
+                for (holder, blank) in holders.iter().zip(&blank_after) {
+                    let number = rows.len() + 1;
+                    rows.push(SheetRow { number, cells: holder.cells(&columns) });
+                    if *blank {
+                        rows.push(SheetRow { number: number + 1, cells: HashMap::new() });
+                    }
+                }
+                let expected: Vec<_> = holders.iter().map(Holder::holding).collect();
+                let parsed = drafts_from_rows(&rows);
+                prop_assert_eq!(parsed.as_ref().ok(), Some(&expected), "{:?}", parsed.as_ref().err());
+                holdings_within_the_rules(&parsed)?;
+            }
+        }
+    }
 }

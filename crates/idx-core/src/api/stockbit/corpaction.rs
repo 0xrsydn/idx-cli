@@ -438,4 +438,58 @@ mod tests {
         assert_eq!(clock("09:00:00"), "09:00");
         assert_eq!(clock("10:30"), "10:30");
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::mutation;
+
+        const BODIES: &[&str] = &[
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_bonus.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_dividend_bbca.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_dividend.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_ipo.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_ipo_rans.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_pubex_bbca.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_pubex.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_reversesplit.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_rightissue.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_rups_bbca.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_rups.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_stock_dividend.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_stocksplit_bbca.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_stocksplit.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_tenderoffer.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_corpaction_warrant.json"),
+        ];
+        const KINDS: &[ActionKind] = &[
+            ActionKind::Dividend,
+            ActionKind::StockDividend,
+            ActionKind::Bonus,
+            ActionKind::Rights,
+            ActionKind::Warrant,
+            ActionKind::Split,
+            ActionKind::ReverseSplit,
+            ActionKind::Meeting,
+            ActionKind::PublicExpose,
+            ActionKind::Ipo,
+            ActionKind::TenderOffer,
+        ];
+
+        proptest! {
+            #[test]
+            fn any_kind_over_a_mutated_body_is_actions_or_an_error(
+                kind in prop::sample::select(KINDS),
+                body in prop::sample::select(BODIES),
+                edits in mutation::json_edits(),
+            ) {
+                let parsed = parse_corporate_actions(kind, &mutation::apply_json(body, &edits));
+                if let Ok(actions) = &parsed {
+                    let json = serde_json::to_string(actions);
+                    prop_assert!(json.is_ok(), "{:?}", json.err());
+                }
+            }
+        }
+    }
 }

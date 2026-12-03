@@ -479,3 +479,106 @@ fn parse_named<T: Clone>(
             ))
         })
 }
+
+#[cfg(test)]
+const PRICE_CEILING: i64 = crate::api::MAX_PRICE_IDR as i64;
+
+#[cfg(test)]
+fn price_out_of_range(price: Option<i64>) -> bool {
+    price.is_some_and(|price| !(0..=PRICE_CEILING).contains(&price))
+}
+
+#[cfg(test)]
+fn not_finite(value: Option<f64>) -> bool {
+    value.is_some_and(|value| !value.is_finite())
+}
+
+#[cfg(test)]
+impl Quote {
+    pub(crate) fn broken_rule(&self) -> Option<&'static str> {
+        if price_out_of_range(Some(self.price)) {
+            return Some("the price is negative or above the price ceiling");
+        }
+        if [
+            self.prev_close,
+            self.week52_high,
+            self.week52_low,
+            self.bid,
+            self.offer,
+        ]
+        .into_iter()
+        .any(price_out_of_range)
+        {
+            return Some("a reference price is negative or above the price ceiling");
+        }
+        if not_finite(self.change_pct) || not_finite(self.week52_position) {
+            return Some("a ratio is not a finite number");
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+impl Ohlc {
+    pub(crate) fn broken_rule(&self) -> Option<&'static str> {
+        [self.open, self.high, self.low, self.close]
+            .into_iter()
+            .any(|price| price_out_of_range(Some(price)))
+            .then_some("a candle price is negative or above the price ceiling")
+    }
+}
+
+#[cfg(test)]
+impl OrderBook {
+    pub(crate) fn broken_rule(&self) -> Option<&'static str> {
+        if price_out_of_range(Some(self.price))
+            || [self.prev_close, self.open, self.high, self.low]
+                .into_iter()
+                .any(price_out_of_range)
+        {
+            return Some("a book price is negative or above the price ceiling");
+        }
+        if self
+            .bids
+            .iter()
+            .chain(&self.offers)
+            .any(|level| price_out_of_range(Some(level.price)))
+        {
+            return Some("a book level price is negative or above the price ceiling");
+        }
+        not_finite(self.change_pct).then_some("a ratio is not a finite number")
+    }
+}
+
+#[cfg(test)]
+impl Intraday {
+    pub(crate) fn broken_rule(&self) -> Option<&'static str> {
+        self.quote.broken_rule().or_else(|| {
+            self.points
+                .iter()
+                .any(|point| !point.price.is_finite() || point.price < 0.0)
+                .then_some("an intraday price is negative or not finite")
+        })
+    }
+}
+
+#[cfg(test)]
+impl Fundamentals {
+    pub(crate) fn broken_rule(&self) -> Option<&'static str> {
+        [
+            self.trailing_pe,
+            self.forward_pe,
+            self.price_to_book,
+            self.return_on_equity,
+            self.profit_margins,
+            self.return_on_assets,
+            self.revenue_growth,
+            self.earnings_growth,
+            self.debt_to_equity,
+            self.current_ratio,
+        ]
+        .into_iter()
+        .any(not_finite)
+        .then_some("a ratio is not a finite number")
+    }
+}

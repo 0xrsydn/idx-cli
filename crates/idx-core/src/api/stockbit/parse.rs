@@ -21,8 +21,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::idx_offset;
 use crate::api::types::{Intraday, IntradayPoint, Quote};
+use crate::api::{idx_offset, round_change, round_price};
 use crate::error::IdxError;
 
 /// Stockbit's market status while continuous trading runs. Bid and offer are
@@ -172,10 +172,11 @@ fn next_data(html: &str) -> Result<&str, IdxError> {
 fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> {
     let price = number(&company.price)
         .ok_or_else(|| layout_error(format!("price {} is not a number", company.price)))?;
-    let price = price.round() as i64;
-    let prev_close = number(&company.previous).map(|p| p.round() as i64);
+    let price = round_price(price)
+        .ok_or_else(|| layout_error(format!("price {} is not a price", company.price)))?;
+    let prev_close = number(&company.previous).and_then(round_price);
     let change = number(&company.change)
-        .map(|c| c.round() as i64)
+        .and_then(round_change)
         .or_else(|| prev_close.map(|prev| price - prev));
     let volume = count(&company.volume);
     let listing = company.status.as_deref().unwrap_or_default();
@@ -188,7 +189,7 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
     let level = |side: Option<&RawLevel>| {
         side.and_then(|l| number(&l.price))
             .filter(|p| *p > 0.0)
-            .map(|p| p.round() as i64)
+            .and_then(round_price)
     };
     let book = company.orderbook.as_ref();
     let (bid, offer) = if open {
@@ -249,6 +250,9 @@ fn parse_points(chart: &RawChart) -> Result<Vec<IntradayPoint>, IdxError> {
             .map_err(|_| bad())?;
         let time = wib(local).ok_or_else(bad)?;
         let price = number(&row.value).ok_or_else(bad)?;
+        if round_price(price).is_none() {
+            continue;
+        }
         points.push(IntradayPoint { time, price });
     }
     points.sort_by_key(|p| p.time);
@@ -454,6 +458,75 @@ mod tests {
                 matches!(stockbit_code(other), Err(IdxError::Unsupported(_))),
                 "{other}"
             );
+        }
+    }
+
+    #[test]
+    fn an_impossible_price_is_a_layout_error_not_an_overflow() {
+        let page = fixture("stockbit_symbol_bbca.html").replacen(
+            "\"price\":\"5175\",\"previous\":\"5275\",\"change\":\"-100.00\"",
+            "\"price\":\"-1e300\",\"previous\":\"5275\",\"change\":\"\"",
+            1,
+        );
+        let err = parse_symbol_page("BBCA.JK", &page).expect_err("a negative price is no quote");
+        assert!(matches!(err, IdxError::ParseError(_)), "{err}");
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+        use crate::mutation;
+
+        const PAGES: &[&str] = &[
+            include_str!("../../../tests/fixtures/stockbit_symbol_bbca.html"),
+            include_str!("../../../tests/fixtures/stockbit_symbol_ihsg.html"),
+            include_str!("../../../tests/fixtures/stockbit_symbol_maba.html"),
+            include_str!("../../../tests/fixtures/stockbit_symbol_myrx.html"),
+            include_str!("../../../tests/fixtures/stockbit_symbol_zzzz_404.html"),
+        ];
+        const TOKENS: &[&str] = &[
+            "<script id=\"__NEXT_DATA__\" type=\"application/json\">",
+            "</script>",
+            "id=\"__NEXT_DATA__\"",
+            ">",
+            "{",
+            "}",
+            "\"",
+            "null",
+            "-1",
+            "1e400",
+        ];
+
+        fn with_next_data(page: &str, edits: &[mutation::JsonEdit]) -> String {
+            let json = next_data(page).expect("fixture page carries __NEXT_DATA__");
+            page.replacen(json, &mutation::apply_json(json, edits), 1)
+        }
+
+        fn intraday_holds(page: &str) -> Result<(), TestCaseError> {
+            if let Ok(intraday) = parse_symbol_page("BBCA.JK", page) {
+                let broken = intraday.broken_rule();
+                prop_assert!(broken.is_none(), "{:?}: {:?}", broken, intraday.quote);
+            }
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn a_page_with_mutated_data_is_an_intraday_within_bounds_or_an_error(
+                page in prop::sample::select(PAGES),
+                edits in mutation::json_edits(),
+            ) {
+                intraday_holds(&with_next_data(page, &edits))?;
+            }
+
+            #[test]
+            fn a_mutated_page_is_an_intraday_within_bounds_or_an_error(
+                page in prop::sample::select(PAGES),
+                edits in mutation::edits(TOKENS),
+            ) {
+                intraday_holds(&mutation::apply(page, &edits))?;
+            }
         }
     }
 }

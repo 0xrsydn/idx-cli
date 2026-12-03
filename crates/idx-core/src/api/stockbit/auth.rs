@@ -778,4 +778,272 @@ mod tests {
         );
         assert!(!shown.contains(&token), "{shown}");
     }
+
+    mod properties {
+        use std::cell::RefCell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use proptest::prelude::*;
+
+        use super::*;
+
+        const DAY: i64 = 86_400;
+
+        fn percent_encode(raw: &str) -> String {
+            raw.bytes()
+                .map(|byte| match byte {
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => {
+                        (byte as char).to_string()
+                    }
+                    other => format!("%{other:02X}"),
+                })
+                .collect()
+        }
+
+        fn envelope(access: &str, refresh: &str, wrapped: bool, nesting: &[String]) -> String {
+            let slot = |token: &str| match wrapped {
+                true => serde_json::json!({ "token": token, "expired_at": "2026-10-19" }),
+                false => serde_json::json!(token),
+            };
+            let pair = serde_json::json!({ "access": slot(access), "refresh": slot(refresh) });
+            nesting
+                .iter()
+                .fold(
+                    pair,
+                    |inner, key| serde_json::json!({ key.as_str(): inner, "version": 3 }),
+                )
+                .to_string()
+        }
+
+        #[derive(Debug, Clone)]
+        enum Step {
+            Use { process: usize, later_secs: i64 },
+            Rejected { process: usize },
+            Outage(bool),
+        }
+
+        fn step() -> impl Strategy<Value = Step> {
+            prop_oneof![
+                4 => (0..3usize, 0..2 * DAY)
+                    .prop_map(|(process, later_secs)| Step::Use { process, later_secs }),
+                1 => (0..3usize).prop_map(|process| Step::Rejected { process }),
+                1 => any::<bool>().prop_map(Step::Outage),
+            ]
+        }
+
+        struct Stockbit {
+            generation: u32,
+            issued_at: i64,
+            now: i64,
+            down: bool,
+            spent_tokens_seen: u32,
+        }
+
+        impl Stockbit {
+            fn access(&self) -> String {
+                jwt(self.issued_at + DAY, &format!("a{}", self.generation))
+            }
+
+            fn refresh(&self) -> String {
+                jwt(self.issued_at + 7 * DAY, &format!("r{}", self.generation))
+            }
+
+            fn rotate(&mut self, presented: &str) -> Result<String, IdxError> {
+                if self.down {
+                    return Err(IdxError::Http("stockbit is unreachable".to_string()));
+                }
+                if presented != self.refresh() {
+                    self.spent_tokens_seen += 1;
+                    return Err(IdxError::AuthError(
+                        "refresh token already spent".to_string(),
+                    ));
+                }
+                self.generation += 1;
+                self.issued_at = self.now;
+                Ok(refresh_body(&self.access(), &self.refresh()))
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn any_paste_is_a_session_of_tokens_or_nothing(raw in "\\PC{0,300}") {
+                if let Some(session) = session_from_paste(&raw) {
+                    prop_assert!(!session.is_empty());
+                    for token in [&session.access, &session.refresh] {
+                        prop_assert!(token.is_empty() || looks_like_jwt(token), "{token}");
+                    }
+                }
+            }
+
+            #[test]
+            fn the_cookie_gives_back_its_pair_however_stockbit_wraps_it(
+                access_exp in 0..4_000_000_000i64,
+                refresh_exp in 0..4_000_000_000i64,
+                wrapped in any::<bool>(),
+                nesting in proptest::collection::vec("[a-z]{1,8}", 0..3),
+                encoded in any::<bool>(),
+                padding in "[ \\t\\n]{0,3}",
+            ) {
+                let (access, refresh) = (jwt(access_exp, "a"), jwt(refresh_exp, "r"));
+                prop_assert_eq!(token_expiry(&access), Some(access_exp));
+                let json = envelope(&access, &refresh, wrapped, &nesting);
+                let cookie = if encoded { percent_encode(&json) } else { json };
+                let pasted = session_from_paste(&format!("{padding}{cookie}{padding}"));
+                prop_assert_eq!(pasted, Some(Session { access, refresh }));
+            }
+
+            #[test]
+            fn a_bare_refresh_token_is_a_session_with_or_without_bearer(
+                exp in 0..4_000_000_000i64,
+                prefix in "(Bearer |bearer )?",
+                padding in "[ \\n]{0,3}",
+            ) {
+                let refresh = jwt(exp, "r");
+                let pasted = session_from_paste(&format!("{padding}{prefix}{refresh}{padding}"));
+                prop_assert_eq!(pasted, Some(Session { access: String::new(), refresh }));
+            }
+        }
+
+        #[test]
+        fn threads_sharing_a_session_never_spend_a_refresh_token_twice() {
+            use std::sync::Mutex;
+            use std::sync::atomic::AtomicI64;
+
+            for round in 0..20 {
+                let dir = TempDir::new(&format!("threads-{round}"));
+                let stockbit = Mutex::new(Stockbit {
+                    generation: 0,
+                    issued_at: NOW,
+                    now: NOW,
+                    down: false,
+                    spent_tokens_seen: 0,
+                });
+                let signed_in = {
+                    let stockbit = stockbit.lock().unwrap();
+                    Session {
+                        access: stockbit.access(),
+                        refresh: stockbit.refresh(),
+                    }
+                };
+                SessionStore::at(dir.0.clone(), Session::default())
+                    .save(&signed_in)
+                    .unwrap();
+                let clock = AtomicI64::new(NOW);
+                let refresher = |presented: &str| {
+                    let mut stockbit = stockbit.lock().unwrap();
+                    stockbit.now = stockbit.now.max(clock.load(Ordering::SeqCst));
+                    stockbit.rotate(presented)
+                };
+
+                std::thread::scope(|scope| {
+                    for _ in 0..3 {
+                        let (dir, clock, refresher) = (&dir, &clock, &refresher);
+                        scope.spawn(move || {
+                            let process = SessionStore::at(dir.0.clone(), Session::default());
+                            for _ in 0..15 {
+                                let now = clock.fetch_add(DAY / 2, Ordering::SeqCst) + DAY / 2;
+                                let access = process
+                                    .access(refresher, now)
+                                    .expect("a reachable Stockbit and a live session give a token");
+                                assert!(
+                                    token_expiry(&access).is_some_and(|exp| now < exp),
+                                    "an expired access token was handed out"
+                                );
+                            }
+                        });
+                    }
+                });
+
+                let stockbit = stockbit.lock().unwrap();
+                assert_eq!(
+                    stockbit.spent_tokens_seen, 0,
+                    "round {round}: a spent refresh token was presented"
+                );
+                assert!(
+                    stockbit.generation > 0,
+                    "round {round}: the access tokens expired, so some thread refreshed"
+                );
+                assert_eq!(
+                    SessionStore::at(dir.0.clone(), Session::default())
+                        .load()
+                        .refresh,
+                    stockbit.refresh(),
+                    "round {round}: the file holds the one refresh token Stockbit still accepts"
+                );
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(96))]
+
+            #[test]
+            fn processes_sharing_a_session_never_spend_a_refresh_token_twice(
+                steps in proptest::collection::vec(step(), 1..40),
+            ) {
+                static CASE: AtomicUsize = AtomicUsize::new(0);
+                let dir = TempDir::new(&format!("model-{}", CASE.fetch_add(1, Ordering::Relaxed)));
+                let processes: Vec<SessionStore> = (0..3)
+                    .map(|_| SessionStore::at(dir.0.clone(), Session::default()))
+                    .collect();
+                let stockbit = RefCell::new(Stockbit {
+                    generation: 0,
+                    issued_at: NOW,
+                    now: NOW,
+                    down: false,
+                    spent_tokens_seen: 0,
+                });
+                let signed_in = Session {
+                    access: stockbit.borrow().access(),
+                    refresh: stockbit.borrow().refresh(),
+                };
+                processes[0].save(&signed_in).unwrap();
+                let refresher = |presented: &str| stockbit.borrow_mut().rotate(presented);
+                let mut last_seen: Vec<String> = vec![signed_in.access.clone(); 3];
+
+                for step in steps {
+                    match step {
+                        Step::Outage(down) => stockbit.borrow_mut().down = down,
+                        Step::Use { process, later_secs } => {
+                            let now = {
+                                let mut stockbit = stockbit.borrow_mut();
+                                let session_ends = stockbit.issued_at + 7 * DAY - 1;
+                                stockbit.now = (stockbit.now + later_secs).min(session_ends);
+                                stockbit.now
+                            };
+                            match processes[process].access(&refresher, now) {
+                                Ok(access) => {
+                                    prop_assert!(
+                                        token_expiry(&access).is_some_and(|exp| now < exp),
+                                        "an expired access token was handed out"
+                                    );
+                                    last_seen[process] = access;
+                                }
+                                Err(err) => prop_assert!(
+                                    stockbit.borrow().down,
+                                    "a reachable Stockbit and a live session failed: {err}"
+                                ),
+                            }
+                        }
+                        Step::Rejected { process } => {
+                            let rejected = last_seen[process].clone();
+                            match processes[process].after_rejection(&rejected, &refresher) {
+                                Ok(access) => {
+                                    prop_assert_ne!(&access, &rejected);
+                                    last_seen[process] = access;
+                                }
+                                Err(err) => prop_assert!(stockbit.borrow().down, "{err}"),
+                            }
+                        }
+                    }
+                    let stockbit = stockbit.borrow();
+                    prop_assert_eq!(stockbit.spent_tokens_seen, 0);
+                    prop_assert_eq!(
+                        processes[0].load().refresh,
+                        stockbit.refresh(),
+                        "the file always holds the one refresh token Stockbit still accepts"
+                    );
+                }
+            }
+        }
+    }
 }

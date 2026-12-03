@@ -327,4 +327,31 @@ mod tests {
             "/insider/company/majorholder?page=1"
         );
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::mutation;
+
+        const PAGES: &[&str] = &[
+            include_str!("../../../tests/fixtures/stockbit_exodus_majorholder.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_majorholder_p2.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_majorholder_bbca.json"),
+            include_str!("../../../tests/fixtures/stockbit_exodus_majorholder_bbca_p2.json"),
+        ];
+
+        proptest! {
+            #[test]
+            fn a_mutated_movement_page_is_movements_or_an_error(
+                page in prop::sample::select(PAGES),
+                edits in mutation::json_edits(),
+            ) {
+                if let Ok(movements) = parse_movements(&mutation::apply_json(page, &edits)) {
+                    let json = serde_json::to_string(&movements);
+                    prop_assert!(json.is_ok(), "{:?}", json.err());
+                }
+            }
+        }
+    }
 }

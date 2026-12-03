@@ -17,6 +17,8 @@ pub mod flow;
 pub mod investor;
 pub mod market;
 pub mod movements;
+#[cfg(test)]
+mod mutation;
 #[cfg(feature = "ownership")]
 pub mod ownership;
 pub mod text;
