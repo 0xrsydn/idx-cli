@@ -753,7 +753,7 @@ and `newer_release_expected` (true once that is over 35 days, since KSEI publish
         title = "Update the ownership database",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = true,
             open_world_hint = true
         ),

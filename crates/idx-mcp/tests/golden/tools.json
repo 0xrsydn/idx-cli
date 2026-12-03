@@ -737,7 +737,7 @@
   },
   {
     "annotations": {
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": true,
       "openWorldHint": true,
       "readOnlyHint": false
@@ -748,7 +748,7 @@
       "properties": {
         "force": {
           "default": false,
-          "description": "Re-download even when the local snapshot is current.",
+          "description": "Re-download even when the local snapshot is current, and replace a local database the sync would leave alone (newer, or built from your own imports).",
           "type": "boolean"
         }
       },

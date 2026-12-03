@@ -513,8 +513,6 @@ fn stockbit_login_returns_a_page_that_takes_the_cookie() {
     );
 }
 
-/// Asking for the browser where there is none fails, instead of quietly
-/// serving the page.
 #[test]
 fn stockbit_login_hands_out_the_operators_public_address() {
     let mut client = Client::start_with_env(

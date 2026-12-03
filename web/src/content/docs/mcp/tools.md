@@ -186,7 +186,7 @@ Bring the local ownership database up to the published KSEI snapshot. It reads a
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `force` | boolean | no | Re-download even when the local snapshot is current. |
+| `force` | boolean | no | Re-download even when the local snapshot is current, and replace a local database the sync would leave alone (newer, or built from your own imports). |
 
 ## `screen_stocks`
 

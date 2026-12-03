@@ -67,4 +67,4 @@
 3 crates/idx-mcp/src/main.rs
 4 crates/idx-mcp/src/params.rs
 22 crates/idx-mcp/src/server.rs
-20 crates/idx-mcp/tests/mcp.rs
+18 crates/idx-mcp/tests/mcp.rs
