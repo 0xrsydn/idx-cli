@@ -3504,6 +3504,30 @@ fn msn_screen_outside_idx_returns_the_exchange_symbols() {
 }
 
 #[test]
+fn msn_large_cap_and_high_volume_rank_every_listed_stock() {
+    let root = test_env_dir("screen-every-listed-stock");
+    let fixture = fixture_path("msn_screener_id_universe.json");
+    for (filter, expected) in [
+        (
+            "large-cap",
+            ["BBCA.JK", "BBRI.JK", "BREN.JK", "BMRI.JK", "BYAN.JK"],
+        ),
+        (
+            "high-volume",
+            ["BUMI.JK", "GOTO.JK", "BRMS.JK", "DEWA.JK", "KOTA.JK"],
+        ),
+    ] {
+        let rows = run_success_json(&mut screener_fixture_command(&root, &fixture, filter, 5));
+        assert_eq!(
+            screener_symbols(&rows),
+            expected,
+            "{filter} ranks the whole market, not the top-performers list"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn msn_screen_flags_idx_rows_behind_the_session() {
     let root = test_env_dir("screen-behind-session");
     let fixture = write_large_screener_fixture(&root, Some(503));

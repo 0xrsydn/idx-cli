@@ -14,10 +14,10 @@ use crate::api::types::{
 };
 use crate::api::{
     EarningsProvider, FinancialsProvider, FundamentalsProvider, HistoryProvider, InsightsProvider,
-    NewsProvider, ProfileProvider, QuoteProvider, ScreenerProvider, SentimentProvider,
+    NewsProvider, ProfileProvider, QuoteProvider, ScreenerProvider, ScreenerScope,
+    SentimentProvider,
 };
 use crate::error::IdxError;
-use crate::market::ScreenRegion;
 
 use client::MsnClient;
 use map::{
@@ -123,15 +123,8 @@ impl NewsProvider for MsnProvider {
 }
 
 impl ScreenerProvider for MsnProvider {
-    fn screener(
-        &self,
-        filter: &str,
-        region: ScreenRegion,
-        limit: Option<usize>,
-    ) -> Result<Vec<Quote>, IdxError> {
-        let raw = self
-            .client
-            .fetch_screener(filter, region.msn_key(), limit)?;
-        parse_screener_results(&raw, region)
+    fn screener(&self, scope: &ScreenerScope) -> Result<Vec<Quote>, IdxError> {
+        let raw = self.client.fetch_screener(scope)?;
+        parse_screener_results(&raw, scope.region)
     }
 }

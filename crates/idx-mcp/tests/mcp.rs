@@ -236,6 +236,15 @@ fn screen_stocks_outside_idx_returns_the_exchange_symbols() {
 }
 
 #[test]
+fn screen_stocks_large_cap_ranks_the_whole_market() {
+    let screen = screen_with_fixture(
+        "msn_screener_id_universe.json",
+        json!({"filter": "large-cap", "region": "id", "limit": 3}),
+    );
+    assert_eq!(screen_symbols(&screen), ["BBCA.JK", "BBRI.JK", "BREN.JK"]);
+}
+
+#[test]
 fn lists_grouped_tools_and_hides_sync_unless_allowed() {
     let mut client = Client::start(&[], false);
     assert_eq!(client.tool_names(), TOOLS);

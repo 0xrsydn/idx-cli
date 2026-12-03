@@ -8,7 +8,8 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
 
 use crate::api::types::{Interval, Intraday, Ohlc, OrderBook, Period, Quote};
 use crate::api::{
-    history_provider, history_source, idx_offset, intraday_provider, orderbook_provider, stockbit,
+    ScreenerScope, ScreenerUniverse, history_provider, history_source, idx_offset,
+    intraday_provider, orderbook_provider, stockbit,
 };
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::{HistoryProviderKind, ProviderKind};
@@ -254,11 +255,19 @@ impl Market<'_> {
             region,
             limit,
         } = *query;
-        let fetch_limit = (!filter.needs_full_list()).then_some(limit);
+        let scope = ScreenerScope {
+            universe: filter.universe(),
+            region,
+            limit: (!filter.needs_full_list()).then_some(limit),
+        };
         let bucket = idx.bucket("screen");
-        let key = match fetch_limit {
-            Some(limit) => format!("{filter}:{region}:{limit}"),
-            None => format!("{filter}:{region}:all"),
+        let universe = match scope.universe {
+            ScreenerUniverse::List(list) => list,
+            ScreenerUniverse::EveryListedStock => "every-listed-stock",
+        };
+        let key = match scope.limit {
+            Some(limit) => format!("{universe}:{region}:{limit}"),
+            None => format!("{universe}:{region}:all"),
         };
         let screener = idx.provider.screener_provider("screen")?;
         let mut fetched = cached_fetch(
@@ -272,17 +281,17 @@ impl Market<'_> {
                 source: idx.provider.kind().as_str(),
             },
             policy,
-            || screener.screener(filter.msn_key(), region, fetch_limit),
+            || screener.screener(&scope),
             Ok,
         )?;
-        sort_screener_quotes(&mut fetched.data, filter);
-        fetched.data.truncate(limit);
         if region == ScreenRegion::Id {
             let session = latest_session(Utc::now());
             for quote in &mut fetched.data {
                 mark_behind_session(quote, session);
             }
         }
+        rank_screener_quotes(&mut fetched.data, filter);
+        fetched.data.truncate(limit);
         Ok(fetched)
     }
 }
@@ -366,14 +375,15 @@ impl ScreenFilter {
         }
     }
 
-    fn msn_key(self) -> &'static str {
+    fn universe(self) -> ScreenerUniverse {
         match self {
-            Self::TopPerformers | Self::HighVolume | Self::LargeCap => "st_list_topperfs",
-            Self::WorstPerformers => "st_list_poorperfs",
-            Self::HighDividend => "st_list_highdividend",
-            Self::LowPe => "st_list_lowpe",
-            Self::Week52High => "st_list_52wkhi",
-            Self::Week52Low => "st_list_52wklow",
+            Self::TopPerformers => ScreenerUniverse::List("st_list_topperfs"),
+            Self::WorstPerformers => ScreenerUniverse::List("st_list_poorperfs"),
+            Self::HighDividend => ScreenerUniverse::List("st_list_highdividend"),
+            Self::LowPe => ScreenerUniverse::List("st_list_lowpe"),
+            Self::Week52High => ScreenerUniverse::List("st_list_52wkhi"),
+            Self::Week52Low => ScreenerUniverse::List("st_list_52wklow"),
+            Self::HighVolume | Self::LargeCap => ScreenerUniverse::EveryListedStock,
         }
     }
 
@@ -465,6 +475,11 @@ impl FromStr for ScreenRegion {
     }
 }
 
+fn rank_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
+    sort_screener_quotes(quotes, filter);
+    quotes.sort_by_key(|quote| quote.behind_session);
+}
+
 fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
     match filter {
         ScreenFilter::TopPerformers => {
@@ -508,7 +523,8 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ScreenFilter, ScreenRegion, latest_session, mark_behind_session, sort_screener_quotes,
+        ScreenFilter, ScreenRegion, latest_session, mark_behind_session, rank_screener_quotes,
+        sort_screener_quotes,
     };
     use crate::api::types::Quote;
     use crate::error::IdxError;
@@ -642,6 +658,29 @@ mod tests {
         sort_screener_quotes(&mut quotes, ScreenFilter::TopPerformers);
         let pcts: Vec<f64> = quotes.iter().filter_map(|q| q.change_pct).collect();
         assert_eq!(pcts, vec![5.0, 3.0, 1.0]);
+    }
+
+    #[test]
+    fn rows_behind_the_session_rank_after_every_current_row() {
+        let row = |symbol: &str, market_cap: u64, behind_session: bool| Quote {
+            market_cap: Some(market_cap),
+            behind_session,
+            ..sample_quote(symbol, None)
+        };
+        let mut quotes = vec![
+            row("MPRO", 113, true),
+            row("BBCA", 753, false),
+            row("SRAJ", 128, false),
+            row("MORA", 47, true),
+            row("BUMI", 54, false),
+        ];
+        rank_screener_quotes(&mut quotes, ScreenFilter::LargeCap);
+        let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
+        assert_eq!(
+            symbols,
+            ["BBCA", "SRAJ", "BUMI", "MPRO", "MORA"],
+            "a quote MSN has not updated since an earlier session must not outrank a current one"
+        );
     }
 
     #[test]

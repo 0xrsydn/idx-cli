@@ -115,11 +115,24 @@ WIB as the fallback.
   JSON consumers must not assume these fields are always numeric.
 - Listed MSN instruments without a price return `NOMARKETDATA`; unknown symbols
   still return `SYMBOLNOTFOUND`. Empty sentiment responses represent no votes.
-- Performers, high-volume, and large-cap screens fetch the complete candidate
-  list before local ranking and `--limit`. MSN ignores `pageIndex` for these
-  lists, so the provider uses the response's `count` to request the full list
-  when the initial batch is incomplete, and rejects a still-truncated response.
-- Full-list screen caches use an `all` key, separate from older limited results.
+- Screens draw from one of two MSN universes. Performer, dividend, P/E and
+  52-week screens query an MSN list (`st_list_*`, ordered by one-year return).
+  High-volume and large-cap screens query the region with no list filter and no
+  order key, which is every listed stock (887 on IDX) in MSN's default order,
+  roughly market cap descending; MSN has no list key for either (`st_list_largecap`,
+  `st_list_highvol` and `st_list_mostactive` return no rows). Screens request
+  `quote` rows only; `equity` rows are ~25 KB a stock.
+- Ranked screens fetch the complete candidate list before local ranking and
+  `--limit`. MSN ignores `pageIndex`, so the provider uses the response's
+  `count` to request the full list when the initial batch is incomplete, and
+  rejects a still-truncated list. One request returns at most 5000 rows (5500
+  returns none): a region larger than that (6237 US stocks) keeps the 5000
+  largest of the market-cap ordered universe, with a warning.
+- Ranking puts IDX rows that are `behind_session` after current ones instead
+  of dropping them: after 16:15 WIB, until MSN catches up, every row can be
+  behind, and a dropped row would vanish from the screen.
+- Screen caches are keyed by universe, region and limit (`all` for a full
+  list), so the high-volume and large-cap screens share one fetch.
 
 ### Broker Summaries
 - `GET https://www.indopremier.com/module/saham/include/data-brokersummary.php`

@@ -307,7 +307,8 @@ pub(super) struct RawNewsProvider {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ScreenerRequest {
     pub(super) filter: Vec<ScreenerFilter>,
-    pub(super) order: ScreenerOrder,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) order: Option<ScreenerOrder>,
     pub(super) return_value_type: Vec<String>,
     pub(super) screener_type: String,
     pub(super) limit: usize,

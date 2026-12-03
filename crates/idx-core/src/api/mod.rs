@@ -151,15 +151,23 @@ pub trait NewsProvider {
     fn news(&self, symbol: &str, limit: usize) -> Result<Vec<NewsItem>, IdxError>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenerUniverse {
+    List(&'static str),
+    EveryListedStock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenerScope {
+    pub universe: ScreenerUniverse,
+    pub region: ScreenRegion,
+    pub limit: Option<usize>,
+}
+
 #[allow(dead_code)]
 pub trait ScreenerProvider {
-    /// `None` requests the complete candidate list for client-side ranking.
-    fn screener(
-        &self,
-        filter: &str,
-        region: ScreenRegion,
-        limit: Option<usize>,
-    ) -> Result<Vec<Quote>, IdxError>;
+    /// `limit: None` requests the complete candidate list for client-side ranking.
+    fn screener(&self, scope: &ScreenerScope) -> Result<Vec<Quote>, IdxError>;
 }
 
 pub struct SelectedProvider {
