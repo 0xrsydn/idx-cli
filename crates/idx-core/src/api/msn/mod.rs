@@ -5,6 +5,7 @@ mod client;
 mod map;
 mod parse;
 mod raw_types;
+mod statement_scale;
 mod symbols;
 
 use crate::api::types::{

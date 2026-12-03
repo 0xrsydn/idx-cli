@@ -39,7 +39,7 @@ impl Financial<'_> {
         let resolved = self.idx.resolve(symbol)?;
         let provider = self.idx.provider.financials_provider(&resolved)?;
         let fetched = self.fetch(
-            "financials",
+            "financials-v2",
             &resolved,
             &resolved,
             self.ttl(),

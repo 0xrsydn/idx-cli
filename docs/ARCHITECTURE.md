@@ -70,6 +70,28 @@ call, or an idx-mcp call slot, forever.
 
 The public API key embedded in MSN Money lives in `crates/idx-core/src/api/msn/client.rs`.
 
+### MSN Financial Statement Scale
+`Finance/Equities/financialstatements` carries no unit metadata beyond each
+section's `currency`, and it mixes scales inside one statement: most amounts
+are in whole currency units, some are still in millions (`netInterestIncome`,
+`netSales`, `incomeTaxTotal`, ...), and a few counts and per-share values were
+multiplied by a million they never had (`fullTimeEmployees`,
+`numberOfCommonShareholders`, `tangibleBookValuePerShareCommonEq`). The
+income statement's `minorityInterest` holds diluted EPS, not an amount.
+
+The scale depends only on the field name and statement, the same for banks,
+insurers and industrials, in IDR or USD: a December 2026 survey of 128 tickers
+(1,278 statements, 243 distinct fields) found no field whose scale varied, and
+the million-scaled fields reconcile exactly with their whole-unit siblings
+(`netSales` with `totalRevenue`, `incomeTaxTotal` with
+`provisionForIncomeTaxes`). `api/msn/statement_scale.rs` declares the scale of
+every field seen and normalizes at parse time, so `StatementSection.values`
+holds amounts in whole units of `currency`, plain counts, per-share amounts in
+`currency`, and percentages and ratios as sent. A field with no declared scale
+is withheld rather than guessed, so a field MSN adds later stays out of the
+output until someone classifies it. Statements cache under `financials-v2`, so
+entries written before normalization are never served.
+
 ### Hybrid History Strategy
 When `history_provider = auto` (default):
 1. Use Yahoo for history because it provides full OHLCV candles.

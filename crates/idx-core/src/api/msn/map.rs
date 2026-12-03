@@ -3,6 +3,7 @@ use super::raw_types::{
     RawEarningsResponse, RawEquity, RawFinancialStatement, RawInsight, RawInsightItem,
     RawLocalizedAttribute, RawNewsFeed, RawScreenerResponse, RawSentiment, RawStatementSection,
 };
+use super::statement_scale::{Statement, normalize_statement_value};
 use super::symbols::{normalized_symbol, ticker_from_symbol};
 use crate::api::types::{
     CompanyProfile, EarningsData, EarningsReport, FinancialStatements, Fundamentals, InsightData,
@@ -433,9 +434,18 @@ pub(super) fn parse_financial_statements(
                 .and_then(|v| v.display_name.clone().or_else(|| v.short_name.clone()))
                 .unwrap_or_default(),
         },
-        balance_sheet: item.balance_sheets.as_ref().map(parse_statement_section),
-        cash_flow: item.cash_flow.as_ref().map(parse_statement_section),
-        income_statement: item.income_statements.as_ref().map(parse_statement_section),
+        balance_sheet: item
+            .balance_sheets
+            .as_ref()
+            .map(|section| parse_statement_section(Statement::BalanceSheet, section)),
+        cash_flow: item
+            .cash_flow
+            .as_ref()
+            .map(|section| parse_statement_section(Statement::CashFlow, section)),
+        income_statement: item
+            .income_statements
+            .as_ref()
+            .map(|section| parse_statement_section(Statement::Income, section)),
     })
 }
 
@@ -794,38 +804,20 @@ fn series_volume_at(series: &RawChartSeries, idx: usize) -> u64 {
         .unwrap_or(0)
 }
 
-fn parse_statement_section(section: &RawStatementSection) -> StatementSection {
-    let skip_keys = [
-        "currency",
-        "source",
-        "sourceDate",
-        "reportDate",
-        "endDate",
-        "fiscalYearEndMonth",
-        "statementType",
-        "type",
-        "_p",
-        "_t",
-        "year",
-        "underlyingInstrument",
-        "id",
-    ];
-    let mut values = std::collections::BTreeMap::new();
-
-    for (k, v) in &section.data {
-        if skip_keys.contains(&k.as_str()) {
-            continue;
-        }
-        if let Some(num) = v.as_f64() {
-            values.insert(k.to_string(), num);
-        } else if let Some(obj) = v.as_object() {
-            for (sub_k, sub_v) in obj {
-                if let Some(num) = sub_v.as_f64() {
-                    values.insert(sub_k.to_string(), num);
-                }
-            }
-        }
-    }
+fn parse_statement_section(
+    statement: Statement,
+    section: &RawStatementSection,
+) -> StatementSection {
+    let values = section
+        .data
+        .values()
+        .filter_map(serde_json::Value::as_object)
+        .flatten()
+        .filter_map(|(field, value)| {
+            let normalized = normalize_statement_value(statement, field, value.as_f64()?)?;
+            Some((field.clone(), normalized))
+        })
+        .collect();
 
     StatementSection {
         values,

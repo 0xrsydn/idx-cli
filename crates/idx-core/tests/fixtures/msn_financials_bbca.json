@@ -3,38 +3,96 @@
     "underlyingInstrument": {
       "instrumentId": "bn91jc",
       "displayName": "Bank Central Asia Tbk PT",
-      "shortName": "BBCA",
-      "symbol": "BBCA.JK"
+      "shortName": "Bank Cntrl Asia",
+      "symbol": "BBCA"
     },
     "balanceSheets": {
-      "currency": "IDR",
-      "reportDate": "2025-12-31",
-      "endDate": "2025-12-31",
       "currentAssets": {
-        "cashAndShortTermInvestments": 500000000
+        "totalAssets": 1640830566000000.0,
+        "totalDeposits": 1296848545000000.0,
+        "totalInvestmentSecurities": 359174990000000.0
+      },
+      "longTermAssets": {
+        "longTermDebtToEquity": 0.002,
+        "tangibleBookValueCommonEquity": 257396503000000.0,
+        "tangibleBookValuePerShareCommonEq": 2094762200.0
+      },
+      "currentLiabilities": {
+        "totalLiabilities": 1381471773000000.0,
+        "minorityInterest": 226386000000.0
       },
       "equity": {
-        "totalEquity": 900000000
-      }
+        "totalEquity": 259132407000000.0,
+        "totalCommonSharesOutstanding": 122876240600.0,
+        "treasurySharesCommonStockPrimaryIssue": 398809400.0,
+        "fullTimeEmployees": 27682000000.0
+      },
+      "currency": "IDR",
+      "source": "Interim Report",
+      "sourceDate": "2026-04-23T00:00:00Z",
+      "reportDate": "2026-03-31T00:00:00Z",
+      "endDate": "2026-03-31T00:00:00Z",
+      "fiscalYearEndMonth": 3
     },
     "cashFlow": {
-      "currency": "IDR",
-      "reportDate": "2025-12-31",
-      "endDate": "2025-12-31",
+      "financing": {
+        "cashFromFinancingActivities": -1072636000000.0
+      },
+      "investing": {
+        "cashFromInvestingActivities": -16987375000000.0,
+        "capitalExpenditures": -435213000000.0
+      },
       "operating": {
-        "operatingCashFlow": 600000000
-      }
+        "cashFromOperatingActivities": 47920728000000.0,
+        "netChangeInCash": 29516169000000.0
+      },
+      "currency": "IDR",
+      "source": "Interim Report",
+      "sourceDate": "2026-04-23T00:00:00Z",
+      "reportDate": "2026-03-31T00:00:00Z",
+      "endDate": "2026-03-31T00:00:00Z",
+      "fiscalYearEndMonth": 3
     },
     "incomeStatement": {
-      "currency": "IDR",
-      "reportDate": "2025-12-31",
-      "endDate": "2025-12-31",
-      "revenue": {
-        "totalRevenue": 1000000000
+      "expense": {
+        "depreciationSupplemental": 685326000000.0,
+        "amortizationOfIntangiblesSupplemental": 52584.0
       },
       "income": {
-        "netIncome": 400000000
-      }
-    }
+        "incomeAvailableToComExclExtraOrd": 14684123000000.0,
+        "incomeAvailableToComInclExtraOrd": 14684123000000.0,
+        "provisionForIncomeTaxes": 3387273000000.0,
+        "totalInterestExpense": 3483815.0,
+        "netIncomeBeforeTaxes": 18077072000000.0,
+        "loanLossProvision": 1612835000000.0,
+        "minorityInterest": 116.7848,
+        "netInterestIncome": 21108433.0,
+        "incomeInclExtraBeforeDistributions": 14684123.0,
+        "normalizedIncomeBeforeTaxes": 17668370.0,
+        "incomeTaxTotal": 3387273.0,
+        "netIncomeAfterTaxes": 14689799.0,
+        "laborRelatedExpenses": -4733979.0,
+        "bankTotalRevenue": 28081819000000.0
+      },
+      "revenue": {
+        "dpsCommonStockPrimaryIssue": 20.0,
+        "netMargin": 59.7104,
+        "basicWeightedAverageShares": 122892706700.0,
+        "basicEPSExcludingExtraordinaryItems": 119.4873,
+        "totalRevenue": 28081819000000.0
+      },
+      "currency": "IDR",
+      "source": "Interim Report",
+      "sourceDate": "2026-04-23T00:00:00Z",
+      "reportDate": "2026-03-31T00:00:00Z",
+      "endDate": "2026-03-31T00:00:00Z",
+      "fiscalYearEndMonth": 3
+    },
+    "statementType": "bank",
+    "year": 2026,
+    "type": "q1",
+    "_p": "bn91jc",
+    "id": "88d4c685-3ece-4cdb-aa26-9179d8b5f32e",
+    "_t": "FinancialStatement"
   }
 ]

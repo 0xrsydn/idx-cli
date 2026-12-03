@@ -568,9 +568,45 @@ fn msn_financials_with_statement_filter_table_only_shows_requested_section() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Cash Flow"))
-        .stdout(predicate::str::contains("Operating Cash Flow"))
+        .stdout(predicate::str::contains("Cash From Operating Activities"))
         .stdout(predicate::str::contains("Income Statement").not())
         .stdout(predicate::str::contains("Balance Sheet").not());
+}
+
+#[test]
+fn msn_financials_offline_ignores_statements_cached_before_scale_normalization() {
+    let root = test_env_dir("msn-financials-pre-normalization-cache");
+    let pre_normalization_bucket = root.join("cache").join("idx").join("msn-financials");
+    fs::create_dir_all(&pre_normalization_bucket).expect("create old financials bucket");
+    fs::write(
+        pre_normalization_bucket.join("BBCA.JK.json"),
+        serde_json::json!({
+            "fetched_at": "2026-12-01T00:00:00Z",
+            "ttl_secs": 3600,
+            "schema_version": 1,
+            "data": {
+                "instrument": {"id": "bn91jc", "symbol": "BBCA.JK", "name": "Bank Central Asia Tbk PT"},
+                "balance_sheet": {
+                    "values": {"fullTimeEmployees": 27_682_000_000.0},
+                    "currency": "IDR",
+                    "report_date": "2026-03-31T00:00:00Z",
+                    "end_date": "2026-03-31T00:00:00Z"
+                },
+                "cash_flow": null,
+                "income_statement": null
+            }
+        })
+        .to_string(),
+    )
+    .expect("write old financials entry");
+
+    run_error_json(
+        bin_with_root(&root)
+            .env("IDX_PROVIDER", "msn")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "--offline", "stocks", "financials", "BBCA"]),
+        "CACHEMISS",
+    );
 }
 
 #[test]
@@ -583,14 +619,33 @@ fn msn_financials_with_statement_filter_json_keeps_context_and_nulls_filtered_se
     );
     assert_eq!(full["instrument"]["symbol"], "BBCA.JK");
     assert_eq!(full["income_statement"]["currency"], "IDR");
-    assert_eq!(full["income_statement"]["report_date"], "2025-12-31");
     assert_eq!(
-        full["income_statement"]["values"]["netIncome"].as_f64(),
-        Some(400_000_000.0)
+        full["income_statement"]["report_date"],
+        "2026-03-31T00:00:00Z"
     );
     assert_eq!(
-        full["cash_flow"]["values"]["operatingCashFlow"].as_f64(),
-        Some(600_000_000.0)
+        full["income_statement"]["values"]["incomeAvailableToComExclExtraOrd"].as_f64(),
+        Some(14_684_123_000_000.0)
+    );
+    assert_eq!(
+        full["income_statement"]["values"]["netInterestIncome"].as_f64(),
+        Some(21_108_433_000_000.0),
+        "MSN's million-scaled fields reach JSON as absolute IDR"
+    );
+    assert!(
+        full["income_statement"]["values"]
+            .get("minorityInterest")
+            .is_none(),
+        "the income statement's minorityInterest repeats EPS and is withheld"
+    );
+    assert_eq!(
+        full["balance_sheet"]["values"]["fullTimeEmployees"].as_f64(),
+        Some(27_682.0),
+        "headcount reaches JSON as a plain count"
+    );
+    assert_eq!(
+        full["cash_flow"]["values"]["cashFromOperatingActivities"].as_f64(),
+        Some(47_920_728_000_000.0)
     );
     for (filter, omitted) in [
         ("income,balance", vec!["cash_flow"]),
