@@ -136,6 +136,7 @@ mod tests {
                 low: 99 + idx as i64,
                 close: 100 + idx as i64,
                 volume: 1_000 + idx as u64 * 10,
+                partial: false,
             })
             .collect();
 

@@ -1,5 +1,7 @@
+use chrono::NaiveDate;
+
 use crate::api::round_price;
-use crate::api::types::{Fundamentals, Ohlc, Quote};
+use crate::api::types::{Fundamentals, Interval, Ohlc, Quote};
 use crate::error::IdxError;
 
 use super::raw_types::{ChartError, ChartResponse, QuoteSummaryResponse};
@@ -167,6 +169,7 @@ pub(super) fn parse_history(
                 low,
                 close,
                 volume,
+                partial: false,
             });
         } else {
             dropped += 1;
@@ -174,6 +177,29 @@ pub(super) fn parse_history(
     }
 
     Ok((out, dropped))
+}
+
+pub(super) fn fold_into_periods(bars: Vec<Ohlc>, interval: &Interval) -> Vec<Ohlc> {
+    let mut out: Vec<(NaiveDate, Ohlc)> = Vec::with_capacity(bars.len());
+    for bar in bars {
+        let session = bar.date;
+        let start = interval.period_start(session);
+        match out.last_mut() {
+            Some((last_session, period)) if period.date == start => {
+                if *last_session != session {
+                    period.high = period.high.max(bar.high);
+                    period.low = period.low.min(bar.low);
+                    period.close = bar.close;
+                    period.volume = period.volume.saturating_add(bar.volume);
+                } else {
+                    *period = Ohlc { date: start, ..bar };
+                }
+                *last_session = session;
+            }
+            _ => out.push((session, Ohlc { date: start, ..bar })),
+        }
+    }
+    out.into_iter().map(|(_, bar)| bar).collect()
 }
 
 pub(super) fn parse_fundamentals(
@@ -246,7 +272,152 @@ pub(super) fn map_yahoo_error(symbol: &str, endpoint: &str, err: &ChartError) ->
 
 #[cfg(test)]
 mod tests {
-    use super::previous_close;
+    use chrono::NaiveDate;
+    use proptest::prelude::*;
+
+    use super::{fold_into_periods, parse_history, previous_close};
+    use crate::api::types::{Interval, Ohlc};
+    use crate::api::yahoo::raw_types::ChartResponse;
+
+    fn day(raw: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(raw, "%Y-%m-%d").unwrap()
+    }
+
+    fn bars_of(fixture: &str) -> Vec<Ohlc> {
+        let chart: ChartResponse = serde_json::from_str(fixture).unwrap();
+        parse_history("BBCA.JK", &chart).unwrap().0
+    }
+
+    fn bar(date: &str, open: i64, high: i64, low: i64, close: i64, volume: u64) -> Ohlc {
+        Ohlc {
+            date: day(date),
+            open,
+            high,
+            low,
+            close,
+            volume,
+            partial: false,
+        }
+    }
+
+    #[test]
+    fn yahoo_sends_the_live_session_as_its_own_row_after_the_period_bar() {
+        let raw = bars_of(include_str!(
+            "../../../tests/fixtures/chart_bbca_1wk_live.json"
+        ));
+        let dates: Vec<_> = raw.iter().rev().take(2).map(|b| b.date).collect();
+        assert_eq!(dates, [day("2026-12-03"), day("2026-11-30")]);
+    }
+
+    #[test]
+    fn the_live_row_folds_into_its_week_dated_by_the_monday() {
+        let raw = bars_of(include_str!(
+            "../../../tests/fixtures/chart_bbca_1wk_live.json"
+        ));
+        let folded = fold_into_periods(raw.clone(), &Interval::Week);
+        assert_eq!(folded.len(), raw.len() - 1);
+        assert!(
+            folded
+                .iter()
+                .all(|b| b.date == Interval::Week.period_start(b.date)),
+            "every weekly bar is dated by its Monday: {folded:?}"
+        );
+        let week = folded.last().unwrap();
+        assert_eq!(week.date, day("2026-11-30"));
+        assert_eq!(
+            (week.open, week.high, week.low, week.close),
+            (6000, 6200, 5900, 5950),
+            "the week opens with Monday's bar and closes with the live session"
+        );
+        assert_eq!(week.volume, 730_293_700 + 237_366_500);
+        assert_eq!(folded[..folded.len() - 1], raw[..raw.len() - 2]);
+    }
+
+    #[test]
+    fn the_live_row_folds_into_its_month_dated_by_the_first() {
+        let raw = bars_of(include_str!(
+            "../../../tests/fixtures/chart_bbca_1mo_live.json"
+        ));
+        let folded = fold_into_periods(raw.clone(), &Interval::Month);
+        assert_eq!(folded.len(), raw.len() - 1);
+        let month = folded.last().unwrap();
+        assert_eq!(month.date, day("2026-12-01"));
+        assert_eq!(
+            (month.open, month.close, month.volume),
+            (6050, 5950, 331_868_900 + 237_366_500)
+        );
+    }
+
+    #[test]
+    fn a_live_row_that_opens_a_new_period_is_redated_not_merged() {
+        let folded = fold_into_periods(
+            vec![
+                bar("2026-11-23", 10, 12, 9, 11, 100),
+                bar("2026-11-30", 11, 13, 10, 12, 50),
+            ],
+            &Interval::Week,
+        );
+        assert_eq!(folded.len(), 2);
+        let midweek_live = fold_into_periods(
+            vec![
+                bar("2026-11-23", 10, 12, 9, 11, 100),
+                bar("2026-12-02", 11, 13, 10, 12, 50),
+            ],
+            &Interval::Week,
+        );
+        assert_eq!(midweek_live[1].date, day("2026-11-30"));
+        assert_eq!(midweek_live[1].volume, 50);
+    }
+
+    #[test]
+    fn a_second_row_for_the_same_session_replaces_the_first_instead_of_doubling_it() {
+        let folded = fold_into_periods(
+            vec![
+                bar("2026-11-30", 11, 13, 10, 12, 50),
+                bar("2026-11-30", 11, 14, 10, 13, 60),
+            ],
+            &Interval::Week,
+        );
+        assert_eq!(folded, [bar("2026-11-30", 11, 14, 10, 13, 60)]);
+    }
+
+    #[test]
+    fn daily_bars_pass_through_untouched() {
+        let raw = bars_of(include_str!("../../../tests/fixtures/chart_bbca_3mo.json"));
+        assert_eq!(fold_into_periods(raw.clone(), &Interval::Day), raw);
+    }
+
+    proptest! {
+        #[test]
+        fn folding_leaves_one_bar_per_period_and_keeps_every_share_traded(
+            offsets in prop::collection::vec(0u64..70, 0..30),
+            monthly in any::<bool>(),
+        ) {
+            let interval = if monthly { Interval::Month } else { Interval::Week };
+            let mut dates: Vec<_> = offsets
+                .iter()
+                .map(|offset| day("2026-10-28") + chrono::Days::new(*offset))
+                .collect();
+            dates.sort();
+            dates.dedup();
+            let bars: Vec<_> = dates
+                .iter()
+                .enumerate()
+                .map(|(i, date)| Ohlc { date: *date, ..bar("2026-01-01", 10, 20, 5, 15, i as u64 + 1) })
+                .collect();
+            let folded = fold_into_periods(bars.clone(), &interval);
+            prop_assert_eq!(
+                folded.iter().map(|b| b.volume).sum::<u64>(),
+                bars.iter().map(|b| b.volume).sum::<u64>()
+            );
+            for pair in folded.windows(2) {
+                prop_assert!(pair[0].date < pair[1].date, "{:?}", folded);
+            }
+            for b in &folded {
+                prop_assert_eq!(b.date, interval.period_start(b.date));
+            }
+        }
+    }
 
     /// A stated close that matches Yahoo's percentage stands; a stale one
     /// (the index on 2026-11-13) gives way to the close the percentage implies.

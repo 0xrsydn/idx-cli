@@ -79,7 +79,7 @@ impl Market<'_> {
                 || provider.market().quote(&resolved),
                 Ok,
             )?;
-            if resolved.ends_with(".JK") || crate::api::is_index_symbol(&resolved) {
+            if on_idx_clock(&resolved) {
                 mark_behind_session(&mut quote.data, session);
             }
             quotes.push(quote);
@@ -165,7 +165,13 @@ impl Market<'_> {
                 },
                 policy,
                 || provider.history(&resolved, period, interval),
-                Ok,
+                |bars| {
+                    Ok(if on_idx_clock(&resolved) {
+                        mark_partial(bars, interval, latest_session(Utc::now()))
+                    } else {
+                        bars
+                    })
+                },
             )
         })
     }
@@ -297,6 +303,17 @@ pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
         day -= Duration::days(1);
     }
     day
+}
+
+fn on_idx_clock(resolved: &str) -> bool {
+    resolved.ends_with(".JK") || crate::api::is_index_symbol(resolved)
+}
+
+fn mark_partial(mut bars: Vec<Ohlc>, interval: &Interval, session: NaiveDate) -> Vec<Ohlc> {
+    for bar in &mut bars {
+        bar.partial = interval.last_weekday_of_period(bar.date) > session;
+    }
+    bars
 }
 
 fn mark_behind_session(quote: &mut Quote, session: NaiveDate) {
@@ -556,6 +573,40 @@ mod tests {
                 latest_session(wib(now)),
                 day(session),
                 "now {now} (2026-10-16 is a Friday)"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bar_is_partial_until_the_last_session_of_its_period_closes() {
+        use super::mark_partial;
+        use crate::api::types::{Interval, Ohlc};
+        let bar = |date: &str| Ohlc {
+            date: day(date),
+            open: 1,
+            high: 1,
+            low: 1,
+            close: 1,
+            volume: 1,
+            partial: false,
+        };
+        for (interval, date, now, partial) in [
+            (Interval::Week, "2026-11-30", "2026-12-03T17:00:00", true),
+            (Interval::Week, "2026-11-30", "2026-12-04T16:14:59", true),
+            (Interval::Week, "2026-11-30", "2026-12-04T16:15:00", false),
+            (Interval::Week, "2026-11-30", "2026-12-05T09:00:00", false),
+            (Interval::Week, "2026-11-23", "2026-12-03T17:00:00", false),
+            (Interval::Month, "2026-12-01", "2026-12-03T17:00:00", true),
+            (Interval::Month, "2026-11-01", "2026-12-01T09:00:00", false),
+            (Interval::Month, "2027-01-01", "2027-01-29T16:15:00", false),
+            (Interval::Month, "2027-01-01", "2027-01-29T16:00:00", true),
+            (Interval::Day, "2026-12-03", "2026-12-03T10:00:00", true),
+            (Interval::Day, "2026-12-03", "2026-12-03T16:15:00", false),
+        ] {
+            let marked = mark_partial(vec![bar(date)], &interval, latest_session(wib(now)));
+            assert_eq!(
+                marked[0].partial, partial,
+                "{interval:?} bar of {date} at {now} WIB (2026-12-04 and 2027-01-29 are Fridays)"
             );
         }
     }

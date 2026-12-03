@@ -558,7 +558,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "OHLCV price history for one IDX ticker.",
+    "description": "OHLCV price history for one IDX ticker. A bar is dated by the start of its day, week (Monday) or month; the one whose session, week or month has not closed yet carries `partial: true`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {

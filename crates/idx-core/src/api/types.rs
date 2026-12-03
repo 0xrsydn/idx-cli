@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use chrono::{DateTime, Datelike, Days, FixedOffset, Months, NaiveDate, Weekday};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 /// Snapshot quote data normalized from Yahoo Finance `/v8/finance/chart` response.
@@ -145,7 +145,7 @@ pub struct OrderBook {
 }
 
 /// OHLC candle data normalized from Yahoo Finance chart indicators.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ohlc {
     /// Candle date (exchange-local day boundary from Yahoo timestamp).
     pub date: NaiveDate,
@@ -163,6 +163,8 @@ pub struct Ohlc {
     pub close: i64,
     /// Traded volume (shares), from `indicators.quote[0].volume`.
     pub volume: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 /// Fundamental metrics normalized from Yahoo Finance `/v10/finance/quoteSummary`.
@@ -436,6 +438,27 @@ pub enum Interval {
 
 impl Interval {
     pub const ALL: [Self; 3] = [Self::Day, Self::Week, Self::Month];
+
+    pub fn period_start(&self, day: NaiveDate) -> NaiveDate {
+        match self {
+            Self::Day => day,
+            Self::Week => day - Days::new(u64::from(day.weekday().num_days_from_monday())),
+            Self::Month => day.with_day(1).unwrap_or(day),
+        }
+    }
+
+    pub fn last_weekday_of_period(&self, day: NaiveDate) -> NaiveDate {
+        let start = self.period_start(day);
+        let mut last = match self {
+            Self::Day => start,
+            Self::Week => start + Days::new(6),
+            Self::Month => start + Months::new(1) - Days::new(1),
+        };
+        while matches!(last.weekday(), Weekday::Sat | Weekday::Sun) && last > start {
+            last = last - Days::new(1);
+        }
+        last
+    }
 
     pub fn as_str(&self) -> &'static str {
         match self {

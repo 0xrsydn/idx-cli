@@ -17,7 +17,10 @@ idx stocks history BBCA --period 1y --interval 1wk
 them from stdin. When a quote's last trade is from before the latest IDX
 session, the table says so under it, and JSON sets `behind_session`: the
 provider may still show the previous close. `history` takes `--period` (`1d`
-to `5y`) and `--interval` (`1d`, `1wk`, `1mo`).
+to `5y`) and `--interval` (`1d`, `1wk`, `1mo`). A bar is dated by the start
+of its day, week (Monday) or month. The bar whose session, week or month has
+not closed yet still holds the latest trades; the table marks its date
+`(partial)` and JSON sets `"partial": true` on it.
 
 ## Today by the minute
 

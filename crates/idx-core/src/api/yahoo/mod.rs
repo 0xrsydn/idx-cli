@@ -8,7 +8,7 @@ use crate::api::{FundamentalsProvider, HistoryProvider, QuoteProvider};
 use crate::error::IdxError;
 
 use client::YahooClient;
-use map::{parse_fundamentals, parse_quote};
+use map::{fold_into_periods, parse_fundamentals, parse_quote};
 use parse::parse_history_with_verbose;
 
 #[cfg(feature = "testing")]
@@ -54,6 +54,7 @@ impl HistoryProvider for YahooProvider {
         interval: &Interval,
     ) -> Result<Vec<Bar>, IdxError> {
         let chart = self.client.fetch_chart(symbol, period, interval)?;
-        parse_history_with_verbose(symbol, &chart, self.verbose)
+        let bars = parse_history_with_verbose(symbol, &chart, self.verbose)?;
+        Ok(fold_into_periods(bars, interval))
     }
 }

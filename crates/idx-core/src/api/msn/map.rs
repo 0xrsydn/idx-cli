@@ -766,6 +766,7 @@ pub(super) fn parse_history(
             low,
             close,
             volume,
+            partial: false,
         });
     }
 

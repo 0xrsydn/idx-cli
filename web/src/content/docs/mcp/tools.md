@@ -136,7 +136,7 @@ Holder changes (new, exited, increased, decreased) between two KSEI release date
 
 ## `get_price_history`
 
-OHLCV price history for one IDX ticker.
+OHLCV price history for one IDX ticker. A bar is dated by the start of its day, week (Monday) or month; the one whose session, week or month has not closed yet carries `partial: true`.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |

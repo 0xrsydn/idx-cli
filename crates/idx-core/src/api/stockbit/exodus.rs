@@ -525,6 +525,7 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
             low: price(row.get("low")).unwrap_or(close),
             close,
             volume: count(row.get("volume")).unwrap_or(0).saturating_mul(100),
+            partial: false,
         });
     }
     bars.sort_by_key(|b| b.date);

@@ -298,7 +298,9 @@ it again (`already_open`)."
     #[tool(
         title = "Price history",
         annotations(read_only_hint = true, open_world_hint = true),
-        description = "OHLCV price history for one IDX ticker."
+        description = "OHLCV price history for one IDX ticker. A bar is dated by the start of \
+its day, week (Monday) or month; the one whose session, week or month has not closed yet \
+carries `partial: true`."
     )]
     async fn get_price_history(&self, params: Parameters<HistoryParams>) -> ToolResult {
         let HistoryParams {

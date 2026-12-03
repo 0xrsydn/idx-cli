@@ -424,8 +424,13 @@ pub fn print_history(symbol: &str, history: &[Ohlc]) -> Result<(), IdxError> {
         .set_content_arrangement(ContentArrangement::Dynamic)
         .set_header(vec!["DATE", "OPEN", "HIGH", "LOW", "CLOSE", "VOLUME"]);
     for item in history {
+        let date = if item.partial {
+            format!("{} (partial)", item.date)
+        } else {
+            item.date.to_string()
+        };
         table.add_row(vec![
-            cell(item.date),
+            cell(date),
             cell(format_idr(item.open)),
             cell(format_idr(item.high)),
             cell(format_idr(item.low)),
