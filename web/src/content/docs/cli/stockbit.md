@@ -114,7 +114,7 @@ another tool spending the same token means one more sign-in.
 
 Over SSH, on a machine with no display, without such a browser, or with
 `--no-browser`, idx serves a small page on your own machine (127.0.0.1, port
-7878 when it is free) instead. With
+7878 when it is free) instead; it waits 15 minutes. With
 stockbit.com open and logged in, click the page's **Send my Stockbit
 session** bookmarklet: it reads Stockbit's `credentialStorage` cookie in your
 browser and hands it to the page, which checks it with one request and says
@@ -130,15 +130,60 @@ The session lands in `~/.config/idx/stockbit-session.json`, readable only by
 you. On macOS without `XDG_CONFIG_HOME` that is
 `~/Library/Application Support/idx/` instead; idx finds a session in either
 one, so the CLI and an MCP client started from the Dock share it. Tokens never appear in output, logs or errors. The page takes only the
-session value, keeps it in memory, and closes when it is done (or after five
+session value, keeps it in memory, and closes when it is done (or after 15
 minutes). A session Stockbit refuses leaves a previously stored one in place.
 
 ## Remote and headless
 
-The page listens on this machine's loopback interface only, and the browser
-handoff needs a browser on this machine too. On a server, in a container, or
-in a WSL distro, `127.0.0.1` is a different machine and neither will load.
-Three ways around that, in order of how little they ask of you.
+By default the page listens on this machine's loopback interface only, and
+the browser handoff needs a browser on this machine too. On a server, in a
+container, or in a WSL distro, `127.0.0.1` is a different machine and neither
+will load. Four ways around that.
+
+### Give the page your own address
+
+For a server you sign in to more than once, and for an agent that hands you
+the link in a chat, publish the page at an address your own devices reach and
+tell idx what it is. The page keeps listening on 127.0.0.1; your proxy carries
+it out.
+
+```bash
+tailscale serve --bg 7878                              # tailnet-only HTTPS
+export IDX_STOCKBIT_LOGIN_URL=https://<host>.<tailnet>.ts.net
+idx stockbit login --no-browser
+```
+
+idx then prints (and `stockbit_login` answers) a link under that address,
+with no `ssh -L` step. Any front works the same way, since idx only needs to
+know the address: a Cloudflare Tunnel (`cloudflared tunnel --url
+http://127.0.0.1:7878`, ideally behind Cloudflare Access), Caddy or nginx. An
+address with a path (`https://example.com/idx`) is fine, whether or not the
+proxy strips the path.
+
+| Setting | Env | Default | What it does |
+| --- | --- | --- | --- |
+| `stockbit.login_url` | `IDX_STOCKBIT_LOGIN_URL` | none | The address the link starts with. |
+| `stockbit.login_listen` | `IDX_STOCKBIT_LOGIN_LISTEN` | `127.0.0.1:7878` | Where the page listens: `HOST:PORT` or an IP. |
+
+With either set, the port is fixed: if it is taken idx says so, where it
+would otherwise move to a free one that your proxy does not forward to.
+Without a proxy, `IDX_STOCKBIT_LOGIN_LISTEN` can put the page straight on an
+interface, such as your Tailscale IP (`100.x.y.z:7878`) or `0.0.0.0:7878`;
+idx warns when it listens beyond this machine. Prefer an HTTPS front: the
+cookie then travels encrypted, and the page's clipboard button only works on
+HTTPS or 127.0.0.1.
+
+What guards the page wherever it listens: its path holds a 128-bit random
+secret made for that one sign-in, so the address alone opens nothing; it
+takes one session and stops, or stops after 15 minutes; it never shows a
+token; and it refuses a session sent from another website. Whoever has the
+full link while it waits can connect a Stockbit account to idx, their own
+included, so treat the link like a one-time code and keep the address inside
+your tailnet or behind an access check. You still need a browser signed in
+to stockbit.com that can run the bookmarklet or copy the cookie, which in
+practice means a laptop or desktop.
+
+### Without publishing anything
 
 **Paste it in the terminal.** Run `idx stockbit login` on the server. It prints
 the page's URL and then waits; copy the `credentialStorage` value on the
@@ -182,7 +227,9 @@ Only the refresh token is needed; idx mints its own access token.
 and does the same as `idx stockbit login`. Where idx-mcp runs on your desktop,
 a browser window opens on Stockbit's sign-in page (`"method": "browser"`) and
 you sign in there. Over SSH or without a display, the answer carries the page
-URL and its `ssh -L` forward (`"method": "page"`) for the agent to hand you.
+URL (`"method": "page"`) for the agent to hand you: a link under
+`stockbit.login_url` when you set one, else the 127.0.0.1 link with its
+`ssh -L` forward.
 The agent then polls `stockbit_status` until `sign_in.state` is `signed_in`
 or `failed`. While it waits, `sign_in.warning` carries the latest problem, such
 as Stockbit refusing the session you signed in with, so the agent can tell you
@@ -191,7 +238,7 @@ anything, a second call while one is waiting returns it again, and
 `{"method": "page"}` or `{"method": "browser"}` picks the way. If the server
 stops while the window waits, the window closes with it.
 
-One rule for all three: only one machine may own a session. Stockbit retires
+One rule for all of them: only one machine may own a session. Stockbit retires
 the refresh token on every refresh, so a token copied to two machines signs the
 other one out. Two machines need two sign-ins.
 

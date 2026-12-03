@@ -988,7 +988,7 @@ Options:
 Keys:
   general.provider, general.history_provider, general.exchange, general.output,
   general.color, cache.quote_ttl, cache.fundamental_ttl, ownership.db_path,
-  ownership.snapshot_manifest
+  ownership.snapshot_manifest, stockbit.login_listen, stockbit.login_url
 
 Examples:
   idx config init
@@ -1809,7 +1809,7 @@ Examples:
 ### `idx stockbit login`
 
 ```text
-In a terminal, idx opens Chrome (or Chromium, Edge, Brave, Helium) on Stockbit's sign-in page with a profile only idx uses. Sign in there: idx reads the session cookie over the DevTools protocol, checks it with one request, takes it out of that profile, and closes the window. Your password, one-time codes and any reCAPTCHA stay in the browser. A stored session that still works means nothing to do: idx exits at once. Over SSH, without a display, without such a browser, or with --no-browser, idx serves a local page on 127.0.0.1 instead, with a bookmarklet that reads the cookie in your own browser and a clipboard button. While the page waits you can also paste the cookie in the terminal, which needs no port forward when your browser is on another machine. With stdin piped, it reads the value of stockbit.com's `credentialStorage` cookie (DevTools, Application, Cookies) or a refresh token from stdin. Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks the browser.
+In a terminal, idx opens Chrome (or Chromium, Edge, Brave, Helium) on Stockbit's sign-in page with a profile only idx uses. Sign in there: idx reads the session cookie over the DevTools protocol, checks it with one request, takes it out of that profile, and closes the window. Your password, one-time codes and any reCAPTCHA stay in the browser. A stored session that still works means nothing to do: idx exits at once. Over SSH, without a display, without such a browser, or with --no-browser, idx serves a local page on 127.0.0.1 instead, with a bookmarklet that reads the cookie in your own browser and a clipboard button. While the page waits you can also paste the cookie in the terminal, which needs no port forward when your browser is on another machine. To reach the page from another device, put it behind your own HTTPS address (Tailscale Serve, a Cloudflare Tunnel, a reverse proxy) and set IDX_STOCKBIT_LOGIN_URL (or `stockbit.login_url`) to that address; IDX_STOCKBIT_LOGIN_LISTEN (or `stockbit.login_listen`) changes where the page listens, 127.0.0.1:7878 by default. With stdin piped, it reads the value of stockbit.com's `credentialStorage` cookie (DevTools, Application, Cookies) or a refresh token from stdin. Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks the browser.
 
 Usage: idx stockbit login [OPTIONS]
 
@@ -1826,7 +1826,7 @@ Options:
           Disable colored output
 
       --port <PORT>
-          Port for the local page (for `ssh -L`); default 7878, or any free one
+          Port for the local page (for `ssh -L`); default 7878, or any free one when no address is set
 
   -q, --quiet
           Suppress non-essential output

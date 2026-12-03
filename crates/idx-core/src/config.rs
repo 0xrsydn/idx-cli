@@ -275,6 +275,8 @@ const KNOWN_CONFIG_KEYS: &[&str] = &[
     "cache.fundamental_ttl",
     "ownership.db_path",
     "ownership.snapshot_manifest",
+    "stockbit.login_listen",
+    "stockbit.login_url",
 ];
 
 /// Validates a config key and value before writing
@@ -314,6 +316,18 @@ fn normalize_config_value(key: &str, value: &str) -> Result<toml::Value, IdxErro
         "general.exchange" => Ok(toml::Value::String(value.to_string())),
         "ownership.db_path" => Ok(toml::Value::String(value.to_string())),
         "ownership.snapshot_manifest" => Ok(toml::Value::String(value.to_string())),
+        "stockbit.login_listen" => {
+            crate::api::stockbit::loopback::parse_listen(
+                value,
+                crate::api::stockbit::signin::PAGE_PORT,
+            )?;
+            Ok(toml::Value::String(value.trim().to_string()))
+        }
+        "stockbit.login_url" => Ok(toml::Value::String(
+            crate::api::stockbit::loopback::PublicUrl::parse(value)?
+                .as_str()
+                .to_string(),
+        )),
         "general.color" => {
             if !value.eq_ignore_ascii_case("true") && !value.eq_ignore_ascii_case("false") {
                 return Err(IdxError::InvalidInput(format!(

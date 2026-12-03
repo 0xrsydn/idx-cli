@@ -229,7 +229,7 @@ keeps the tool list short for agents:
 | `get_investor_holdings` | `entity` | `investor().entity` |
 | `search_investors` | `query` | `investor().search` |
 | `get_ownership_changes` | `from`, `to`, `ticker?` | `investor().changes` |
-| `ownership_status` | none | `investor().status` |
+| `ownership_status` | none | `investor().status`, plus `latest_age_days`, `newer_release_expected` and a `next` step |
 
 Ownership bootstrap: if the local DB is empty, investor tools return a
 `NOMARKETDATA` error telling the agent to call `ownership_sync`. That tool is

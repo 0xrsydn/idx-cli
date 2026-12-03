@@ -256,11 +256,29 @@ WIB as the fallback.
   because of the debugging flag, so password sign-in is the supported way
   here and Google users go through the page.
 - The page way (`api/stockbit/loopback.rs`), for `--no-browser`, SSH, no
-  display or no browser: a page on 127.0.0.1 (7878 when free, so an `ssh -L`
-  forward stays the same) with a bookmarklet that reads the cookie in the
-  user's own browser and opens the page with it in the URL fragment, or a
-  clipboard button; a per-run secret guards the path, the page is `no-store`
-  with a strict CSP, and the server stops on success or after five minutes.
+  display or no browser. Stockbit has no OAuth redirect that could hand idx a
+  session and a browser will not give one site another site's cookie, so idx
+  serves a page with a bookmarklet that reads the cookie on stockbit.com in
+  the user's own browser and opens the page with it in the URL fragment
+  (never sent to a server), or a clipboard button, or a paste box.
+  `signin::PageSettings` (env, then `config.toml`) says where: it listens on
+  `stockbit.login_listen` (127.0.0.1:7878 by default, moving to a free port
+  only when nothing pins the address) and hands out links under
+  `stockbit.login_url` when the operator publishes the page through a proxy
+  (Tailscale Serve, a Cloudflare Tunnel). The page never embeds its own
+  address: its script posts to, and builds the bookmarklet from, the address
+  the browser reached it at, so any proxy or forwarded port works, and a
+  request path only has to end with `/login/<secret>` so a proxy may keep a
+  path prefix. `forward` (the `ssh -L` hint) is present only for a loopback
+  page with no public URL. What guards it, on loopback or not: a 128-bit
+  secret from the OS per sign-in in the path (no secret, 404), one accepted
+  session per run, a 15 minute life, `no-store`, no referrer, a strict CSP,
+  no response that carries a token, and a POST refused with 403 before any
+  check when `Sec-Fetch-Site` is not `same-origin` (or, without that header,
+  when `Origin` matches neither `Host` nor the public URL), so another site
+  cannot push a session through the user's browser. A holder of the link can
+  still connect their own account, which is why the docs say to treat it as
+  a one-time code; a sign-in started on a non-loopback address warns.
   Piped stdin keeps the paste path, and in a terminal the CLI also takes a
   pasted cookie while the page waits (`SignIn::wait_with_pastes`), since a
   browser on another machine reaches 127.0.0.1 only through a forward. Sign-in progress goes to stderr (as JSON

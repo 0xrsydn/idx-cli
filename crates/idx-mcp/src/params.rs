@@ -333,7 +333,7 @@ pub struct ChangesParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SyncParams {
-    /// Re-download even when the local snapshot is current.
+    /// Re-download even when the local snapshot is current, and replace a local database the sync would leave alone (newer, or built from your own imports).
     #[serde(default)]
     pub force: bool,
 }

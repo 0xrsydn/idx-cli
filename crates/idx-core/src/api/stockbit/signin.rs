@@ -16,6 +16,7 @@
 //! falls back to the page only when the browser cannot start. A sign-in that
 //! started and then timed out or was closed is an error, not a fallback.
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,10 +32,12 @@ use crate::error::IdxError;
 /// How long the browser window waits: the user signs in there, one-time code
 /// and all.
 pub const BROWSER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// How long the page waits for a session from the user's browser.
-pub const PAGE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// Port the page prefers, so an `ssh -L` forward stays the same across runs.
+pub const PAGE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const PAGE_PORT: u16 = 7878;
+pub const PAGE_LISTEN_ENV: &str = "IDX_STOCKBIT_LOGIN_LISTEN";
+pub const PAGE_LISTEN_CONFIG_KEY: &str = "stockbit.login_listen";
+pub const PAGE_URL_ENV: &str = "IDX_STOCKBIT_LOGIN_URL";
+pub const PAGE_URL_CONFIG_KEY: &str = "stockbit.login_url";
 /// How long `shutdown` waits for a browser to close.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(6);
 
@@ -54,9 +57,56 @@ pub struct Options {
     /// The page's port; `None` prefers `PAGE_PORT` and takes any free one
     /// when that is busy.
     pub port: Option<u16>,
+    pub page: PageSettings,
     /// Open the page in the desktop's default browser, when this machine has
     /// a desktop the user is at.
     pub open_page: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageSettings {
+    pub listen: Option<SocketAddr>,
+    pub public_url: Option<loopback::PublicUrl>,
+}
+
+impl PageSettings {
+    pub fn load() -> Result<Self, IdxError> {
+        let setting = |env: &str, key: &str| -> Result<Option<(String, String)>, IdxError> {
+            if let Some(value) = std::env::var(env).ok().filter(|v| !v.trim().is_empty()) {
+                return Ok(Some((env.to_string(), value)));
+            }
+            Ok(crate::config::get_config_value(key)?
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| (key.to_string(), value)))
+        };
+        Self::parse(
+            setting(PAGE_LISTEN_ENV, PAGE_LISTEN_CONFIG_KEY)?,
+            setting(PAGE_URL_ENV, PAGE_URL_CONFIG_KEY)?,
+        )
+    }
+
+    fn parse(
+        listen: Option<(String, String)>,
+        public_url: Option<(String, String)>,
+    ) -> Result<Self, IdxError> {
+        let named = |source: &str, err: IdxError| IdxError::ConfigError(format!("{source}: {err}"));
+        Ok(Self {
+            listen: listen
+                .map(|(source, value)| {
+                    loopback::parse_listen(&value, PAGE_PORT).map_err(|err| named(&source, err))
+                })
+                .transpose()?,
+            public_url: public_url
+                .map(|(source, value)| {
+                    loopback::PublicUrl::parse(&value).map_err(|err| named(&source, err))
+                })
+                .transpose()?,
+        })
+    }
+
+    fn pins_the_address(&self) -> bool {
+        self.listen.is_some() || self.public_url.is_some()
+    }
 }
 
 /// How a sign-in reaches the user.
@@ -67,12 +117,12 @@ pub enum Started {
     Existing,
     /// A browser window on Stockbit's sign-in page: sign in there.
     Browser { browser: String },
-    /// The page on 127.0.0.1.
     Page {
         url: String,
         port: u16,
-        /// The `ssh -L` command that brings the page to another machine.
-        forward: String,
+        listen: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forward: Option<String>,
         /// The user's browser is most likely on another machine (the shell
         /// is over SSH, or this machine has no display), where 127.0.0.1 is
         /// not this page: it needs `forward`, or a paste in the terminal.
@@ -127,12 +177,29 @@ impl SignIn {
     }
 
     fn page(options: &Options, reason: Option<String>) -> Result<Self, IdxError> {
-        let page = match options.port {
-            Some(port) => loopback::LoginPage::bind(port)?,
-            None => {
-                loopback::LoginPage::bind(PAGE_PORT).or_else(|_| loopback::LoginPage::bind(0))?
-            }
-        };
+        let settings = &options.page;
+        let mut listen = settings
+            .listen
+            .unwrap_or(SocketAddr::from((Ipv4Addr::LOCALHOST, PAGE_PORT)));
+        if let Some(port) = options.port {
+            listen.set_port(port);
+        }
+        let pinned = options.port.is_some() || settings.pins_the_address();
+        let page =
+            loopback::LoginPage::bind(listen, settings.public_url.clone()).or_else(|busy| {
+                match pinned {
+                    true => Err(busy),
+                    false => loopback::LoginPage::bind(SocketAddr::new(listen.ip(), 0), None),
+                }
+            })?;
+        if page.open_to_network() {
+            crate::runtime::warn(format!(
+                "the Stockbit sign-in page listens on {}, beyond this machine: whoever reaches \
+                 it with its URL can connect a Stockbit account, so share the URL only with the \
+                 person signing in",
+                page.listen()
+            ));
+        }
         if options.open_page && no_local_browser().is_none() {
             open_in_browser(&page.url());
         }
@@ -140,7 +207,8 @@ impl SignIn {
             started: Started::Page {
                 url: page.url(),
                 port: page.port(),
-                forward: loopback::ssh_forward(page.port()),
+                listen: page.listen().to_string(),
+                forward: page.forward(),
                 remote: no_local_browser().is_some(),
                 reason,
             },
@@ -431,7 +499,8 @@ mod tests {
             started: Started::Page {
                 url: "http://127.0.0.1:7878/login/x".to_string(),
                 port: 7878,
-                forward: "ssh -L 7878:127.0.0.1:7878 me@host".to_string(),
+                listen: "127.0.0.1:7878".to_string(),
+                forward: Some("ssh -L 7878:127.0.0.1:7878 me@host".to_string()),
                 remote: false,
                 reason: None,
             },
@@ -444,6 +513,7 @@ mod tests {
         assert_eq!(value["state"], "waiting");
         assert_eq!(value["method"], "page");
         assert_eq!(value["port"], 7878);
+        assert_eq!(value["listen"], "127.0.0.1:7878");
         assert!(
             ["reason", "error", "warning"]
                 .iter()
@@ -468,5 +538,71 @@ mod tests {
         assert_eq!(value["browser"], "Helium");
         assert_eq!(value["error"]["code"], "IO");
         assert_eq!(value["warning"], "Stockbit refused the session");
+    }
+
+    #[test]
+    fn page_settings_name_the_setting_that_is_wrong() {
+        let from = |source: &str, value: &str| Some((source.to_string(), value.to_string()));
+        let settings = PageSettings::parse(
+            from(PAGE_LISTEN_ENV, "0.0.0.0:9000"),
+            from(PAGE_URL_CONFIG_KEY, "https://idx.example.ts.net/"),
+        )
+        .unwrap();
+        assert_eq!(settings.listen.unwrap().to_string(), "0.0.0.0:9000");
+        assert_eq!(
+            settings.public_url.as_ref().unwrap().as_str(),
+            "https://idx.example.ts.net"
+        );
+        assert!(settings.pins_the_address());
+        assert!(!PageSettings::default().pins_the_address());
+
+        let err = PageSettings::parse(None, from(PAGE_URL_ENV, "idx.example.ts.net")).unwrap_err();
+        assert!(matches!(err, IdxError::ConfigError(_)), "{err}");
+        assert!(err.to_string().contains(PAGE_URL_ENV), "{err}");
+        let err = PageSettings::parse(from(PAGE_LISTEN_CONFIG_KEY, "nowhere"), None).unwrap_err();
+        assert!(err.to_string().contains(PAGE_LISTEN_CONFIG_KEY), "{err}");
+    }
+
+    #[test]
+    fn a_pinned_page_fails_on_a_busy_port_instead_of_moving() {
+        let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let listen = taken.local_addr().unwrap();
+        let pinned = Options {
+            method: Method::Page,
+            page: PageSettings {
+                listen: Some(listen),
+                public_url: None,
+            },
+            ..Options::default()
+        };
+        let err = SignIn::start(&pinned).err().expect("the port is taken");
+        assert!(err.to_string().contains(&listen.to_string()), "{err}");
+
+        let public = Options {
+            method: Method::Page,
+            port: Some(0),
+            page: PageSettings {
+                listen: None,
+                public_url: Some(loopback::PublicUrl::parse("https://idx.example.ts.net").unwrap()),
+            },
+            ..Options::default()
+        };
+        let sign_in = SignIn::start(&public).unwrap();
+        let Started::Page {
+            url,
+            forward,
+            listen,
+            ..
+        } = sign_in.started()
+        else {
+            panic!("a page sign-in");
+        };
+        assert!(
+            url.starts_with("https://idx.example.ts.net/login/"),
+            "{url}"
+        );
+        assert_eq!(*forward, None);
+        assert!(listen.starts_with("127.0.0.1:"), "{listen}");
+        assert_eq!(sign_in.timeout(), PAGE_TIMEOUT);
     }
 }

@@ -41,6 +41,10 @@ fundamental_ttl = 3600
 [ownership]
 # db_path = "/path/to/ownership.db"
 # snapshot_manifest = "https://..."
+
+[stockbit]
+# login_listen = "127.0.0.1:7878"            # where the sign-in page listens
+# login_url = "https://idx.example.ts.net"   # the address you publish it at
 ```
 
 ## Environment variables
@@ -56,6 +60,8 @@ fundamental_ttl = 3600
 | `IDX_CACHE_FUNDAMENTAL_TTL` | `cache.fundamental_ttl` |
 | `IDX_OWNERSHIP_SNAPSHOT_MANIFEST` | `ownership.snapshot_manifest` |
 | `IDX_CURL_IMPERSONATE_BIN` | path to a `curl_chrome*` binary |
+| `IDX_STOCKBIT_LOGIN_LISTEN` | `stockbit.login_listen`: where the [sign-in page](/cli/stockbit/#give-the-page-your-own-address) listens |
+| `IDX_STOCKBIT_LOGIN_URL` | `stockbit.login_url`: the address you publish that page at |
 | `IDX_STOCKBIT_REFRESH_TOKEN` | seeds a [Stockbit session](/cli/stockbit/#with-your-stockbit-login) when none is stored |
 | `IDX_STOCKBIT_ACCESS_TOKEN` | seeds the session's access token |
 
