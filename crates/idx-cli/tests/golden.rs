@@ -124,9 +124,14 @@ fn seeded_ownership_db() -> &'static Path {
             core_dir().join("tests/fixtures/ksei_balancepos_20260227_excerpt.txt"),
         ];
         for input in inputs {
-            let args = ["ownership", "import", "--file", input.to_str().unwrap()]
-                .map(String::from)
-                .to_vec();
+            let args = [
+                "ownership",
+                "import",
+                "--file",
+                input.to_str().expect("UTF-8 fixture path"),
+            ]
+            .map(String::from)
+            .to_vec();
             let out = idx(&root, &args, &BTreeMap::new());
             assert!(out.status.success(), "seed import failed: {out:?}");
         }
@@ -145,8 +150,8 @@ fn seeded_ownership_db() -> &'static Path {
 fn render(root: &Path, out: &std::process::Output) -> String {
     let normalize = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
-            .replace(root.to_str().unwrap(), "<ROOT>")
-            .replace(core_dir().to_str().unwrap(), "<REPO>")
+            .replace(root.to_str().expect("UTF-8 temp path"), "<ROOT>")
+            .replace(core_dir().to_str().expect("UTF-8 repo path"), "<REPO>")
     };
     format!(
         "exit: {}\n--- stdout\n{}--- stderr\n{}",

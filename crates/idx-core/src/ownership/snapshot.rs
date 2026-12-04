@@ -783,7 +783,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn read_text(source: &str, context: &str) -> Result<String, IdxError> {
     if is_http_source(source) {
-        let response = http_agent()
+        let response = crate::http::agent(crate::http::Timeouts::DOWNLOAD)
             .get(source)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json,text/plain;q=0.9,*/*;q=0.8")
@@ -814,19 +814,9 @@ fn read_text(source: &str, context: &str) -> Result<String, IdxError> {
 /// A manifest is a few KB; anything near this is not one.
 const MANIFEST_LIMIT_BYTES: u64 = 1 << 20;
 
-/// Downloads give up rather than hang: a stalled connection must not keep
-/// sync (and anything waiting on it) blocked forever.
-fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(std::time::Duration::from_secs(15)))
-        .timeout_global(Some(std::time::Duration::from_secs(600)))
-        .build()
-        .into()
-}
-
 fn read_bytes(source: &str, context: &str, limit_bytes: u64) -> Result<Vec<u8>, IdxError> {
     if is_http_source(source) {
-        let response = http_agent()
+        let response = crate::http::agent(crate::http::Timeouts::DOWNLOAD)
             .get(source)
             .header("User-Agent", USER_AGENT)
             .header(

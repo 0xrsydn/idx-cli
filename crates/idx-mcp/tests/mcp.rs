@@ -74,8 +74,8 @@ impl Client {
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn idx-mcp");
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let stdin = child.stdin.take().expect("stdin is piped");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
         let mut client = Self {
             child,
             stdin,
@@ -126,9 +126,14 @@ impl Client {
         let result = self.request("tools/list", json!({}));
         let mut names: Vec<String> = result["tools"]
             .as_array()
-            .unwrap()
+            .expect("tools/list returns a tools array")
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .map(|tool| {
+                tool["name"]
+                    .as_str()
+                    .expect("every tool has a name")
+                    .to_string()
+            })
             .collect();
         names.sort();
         names
@@ -137,9 +142,14 @@ impl Client {
     /// Calls a tool, returning `(is_error, structured_content)`.
     fn call(&mut self, name: &str, arguments: Value) -> (bool, Value) {
         let result = self.request("tools/call", json!({"name": name, "arguments": arguments}));
-        let text = result["content"][0]["text"].as_str().unwrap();
+        let text = result["content"][0]["text"]
+            .as_str()
+            .expect("a text content block");
         let structured = result["structuredContent"].clone();
-        assert_eq!(serde_json::from_str::<Value>(text).unwrap(), structured);
+        assert_eq!(
+            serde_json::from_str::<Value>(text).expect("the text block is JSON"),
+            structured
+        );
         (result["isError"] == true, structured)
     }
 
@@ -161,11 +171,15 @@ impl Drop for Client {
 /// 2026-02-27), as in the CLI golden tests.
 fn seed_ownership_db(db: &Path) {
     let fixtures = core_dir().join("tests/fixtures");
-    let staging = db.parent().unwrap().join("staging");
-    std::fs::create_dir_all(&staging).unwrap();
+    let staging = db
+        .parent()
+        .expect("the database sits in a directory")
+        .join("staging");
+    std::fs::create_dir_all(&staging).expect("create the staging directory");
     let idx_file_name_the_release_is_derived_from = "peng-2026-08-00017-satu-persen.xlsx";
     let xlsx = staging.join(idx_file_name_the_release_is_derived_from);
-    std::fs::copy(fixtures.join("ksei_above1_20260831_excerpt.xlsx"), &xlsx).unwrap();
+    std::fs::copy(fixtures.join("ksei_above1_20260831_excerpt.xlsx"), &xlsx)
+        .expect("stage the XLSX fixture");
 
     let investor = Investor::new(&CoreConfig {
         ownership_db: Some(db.to_path_buf()),
@@ -203,7 +217,10 @@ fn screen_with_fixture(fixture: &str, arguments: Value) -> Value {
         false,
         &[
             ("IDX_PROVIDER", "msn"),
-            ("IDX_MOCK_MSN_SCREENER_FIXTURE", path.to_str().unwrap()),
+            (
+                "IDX_MOCK_MSN_SCREENER_FIXTURE",
+                path.to_str().expect("UTF-8 temp path"),
+            ),
         ],
     );
     client.ok("screen_stocks", arguments)
@@ -212,9 +229,14 @@ fn screen_with_fixture(fixture: &str, arguments: Value) -> Value {
 fn screen_symbols(screen: &Value) -> Vec<String> {
     screen["data"]
         .as_array()
-        .unwrap()
+        .expect("screen data is an array")
         .iter()
-        .map(|row| row["symbol"].as_str().unwrap().to_string())
+        .map(|row| {
+            row["symbol"]
+                .as_str()
+                .expect("every row has a symbol")
+                .to_string()
+        })
         .collect()
 }
 
@@ -782,16 +804,16 @@ fn post(url: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(authority).expect("connect to the page");
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-        .unwrap();
+        .expect("set a read timeout");
     write!(
         stream,
         "POST /{path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: text/plain\r\n\
          Content-Length: {}\r\n\r\n{body}",
         body.len()
     )
-    .unwrap();
+    .expect("send the request");
     let mut raw = String::new();
-    stream.read_to_string(&mut raw).unwrap();
+    stream.read_to_string(&mut raw).expect("read the response");
     let status = raw
         .split_whitespace()
         .nth(1)
@@ -833,6 +855,65 @@ fn the_order_book_needs_a_session_and_status_never_shows_tokens() {
             client.call("get_orderbook", json!({"symbol": "BBCA", "depth": depth}));
         assert!(is_error, "{body}");
         assert_eq!(body["code"], "INVALIDINPUT");
+    }
+}
+
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn stockbit_tokens_never_reach_a_result_or_a_file() {
+    let token = TEST_SESSION.1;
+    let calls = [
+        ("stockbit_status", json!({})),
+        ("get_orderbook", json!({"symbol": "BBCA"})),
+        (
+            "get_corporate_actions",
+            json!({"symbol": "BBCA", "kinds": ["dividend"]}),
+        ),
+        ("get_corporate_calendar", json!({"kinds": ["dividend"]})),
+        ("get_shareholder_movements", json!({"symbol": "BBCA"})),
+    ];
+    for failure in [None, Some(("IDX_MOCK_STOCKBIT_STATUS", "401"))] {
+        let env: Vec<(&str, &str)> = std::iter::once(TEST_SESSION).chain(failure).collect();
+        let mut client = Client::start_with_env(&[], false, &env);
+        for (tool, arguments) in &calls {
+            let result =
+                client.request("tools/call", json!({"name": tool, "arguments": arguments}));
+            assert!(
+                !result.to_string().contains(token),
+                "{tool} with {failure:?} shows the Stockbit token: {result}"
+            );
+        }
+        let written = files_under(client._home.path());
+        assert!(
+            failure.is_some() || !written.is_empty(),
+            "the calls cached their answers, so the scan reads real files"
+        );
+        for file in written {
+            let bytes = std::fs::read(&file).expect("read a file idx-mcp wrote");
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(token),
+                "{} holds the Stockbit token, which came only from the environment",
+                file.display()
+            );
+        }
     }
 }
 
@@ -923,14 +1004,15 @@ fn plant_cached_book(client: &Client, book: &Value, age: chrono::Duration) {
         ._home
         .path()
         .join("cache/idx/stockbit-orderbook/BBCA.JK.json");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(path.parent().expect("cache entries sit in a directory"))
+        .expect("create the cache directory");
     let entry = json!({
         "fetched_at": (chrono::Utc::now() - age).to_rfc3339(),
         "ttl_secs": 5,
         "schema_version": 1,
         "data": book,
     });
-    std::fs::write(path, entry.to_string()).unwrap();
+    std::fs::write(path, entry.to_string()).expect("write the cache entry");
 }
 
 #[test]
@@ -1336,7 +1418,7 @@ mod tempdir {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
+            std::fs::create_dir_all(&path).expect("create the temp directory");
             Self(path)
         }
 
