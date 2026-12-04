@@ -19,8 +19,9 @@
         lib = pkgs.lib;
         cargoManifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
         version = cargoManifest.workspace.package.version;
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-          extensions = [ "rust-src" "rust-analyzer" ];
+        rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        devToolchain = rustToolchain.override {
+          extensions = [ "rustfmt" "clippy" "rust-src" "rust-analyzer" ];
         };
         craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
         runtimeDeps = with pkgs; [
@@ -70,30 +71,25 @@
           CARGO_PROFILE = "release";
           doCheck = false;
         });
-        idxPackage = craneLib.buildPackage (commonArgs // {
+        appsPackage = craneLib.buildPackage (commonArgs // {
+          pname = "idx-apps";
           cargoArtifacts = releaseCargoArtifacts;
           CARGO_PROFILE = "release";
-          cargoExtraArgs = "--locked -p idx-cli";
+          cargoExtraArgs = "--locked -p idx-cli -p idx-mcp";
           doCheck = false;
           nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.makeWrapper ];
           postInstall = ''
-            wrapProgram "$out/bin/idx" \
-              --prefix PATH : "${lib.makeBinPath runtimeDeps}"
+            for bin in idx idx-mcp; do
+              wrapProgram "$out/bin/$bin" --prefix PATH : "${lib.makeBinPath runtimeDeps}"
+            done
           '';
         });
-        mcpPackage = craneLib.buildPackage (commonArgs // {
-          pname = "idx-mcp";
-          cargoArtifacts = releaseCargoArtifacts;
-          CARGO_PROFILE = "release";
-          cargoExtraArgs = "--locked -p idx-mcp";
-          doCheck = false;
-          nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.makeWrapper ];
-          postInstall = ''
-            wrapProgram "$out/bin/idx-mcp" \
-              --prefix PATH : "${lib.makeBinPath runtimeDeps}"
-          '';
-          meta.mainProgram = "idx-mcp";
-        });
+        appBinary = pname: bin: pkgs.runCommand "${pname}-${version}" { meta.mainProgram = bin; } ''
+          mkdir -p "$out/bin"
+          ln -s ${appsPackage}/bin/${bin} "$out/bin/${bin}"
+        '';
+        idxPackage = appBinary "idx-cli" "idx";
+        mcpPackage = appBinary "idx-mcp" "idx-mcp";
         # Self-contained ownership snapshot publisher for scheduled hosts
         # (e.g. a NixOS systemd timer): no checkout, `nix develop` or cargo
         # build at run time. Wraps the repo scripts with a pinned `idx`.
@@ -174,6 +170,19 @@
             ./scripts/changelog.sh
             ./scripts/release.sh
             ./scripts/release-test.sh
+            ./scripts/install.js
+            ./install.sh
+          ];
+        };
+        npmSrc = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./package.json
+            ./scripts/idx.js
+            ./scripts/install.js
+            ./scripts/npm-smoke.sh
+            ./npm/idx-mcp/package.json
+            ./npm/idx-mcp/README.md
           ];
         };
         publisherTestSrc = lib.fileset.toSource {
@@ -265,20 +274,21 @@
               # publish idx-core first and package idx-cli normally.
               cargo package -p idx-cli --registry crates-io --no-verify --exclude-lockfile --offline --allow-dirty
               verify="$TMPDIR/package-verify"
+              shared_target="$PWD/target"
               mkdir -p "$verify"
               tar -xzf target/package/idx-core-${version}.crate -C "$verify"
               tar -xzf target/package/idx-cli-${version}.crate -C "$verify"
               cp Cargo.lock "$verify/idx-cli-${version}/"
               (cd "$verify/idx-cli-${version}" && cargo build --offline \
                 --config 'patch.crates-io.idx-core.path="../idx-core-${version}"' \
-                --target-dir "$verify/target")
+                --target-dir "$shared_target")
               # idx-mcp: same as idx-cli.
               cargo package -p idx-mcp --registry crates-io --no-verify --exclude-lockfile --offline --allow-dirty
               tar -xzf target/package/idx-mcp-${version}.crate -C "$verify"
               cp Cargo.lock "$verify/idx-mcp-${version}/"
               (cd "$verify/idx-mcp-${version}" && cargo build --offline \
                 --config 'patch.crates-io.idx-core.path="../idx-core-${version}"' \
-                --target-dir "$verify/target")
+                --target-dir "$shared_target")
             '';
             doInstallCargoArtifacts = false;
             installPhaseCommand = "touch $out";
@@ -356,6 +366,18 @@
             bash scripts/release-test.sh
             touch "$out"
           '';
+          npm-smoke = pkgs.runCommand "idx-npm-smoke" {
+            nativeBuildInputs = with pkgs; [ bash coreutils gnugrep nodejs_22 ];
+          } ''
+            cp -r ${npmSrc}/. .
+            chmod -R u+w .
+            mkdir -p target/release
+            cp ${appsPackage}/bin/idx ${appsPackage}/bin/idx-mcp target/release/
+            patchShebangs scripts
+            export HOME="$TMPDIR" npm_config_offline=true npm_config_update_notifier=false
+            bash scripts/npm-smoke.sh
+            touch "$out"
+          '';
           install-script-sh = installerCheck "sh";
           install-script-dash = installerCheck "dash";
           shellcheck = pkgs.runCommand "idx-shellcheck" {
@@ -407,9 +429,9 @@
         };
 
         devShells.default = pkgs.mkShell {
-          inputsFrom = [ idxPackage ];
+          inputsFrom = [ appsPackage ];
           packages = with pkgs; [
-            rustToolchain
+            devToolchain
             nodejs_22
             cargo-watch
             cargo-nextest

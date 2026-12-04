@@ -301,6 +301,17 @@ rm "$FAKE_GH_RELEASE"
 verify 0.5.0 >/dev/null 2>&1 && fail "verify accepted a missing release"
 verify 0.5 >/dev/null 2>&1 && fail "verify accepted a malformed version"
 
+yml_assets="$(sed -n 's/^ *asset: \([a-z0-9-]*\)$/\1/p' "$repo_root/.github/workflows/release.yml" | sort | paste -sd ' ')"
+js_assets="$(sed -n 's/^ *label: "\([a-z0-9-]*\)",$/\1/p' "$repo_root/scripts/install.js" | sort | paste -sd ' ')"
+installer_values() { grep -o ") $1=[a-z0-9]*" "$repo_root/install.sh" | sed 's/.*=//' | sort -u; }
+sh_assets="$(while read -r os; do
+  while read -r arch; do echo "$os-$arch"; done < <(installer_values arch)
+done < <(installer_values os) | sort | paste -sd ' ')"
+[[ -n "$yml_assets" && "$yml_assets" == "$js_assets" ]] ||
+  fail "release.yml builds [$yml_assets] but scripts/install.js downloads [$js_assets]"
+[[ "$yml_assets" == "$sh_assets" ]] ||
+  fail "release.yml builds [$yml_assets] but install.sh downloads [$sh_assets]"
+
 if ((failures > 0)); then
   printf '%d release test(s) failed\n' "$failures" >&2
   exit 1
