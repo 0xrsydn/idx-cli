@@ -1266,10 +1266,11 @@ pub fn compute_concentration(percentages_bps: &[i64]) -> ConcentrationMetrics {
     let top1_bps = values.first().copied().unwrap_or(0);
     let top3_bps: i64 = values.iter().take(3).sum();
     let total_bps: i64 = values.iter().sum();
-    let hhi: i64 = values
+    let sum_of_squares: i64 = values
         .iter()
-        .map(|p| p.saturating_mul(*p) / 10000)
+        .map(|p| p.saturating_mul(*p))
         .fold(0, i64::saturating_add);
+    let hhi = sum_of_squares / 10000;
 
     ConcentrationMetrics {
         top1_bps,
@@ -1680,6 +1681,20 @@ mod tests {
         assert_eq!(metrics.hhi, 2350);
         assert_eq!(metrics.free_float_bps, 2000);
         assert_eq!(metrics.holder_count, 4);
+    }
+
+    #[test]
+    fn test_hhi_rounds_the_sum_of_squares_once_not_each_holder() {
+        let many_small = compute_concentration(&[199; 50]);
+        assert_eq!(
+            many_small.hhi, 198,
+            "50 holders at 1.99% have HHI 198.005; truncating each 3.9601 term gave 150"
+        );
+        let mixed = compute_concentration(&[5494, 115, 107, 102, 1000, 999]);
+        assert_eq!(
+            mixed.hhi, 3221,
+            "sum of squares 32_217_115 is HHI 3221.71, floored once; per holder it read 3220"
+        );
     }
 
     #[test]
