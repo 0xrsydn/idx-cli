@@ -169,6 +169,7 @@ fn action(raw: &str) -> MovementAction {
         "BONUS_STOCK" => MovementAction::BonusStock,
         "DIVIDEND_STOCK" => MovementAction::StockDividend,
         "DIVIDEND_CASH" => MovementAction::CashDividend,
+        "MESOP_OPTION" => MovementAction::StockOption,
         _ => MovementAction::Other,
     }
 }
@@ -294,6 +295,22 @@ mod tests {
             (None, None, None)
         );
         assert_eq!(row.percentage_after_bps, 1);
+    }
+
+    #[test]
+    fn option_exercises_are_stock_options_at_the_disclosed_price() {
+        let body = r#"{"data":{"is_more":false,"movement":[
+            {"id":"1","name":"HANS PATUWO","symbol":"GOTO","date":"16 Mar 26",
+             "action_type":"ACTION_TYPE_MESOP_OPTION","is_estimated_price":false,
+             "previous":{"value":"1,000"},"current":{"value":"187,501,000"},
+             "changes":{"value":"+187,500,000"},
+             "price":{"raw":{"value":"2"}},"value":{"raw":{"value":"375000000"}}}
+        ]}}"#;
+        let row = &parse_movements(body).unwrap().movements[0];
+        assert_eq!(row.action, MovementAction::StockOption);
+        assert_eq!(row.action.as_str(), "stock_option");
+        assert_eq!((row.price, row.value), (Some(2), Some(375_000_000)));
+        assert!(!row.price_estimated);
     }
 
     #[test]

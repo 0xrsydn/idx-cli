@@ -4779,7 +4779,7 @@ fn stockbit_announcements_answer_autherror_on_a_refused_session_whatever_is_cach
         ),
         (
             &["ownership", "movements", "BBCA"],
-            "stockbit-movements",
+            "stockbit-movements-v2",
             "BBCA.JK:-:-:-:-:-:1p",
         ),
     ];

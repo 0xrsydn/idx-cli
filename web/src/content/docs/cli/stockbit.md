@@ -26,6 +26,7 @@ idx -o json stocks intraday BBCA | jq '.points | length'
 | Market status (`market_status`) | yes | yes |
 | Price per minute (`points`) | yes | no |
 | Market cap, 52-week range | no | no |
+| Last trade time (`as_of`) | yes | without a login only: the order book a login reads has no trade time |
 
 - **Delayed.** Stockbit's terms describe its market data as "a real-time
   snapshot, delayed at least 10 minutes". It is not a live feed.

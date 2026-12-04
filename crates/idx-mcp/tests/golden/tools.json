@@ -428,12 +428,9 @@
         "tail": {
           "default": null,
           "description": "Only the latest N minutes (default: the whole session, at most 400).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "maximum": 400,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [
@@ -478,12 +475,9 @@
         "depth": {
           "default": null,
           "description": "Price levels per side (default 10, at most 50).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
         },
         "symbol": {
           "description": "IDX ticker, e.g. \"BBCA\".",
@@ -630,7 +624,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Reported changes in insiders' and major holders' stakes in IDX stocks, from the user's own Stockbit session, newest first: IDX insider disclosures (directors, commissioners and other insiders, any size, with the trade price) and KSEI changes of holders at 5% and above (price estimated: `price_estimated`). One stock's, or the market's without `symbol`. Shares are exact and signed (`shares_change` < 0 is a sale); percentages are basis points as Stockbit rounds them, so a small insider can read 0. `more` is true when rows remain past `pages`; `incomplete`, when present, says a later page failed and the rows are those read before it (retry later for the rest). These are filings, not signals: many insiders buying at one price on one day is usually a share plan, and rows appear days after the change. AUTHERROR means there is no session: call stockbit_status, then stockbit_login.",
+    "description": "Reported changes in insiders' and major holders' stakes in IDX stocks, from the user's own Stockbit session, newest first: IDX insider disclosures (directors, commissioners and other insiders, any size, with the trade price) and KSEI changes of holders at 5% and above (price estimated: `price_estimated`). One stock's, or the market's without `symbol`. Shares are exact and signed (`shares_change` < 0 is a sale); percentages are basis points as Stockbit rounds them, so a small insider can read 0. `more` is true when rows remain past `pages`; `incomplete`, when present, says a later page failed and the rows are those read before it (retry later for the rest). `action` is buy, sell, transfer, cross, rights_issue, private_placement, tender_offer, bonus_stock, stock_dividend, cash_dividend, stock_option (an employee or management option exercise) or other (a label this release does not know); the corporate-action filter covers rights_issue through stock_option. `price` is the price as disclosed, so option exercises and transfers from employee plans can read the exercise or par price (GOTO's 2), far below the market. These are filings, not signals: many insiders buying at one price on one day is usually a share plan, and rows appear days after the change. AUTHERROR means there is no session: call stockbit_status, then stockbit_login.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {

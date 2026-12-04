@@ -19,6 +19,7 @@ pub enum MovementAction {
     BonusStock,
     StockDividend,
     CashDividend,
+    StockOption,
     /// A label Stockbit added after this release.
     Other,
 }
@@ -36,6 +37,7 @@ impl MovementAction {
             Self::BonusStock => "bonus_stock",
             Self::StockDividend => "stock_dividend",
             Self::CashDividend => "cash_dividend",
+            Self::StockOption => "stock_option",
             Self::Other => "other",
         }
     }
@@ -55,6 +57,7 @@ impl MovementAction {
                     | Self::BonusStock
                     | Self::StockDividend
                     | Self::CashDividend
+                    | Self::StockOption
             ),
         }
     }
@@ -367,5 +370,6 @@ mod tests {
         assert!("dividend".parse::<ActionFilter>().is_err());
         assert!(MovementAction::RightsIssue.matches(ActionFilter::CorporateAction));
         assert!(!MovementAction::Transfer.matches(ActionFilter::CorporateAction));
+        assert!(MovementAction::StockOption.matches(ActionFilter::CorporateAction));
     }
 }

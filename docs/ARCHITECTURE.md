@@ -432,7 +432,7 @@ bars are served.
   changes, 50 rows a page, filtered by Stockbit (`symbol`, `date_start`,
   `date_end`, `insider` (holder id), `action_type`, `source_type`).
   `ownership movements` and `get_shareholder_movements` read up to 10 pages
-  as one answer, cached an hour under `stockbit-movements`, keyed by every
+  as one answer, cached an hour under `stockbit-movements-v2`, keyed by every
   filter and the page count. If a page after the first fails, the rows read
   before it come back with `incomplete` set and nothing is cached. The KSEI
   register in SQLite is not involved.

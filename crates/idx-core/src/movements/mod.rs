@@ -24,7 +24,7 @@ use types::{MAX_PAGES, MovementList, MovementQuery};
 /// The feed gains rows through the day; an hour keeps a session's repeated
 /// queries cheap without hiding a day's filings for long.
 const TTL_SECS: u64 = 3600;
-const BUCKET: &str = "stockbit-movements";
+const BUCKET: &str = "stockbit-movements-v2";
 
 pub struct Movements<'a> {
     pub(crate) idx: &'a Idx,

@@ -317,8 +317,9 @@ were from 2026-11-02. BBCA's 50 rows span 2024-03-22 to 2026-03-25.
 Each row (`data.movement[]`): `name`, `symbol`, `date` (`"25 Mar 26"`),
 `previous` / `current` / `changes` `{value: shares as "193,206", percentage}`,
 `action_type` (`ACTION_TYPE_BUY`, `_SELL`, `_TRANSFER`, `_CROSS`,
-`_RIGHT_ISSUE`, `_PRIVATE_PLACEMENT`, `_TENDER_OFFER`; the bundle also names
-`_BONUS_STOCK`, `_DIVIDEND_STOCK`, `_DIVIDEND_CASH`), `nationality`
+`_RIGHT_ISSUE`, `_PRIVATE_PLACEMENT`, `_TENDER_OFFER`, `_MESOP_OPTION`; the
+bundle also names `_BONUS_STOCK`, `_DIVIDEND_STOCK`, `_DIVIDEND_CASH`),
+`nationality`
 (`NATIONALITY_TYPE_LOCAL|FOREIGN`), `badges` (`SHAREHOLDER_BADGE_DIREKTUR`,
 `..._KOMISARIS`), `price.raw.value`, `value.raw.value` (IDR),
 `is_estimated_price`, `purpose` (free text such as "Pembelian", "Investasi"),
@@ -327,7 +328,11 @@ Each row (`data.movement[]`): `name`, `symbol`, `date` (`"25 Mar 26"`),
 KSEI rows carry an estimated price (`is_estimated_price`: true); IDX rows
 mostly the trade price, though crossings can be estimated too. `CROSS` rows
 name securities firms as the holder. A rights issue can change the stake
-with no change in shares (dilution).
+with no change in shares (dilution). `MESOP_OPTION` (seen 2026-12-04 on GOTO
+and ERAA) is a management or employee option exercise; `_CORPACTION` selects
+it. The price is as disclosed, not the market's: GOTO's option exercises and
+the GOTO Peopleverse Fund's crossings read 2 (the exercise or par price) while
+Morgan Stanley's crossings that month read 23 to 27.
 
 ### Relation to `ownership`
 

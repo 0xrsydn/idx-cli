@@ -11,6 +11,10 @@ use idx_core::movements::types::{ActionFilter, MAX_PAGES};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 
+pub const MAX_INTRADAY_POINTS: usize = 400;
+pub const BOOK_DEPTH: usize = 10;
+pub const MAX_BOOK_DEPTH: usize = 50;
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParams {
     /// IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20.
@@ -37,6 +41,7 @@ pub struct IntradayParams {
     pub symbol: String,
     /// Only the latest N minutes (default: the whole session, at most 400).
     #[serde(default)]
+    #[schemars(schema_with = "intraday_tail_schema")]
     pub tail: Option<usize>,
 }
 
@@ -46,6 +51,7 @@ pub struct OrderBookParams {
     pub symbol: String,
     /// Price levels per side (default 10, at most 50).
     #[serde(default)]
+    #[schemars(schema_with = "book_depth_schema")]
     pub depth: Option<usize>,
 }
 
@@ -378,6 +384,14 @@ fn movement_source_schema(_: &mut SchemaGenerator) -> Schema {
 
 fn movement_pages_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_PAGES })
+}
+
+fn intraday_tail_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_INTRADAY_POINTS })
+}
+
+fn book_depth_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_BOOK_DEPTH })
 }
 
 fn login_method_schema(_: &mut SchemaGenerator) -> Schema {

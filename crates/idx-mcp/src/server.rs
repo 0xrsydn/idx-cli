@@ -31,10 +31,11 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
 use crate::params::{
-    AnalysisKind, AnalyzeParams, BandarParams, BrokerParams, ChangesParams, CompanyParams,
-    CompanySection, CorporateActionsParams, CorporateCalendarParams, EntityParams, FlowParams,
-    HistoryParams, IntradayParams, LoginMethod, LoginParams, MovementsParams, OrderBookParams,
-    ScreenParams, SearchParams, ShareholdersParams, SymbolsParams, SyncParams, action_kinds,
+    AnalysisKind, AnalyzeParams, BOOK_DEPTH, BandarParams, BrokerParams, ChangesParams,
+    CompanyParams, CompanySection, CorporateActionsParams, CorporateCalendarParams, EntityParams,
+    FlowParams, HistoryParams, IntradayParams, LoginMethod, LoginParams, MAX_BOOK_DEPTH,
+    MAX_INTRADAY_POINTS, MovementsParams, OrderBookParams, ScreenParams, SearchParams,
+    ShareholdersParams, SymbolsParams, SyncParams, action_kinds,
 };
 
 const SYNC_TOOL: &str = "ownership_sync";
@@ -47,9 +48,6 @@ const MAX_SCREEN_LIMIT: usize = 200;
 const MAX_SEARCH_LIMIT: usize = 100;
 const MAX_CHANGES_LIMIT: usize = 300;
 const CHANGES_TOP_TICKERS: usize = 10;
-const MAX_INTRADAY_POINTS: usize = 400;
-const BOOK_DEPTH: usize = 10;
-const MAX_BOOK_DEPTH: usize = 50;
 const MCP_LOGIN_STEP: &str = "call stockbit_login";
 
 /// Tool calls running at once; the rest wait their turn.
@@ -529,7 +527,12 @@ at 5% and above (price estimated: `price_estimated`). One stock's, or the market
 `symbol`. Shares are exact and signed (`shares_change` < 0 is a sale); percentages are basis \
 points as Stockbit rounds them, so a small insider can read 0. `more` is true when rows remain \
 past `pages`; `incomplete`, when present, says a later page failed and the rows are those read \
-before it (retry later for the rest). These are filings, not signals: many insiders buying at one price on one day is \
+before it (retry later for the rest). `action` is buy, sell, transfer, cross, rights_issue, \
+private_placement, tender_offer, bonus_stock, stock_dividend, cash_dividend, stock_option (an \
+employee or management option exercise) or other (a label this release does not know); the \
+corporate-action filter covers rights_issue through stock_option. `price` is the price as \
+disclosed, so option exercises and transfers from employee plans can read the exercise or par \
+price (GOTO's 2), far below the market. These are filings, not signals: many insiders buying at one price on one day is \
 usually a share plan, and rows appear days after the change. AUTHERROR means there is no \
 session: call stockbit_status, then stockbit_login."
     )]
