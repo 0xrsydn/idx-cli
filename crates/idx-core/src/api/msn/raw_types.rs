@@ -1,6 +1,8 @@
 use std::collections::HashMap;
+use std::fmt;
 
-use serde::de::Error as _;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[allow(dead_code)]
@@ -197,9 +199,43 @@ pub(super) struct RawStatementSection {
     pub(super) end_date: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
+pub(super) enum RawEarningsResponse {
+    Report(Box<RawEarningsReport>),
+    NoCoverage,
+}
+
+impl<'de> Deserialize<'de> for RawEarningsResponse {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(RawEarningsResponseVisitor)
+    }
+}
+
+struct RawEarningsResponseVisitor;
+
+impl<'de> Visitor<'de> for RawEarningsResponseVisitor {
+    type Value = RawEarningsResponse;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("an earnings object, or [] for a stock MSN does not cover")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        RawEarningsReport::deserialize(MapAccessDeserializer::new(map))
+            .map(|report| RawEarningsResponse::Report(Box::new(report)))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        if seq.next_element::<IgnoredAny>()?.is_some() {
+            return Err(A::Error::invalid_length(1, &self));
+        }
+        Ok(RawEarningsResponse::NoCoverage)
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub(super) struct RawEarningsResponse {
+pub(super) struct RawEarningsReport {
     pub(super) eps_last_year: Option<f64>,
     pub(super) revenue_last_year: Option<f64>,
     pub(super) forecast: Option<RawEarningsBucket>,

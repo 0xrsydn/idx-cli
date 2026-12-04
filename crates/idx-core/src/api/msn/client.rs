@@ -20,6 +20,8 @@ const MSN_API_BASE_URL: &str = "https://api.msn.com/msn/v0/pages/finance/";
 const MSN_PUBLIC_FRONTEND_API_KEY: &str = "0QfOX3Vn51YCzitbLaRkTTBadtWpgTN8NZLW0C1SEM";
 /// Items requested from a stock's news feed, at least; MSN returns ~40-50.
 const NEWS_FETCH_MIN: usize = 50;
+#[cfg(feature = "testing")]
+const MOCK_TICKER_WITHOUT_EARNINGS_COVERAGE: &str = "FUTR";
 
 pub(super) struct MsnClient {
     agent: ureq::Agent,
@@ -43,7 +45,7 @@ impl MsnClient {
     }
 
     #[cfg(not(feature = "testing"))]
-    fn mock_body(_endpoint: &str) -> Option<&'static str> {
+    fn mock_body(_endpoint: &str, _symbol: &str) -> Option<&'static str> {
         None
     }
 
@@ -58,12 +60,16 @@ impl MsnClient {
     }
 
     #[cfg(feature = "testing")]
-    fn mock_body(endpoint: &str) -> Option<&'static str> {
+    fn mock_body(endpoint: &str, symbol: &str) -> Option<&'static str> {
         if std::env::var("IDX_USE_MOCK_PROVIDER").is_err() {
             return None;
         }
 
+        let ticker = super::symbols::ticker_from_symbol(symbol).unwrap_or_default();
         Some(match endpoint {
+            "earnings" if ticker == MOCK_TICKER_WITHOUT_EARNINGS_COVERAGE => {
+                include_str!("../../../tests/fixtures/msn_earnings_empty.json")
+            }
             "quote" => include_str!("../../../tests/fixtures/msn_quote_bbca.json"),
             "keyratios" => include_str!("../../../tests/fixtures/msn_keyratios_bbca.json"),
             "equities" => include_str!("../../../tests/fixtures/msn_profile_bbca.json"),
@@ -80,8 +86,8 @@ impl MsnClient {
         })
     }
 
-    fn mock_json<T: DeserializeOwned>(endpoint: &str) -> Result<Option<T>, IdxError> {
-        let Some(body) = Self::mock_body(endpoint) else {
+    fn mock_json<T: DeserializeOwned>(endpoint: &str, symbol: &str) -> Result<Option<T>, IdxError> {
+        let Some(body) = Self::mock_body(endpoint, symbol) else {
             return Ok(None);
         };
 
@@ -100,7 +106,7 @@ impl MsnClient {
             return Err(err);
         }
 
-        if let Some(mocked) = Self::mock_json(endpoint)? {
+        if let Some(mocked) = Self::mock_json(endpoint, symbol)? {
             return Ok(mocked);
         }
 
@@ -159,7 +165,7 @@ impl MsnClient {
             return Err(err);
         }
 
-        if let Some(mocked) = Self::mock_json(endpoint)? {
+        if let Some(mocked) = Self::mock_json(endpoint, symbol)? {
             return Ok(mocked);
         }
 

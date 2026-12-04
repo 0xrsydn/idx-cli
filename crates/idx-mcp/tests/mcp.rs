@@ -324,6 +324,32 @@ fn tool_definitions_match_golden() {
 }
 
 #[test]
+fn get_company_reports_empty_earnings_for_a_stock_msn_does_not_cover() {
+    let mut client = Client::start(&[], false);
+    let no_earnings = json!({
+        "symbol": "FUTR.JK",
+        "eps_year_ago_quarter": null,
+        "revenue_year_ago_quarter": null,
+        "forecast": [],
+        "history": [],
+    });
+
+    let only_earnings = client.ok(
+        "get_company",
+        json!({"symbol": "FUTR", "sections": ["earnings"]}),
+    );
+    assert_fetched(&only_earnings["earnings"]);
+    assert_eq!(only_earnings["earnings"]["data"], no_earnings);
+
+    let company = client.ok("get_company", json!({"symbol": "FUTR"}));
+    assert!(
+        company.get("errors").is_none(),
+        "MSN's [] for earnings is no coverage, not a failed section: {company}"
+    );
+    assert_eq!(company["earnings"]["data"], no_earnings);
+}
+
+#[test]
 fn live_tools_wrap_data_with_freshness() {
     let mut client = Client::start(&[], false);
 

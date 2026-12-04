@@ -722,6 +722,35 @@ fn msn_earnings_with_filters_table_limits_scope_and_period() {
 }
 
 #[test]
+fn msn_earnings_without_coverage_is_an_empty_report() {
+    let report = run_success_json(
+        test_bin("msn-earnings-no-coverage-json")
+            .env("IDX_PROVIDER", "msn")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "stocks", "earnings", "FUTR"]),
+    );
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "symbol": "FUTR.JK",
+            "eps_year_ago_quarter": null,
+            "revenue_year_ago_quarter": null,
+            "forecast": [],
+            "history": [],
+        }),
+        "MSN's [] for an uncovered stock is an empty report, not a PARSEERROR"
+    );
+
+    let table = run_success_stdout(
+        test_bin("msn-earnings-no-coverage-table")
+            .env("IDX_PROVIDER", "msn")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["stocks", "earnings", "FUTR"]),
+    );
+    assert_eq!(table.trim(), "No earnings data available for this stock.");
+}
+
+#[test]
 fn msn_earnings_json_filters_preserve_values() {
     let full = run_success_json(
         test_bin("msn-earnings-json")

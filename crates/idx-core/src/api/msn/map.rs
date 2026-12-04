@@ -1,7 +1,8 @@
 use super::raw_types::{
     IndustryMetric, KeyRatios, MsnQuote, RawChartResponse, RawChartSeries, RawEarningsData,
-    RawEarningsResponse, RawEquity, RawFinancialStatement, RawInsight, RawInsightItem,
-    RawLocalizedAttribute, RawNewsFeed, RawScreenerResponse, RawSentiment, RawStatementSection,
+    RawEarningsReport, RawEarningsResponse, RawEquity, RawFinancialStatement, RawInsight,
+    RawInsightItem, RawLocalizedAttribute, RawNewsFeed, RawScreenerResponse, RawSentiment,
+    RawStatementSection,
 };
 use super::statement_scale::normalize_statement_value;
 use super::symbols::{normalized_symbol, ticker_from_symbol};
@@ -521,6 +522,11 @@ pub(super) fn parse_earnings(
     symbol: &str,
     raw: &RawEarningsResponse,
 ) -> Result<EarningsReport, IdxError> {
+    let no_coverage = RawEarningsReport::default();
+    let raw = match raw {
+        RawEarningsResponse::Report(report) => report,
+        RawEarningsResponse::NoCoverage => &no_coverage,
+    };
     let mut forecast = Vec::new();
     let mut history = Vec::new();
 
@@ -964,6 +970,42 @@ mod tests {
         let report = parse_earnings("BBCA.JK", &raw).unwrap();
         assert_eq!(report.eps_year_ago_quarter, Some(1200.0));
         assert_eq!(report.revenue_year_ago_quarter, Some(100_000_000_000.0));
+    }
+
+    #[test]
+    fn test_parse_earnings_empty_array_is_a_report_without_coverage() {
+        let raw: RawEarningsResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_earnings_empty.json"
+        ))
+        .expect("MSN answers [] for a stock it does not cover");
+        let report = parse_earnings("FUTR.JK", &raw).unwrap();
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "symbol": "FUTR.JK",
+                "eps_year_ago_quarter": null,
+                "revenue_year_ago_quarter": null,
+                "forecast": [],
+                "history": [],
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_earnings_rejects_arrays_other_than_empty() {
+        for body in [
+            r#"[{}]"#,
+            r#"[null, null, null, null]"#,
+            r#"[1200.0, 100000000000.0, {}, {}]"#,
+            r#""""#,
+            r#"null"#,
+            r#"0"#,
+        ] {
+            assert!(
+                serde_json::from_str::<RawEarningsResponse>(body).is_err(),
+                "{body} is not an earnings answer"
+            );
+        }
     }
 
     #[test]
