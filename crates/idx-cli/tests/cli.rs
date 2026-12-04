@@ -400,7 +400,7 @@ fn prepare_snapshot_fixture(root: &Path) -> (PathBuf, PathBuf) {
             "config",
             "set",
             "ownership.db_path",
-            source_db.to_str().unwrap(),
+            source_db.to_str().expect("UTF-8 temp path"),
         ])
         .assert()
         .success();
@@ -408,7 +408,12 @@ fn prepare_snapshot_fixture(root: &Path) -> (PathBuf, PathBuf) {
     for file in [&first_pdf, &second_pdf] {
         bin_with_root(root)
             .env("PATH", prepend_path(&fake_mutool_dir))
-            .args(["ownership", "import", "--file", file.to_str().unwrap()])
+            .args([
+                "ownership",
+                "import",
+                "--file",
+                file.to_str().expect("UTF-8 temp path"),
+            ])
             .assert()
             .success();
     }
@@ -3622,7 +3627,11 @@ fn write_large_screener_fixture(root: &Path, count: Option<usize>) -> PathBuf {
         raw["count"] = serde_json::json!(count);
     }
     let path = root.join("screener.json");
-    fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    fs::write(
+        &path,
+        serde_json::to_vec(&raw).expect("JSON value serializes"),
+    )
+    .expect("write the fixture");
     path
 }
 
@@ -4694,10 +4703,10 @@ fn age_cache_entry(root: &Path, bucket: &str, key: &str, age: chrono::Duration) 
         .join("idx")
         .join(bucket)
         .join(format!("{key}.json"));
-    let mut entry: Value =
-        serde_json::from_str(&fs::read_to_string(&path).expect("cached entry")).unwrap();
+    let mut entry: Value = serde_json::from_str(&fs::read_to_string(&path).expect("cached entry"))
+        .expect("cached entry is JSON");
     entry["fetched_at"] = (chrono::Utc::now() - age).to_rfc3339().into();
-    fs::write(&path, entry.to_string()).unwrap();
+    fs::write(&path, entry.to_string()).expect("rewrite the cached entry");
 }
 
 fn stockbit_cmd(root: &Path, failure: Option<(&str, &str)>, args: &[&str]) -> Command {
@@ -4801,6 +4810,125 @@ fn stockbit_announcements_answer_autherror_on_a_refused_session_whatever_is_cach
             &mut stockbit_cmd(&root, unreachable, args),
             "PROVIDERUNAVAILABLE",
             &format!("{args:?}: past a week, announcements are too old to stand in"),
+        );
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).expect("list a test directory").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn stockbit_tokens_never_leave_the_session_file() {
+    let root = test_env_dir("stockbit-token-leak");
+    let session = root.join("config/idx/stockbit-session.json");
+    let assert_no_token = |what: &str, text: &str| {
+        for token in [FAKE_STOCKBIT_TOKEN, STOCKBIT_TOKEN_EXPIRED_IN_2001] {
+            assert!(
+                !text.contains(token),
+                "{what} shows a Stockbit token; tokens live only in {}",
+                session.display()
+            );
+        }
+    };
+    let curl = format!(
+        "curl 'https://exodus.api.stockbit.com/auth/v1/session' \
+         -b 'sb_social_access_token={STOCKBIT_TOKEN_EXPIRED_IN_2001}; \
+         sb_social_refresh_token={FAKE_STOCKBIT_TOKEN}'\n"
+    );
+    let login = bin_with_root(&root)
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .args(["-o", "json", "stockbit", "login"])
+        .write_stdin(curl)
+        .output()
+        .expect("run stockbit login");
+    assert!(login.status.success(), "{login:?}");
+    assert_no_token("login stdout", &String::from_utf8_lossy(&login.stdout));
+    assert_no_token("login stderr", &String::from_utf8_lossy(&login.stderr));
+    assert!(
+        fs::read_to_string(&session)
+            .expect("login stores the session")
+            .contains(FAKE_STOCKBIT_TOKEN),
+        "the session file holds the token the rest of this test hunts for"
+    );
+
+    let commands: [&[&str]; 5] = [
+        &["stocks", "orderbook", "BBCA"],
+        &["stocks", "actions", "BBCA", "--kind", "dividend"],
+        &["stocks", "calendar", "--kind", "stock-dividend"],
+        &["ownership", "movements", "BBCA"],
+        &["stockbit", "status"],
+    ];
+    let failures = [
+        None,
+        Some(("IDX_MOCK_STOCKBIT_STATUS", "401")),
+        Some(("IDX_MOCK_ERROR", "1")),
+    ];
+    for args in commands {
+        for failure in failures {
+            for format in ["json", "table"] {
+                let mut cmd = mock_bin_with_root(&root);
+                cmd.args(["-o", format, "-vv"]).args(args);
+                if let Some((name, value)) = failure {
+                    cmd.env(name, value);
+                }
+                let output = cmd.output().expect("run a Stockbit command");
+                let case = format!("{args:?} -o {format} with {failure:?}");
+                if failure.is_none() {
+                    assert!(output.status.success(), "{case}: {output:?}");
+                }
+                assert_no_token(
+                    &format!("{case}: stdout"),
+                    &String::from_utf8_lossy(&output.stdout),
+                );
+                assert_no_token(
+                    &format!("{case}: stderr"),
+                    &String::from_utf8_lossy(&output.stderr),
+                );
+            }
+        }
+        let env_session = stockbit_cmd(&root, None, args)
+            .arg("-vv")
+            .output()
+            .expect("run a Stockbit command with the token in the environment");
+        assert_no_token(
+            &format!("{args:?} with IDX_STOCKBIT_REFRESH_TOKEN: stdout"),
+            &String::from_utf8_lossy(&env_session.stdout),
+        );
+        assert_no_token(
+            &format!("{args:?} with IDX_STOCKBIT_REFRESH_TOKEN: stderr"),
+            &String::from_utf8_lossy(&env_session.stderr),
+        );
+    }
+
+    let written = files_under(&root);
+    assert!(
+        written
+            .iter()
+            .any(|file| file.starts_with(root.join("cache"))),
+        "the commands cached their answers, so the scan below reads real files"
+    );
+    for file in written {
+        if file == session {
+            continue;
+        }
+        let bytes = fs::read(&file).expect("read a file idx wrote");
+        assert_no_token(
+            &file.display().to_string(),
+            &String::from_utf8_lossy(&bytes),
         );
     }
     let _ = fs::remove_dir_all(root);

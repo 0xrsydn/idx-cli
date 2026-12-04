@@ -42,7 +42,13 @@
         ];
         testSrc = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions (rustFiles ++ [ ./crates/idx-cli/tests ./crates/idx-mcp/tests ]);
+          fileset = lib.fileset.unions (rustFiles ++ [
+            ./clippy.toml
+            ./package.json
+            ./npm/idx-mcp/package.json
+            ./crates/idx-cli/tests
+            ./crates/idx-mcp/tests
+          ]);
         };
         src = lib.fileset.toSource {
           root = ./.;

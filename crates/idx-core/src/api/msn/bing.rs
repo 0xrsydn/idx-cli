@@ -84,13 +84,8 @@ impl BingEndpoint {
     }
 }
 
-/// Build a `ureq::Agent` with timeouts matching existing MSN client conventions.
 fn build_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_recv_body(Some(Duration::from_secs(10)))
-        .build()
-        .into()
+    crate::http::agent(crate::http::Timeouts::api(Duration::from_secs(30)))
 }
 
 /// Wrapper type used to handle both bare-array and wrapped-object responses
