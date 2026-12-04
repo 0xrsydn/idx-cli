@@ -588,7 +588,7 @@
           "type": "string"
         },
         "symbol": {
-          "description": "IDX ticker, e.g. \"BBCA\".",
+          "description": "IDX ticker, e.g. \"BBCA\"; indices as \"^JKSE\" or \"IHSG\".",
           "type": "string"
         }
       },

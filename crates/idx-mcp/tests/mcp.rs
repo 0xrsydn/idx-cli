@@ -415,6 +415,31 @@ fn live_tools_wrap_data_with_freshness() {
 }
 
 #[test]
+fn stockbit_index_codes_name_the_index_in_every_price_tool() {
+    let mut client = Client::start(&[], false);
+
+    let quotes = client.ok("get_quotes", json!({"symbols": ["IHSG"]}));
+    let quote = &quotes["quotes"][0]["data"];
+    assert_eq!(quote["symbol"], "^JKSE");
+    assert_eq!(
+        quote["price"].as_f64(),
+        Some(5387.24),
+        "an index level keeps its cents: {quote}"
+    );
+    assert_eq!(quote["change_pct"].as_f64(), Some(-0.478));
+
+    let history = client.ok(
+        "get_price_history",
+        json!({"symbol": "IHSG", "period": "5d"}),
+    );
+    assert_eq!(history["data"][4]["close"].as_f64(), Some(5390.81));
+
+    let day = client.ok("get_intraday", json!({"symbol": "IHSG", "tail": 1}));
+    assert_eq!(day["data"]["quote"]["symbol"], "^JKSE");
+    assert_eq!(day["data"]["quote"]["price"].as_f64(), Some(5387.9));
+}
+
+#[test]
 fn intraday_is_stockbit_whichever_provider_and_empty_sessions_are_data() {
     let mut client = Client::start(&[], false);
 

@@ -25,10 +25,12 @@ use chrono::{Months, NaiveDate};
 use serde_json::Value;
 
 use super::auth::SessionStore;
-use super::parse::number;
+use super::parse::{number, quoted_decimals};
 use super::{USER_AGENT, pace, stockbit_code};
 use super::{corpaction, movement};
-use crate::api::types::{BookLevel, Interval, Ohlc, OrderBook, Period, Price, Quote};
+use crate::api::types::{
+    BookLevel, Interval, Ohlc, OrderBook, Period, Price, PriceDecimals, Quote,
+};
 use crate::api::{round_idr, round_idr_change};
 use crate::corporate::types::{ActionKind, CorporateAction};
 use crate::error::IdxError;
@@ -170,7 +172,7 @@ impl Exodus {
             &format!("/charts/{code}/daily?timeframe={window}&chart_type=PRICE_CHART_TYPE_CANDLE"),
             resolved,
         )?;
-        daily_for_period(&body, period)
+        daily_for_period(resolved, &body, period)
     }
 
     /// Corporate actions of `kind`: one stock's (`resolved`) or the market's.
@@ -492,13 +494,20 @@ pub fn unsupported_window(period: &Period, interval: &Interval) -> IdxError {
 }
 
 /// The candles of `period` from a daily chart response.
-pub fn daily_for_period(body: &str, period: &Period) -> Result<Vec<Ohlc>, IdxError> {
-    Ok(trim_to_period(parse_daily(body)?, period))
+pub fn daily_for_period(
+    resolved: &str,
+    body: &str,
+    period: &Period,
+) -> Result<Vec<Ohlc>, IdxError> {
+    Ok(trim_to_period(
+        parse_daily(body, quoted_decimals(resolved))?,
+        period,
+    ))
 }
 
 /// Daily candles, oldest first. Volume arrives in lots and is returned in
 /// shares, as from the other providers.
-pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
+pub fn parse_daily(body: &str, decimals: PriceDecimals) -> Result<Vec<Ohlc>, IdxError> {
     let d = data(body, "chart")?;
     let rows = d
         .get("prices")
@@ -506,7 +515,12 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
         .ok_or_else(|| IdxError::ParseError("stockbit chart: no prices".to_string()))?;
     let mut bars = Vec::with_capacity(rows.len());
     for row in rows {
-        let Some(close) = price(row.get("value")).map(Price::whole) else {
+        let candle_price = |key: &str| {
+            row.get(key)
+                .and_then(number)
+                .and_then(|p| Price::quoted(p, decimals))
+        };
+        let Some(close) = candle_price("value") else {
             continue;
         };
         let Some(date) = row
@@ -520,9 +534,9 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
         };
         bars.push(Ohlc {
             date,
-            open: price(row.get("open")).map_or(close, Price::whole),
-            high: price(row.get("high")).map_or(close, Price::whole),
-            low: price(row.get("low")).map_or(close, Price::whole),
+            open: candle_price("open").unwrap_or(close),
+            high: candle_price("high").unwrap_or(close),
+            low: candle_price("low").unwrap_or(close),
             close,
             volume: count(row.get("volume")).unwrap_or(0).saturating_mul(100),
             partial: false,
@@ -740,10 +754,12 @@ mod tests {
 
     #[test]
     fn daily_candles_convert_lots_to_shares_and_trim_to_the_period() {
-        let year = parse_daily(&fixture("chart_candle_bbca_1y.json")).unwrap();
+        let year =
+            parse_daily(&fixture("chart_candle_bbca_1y.json"), PriceDecimals::WHOLE).unwrap();
         assert_eq!(year.len(), 240);
         assert!(year.windows(2).all(|w| w[0].date < w[1].date));
-        let month = parse_daily(&fixture("chart_candle_bbca_1m.json")).unwrap();
+        let month =
+            parse_daily(&fixture("chart_candle_bbca_1m.json"), PriceDecimals::WHOLE).unwrap();
         let first = &month[0];
         assert_eq!(first.date.to_string(), "2026-09-16");
         assert_eq!(
@@ -760,6 +776,24 @@ mod tests {
         let six = trim_to_period(year.clone(), &Period::SixMonths);
         assert_eq!(six.first().unwrap().date.to_string(), "2026-04-17");
         assert_eq!(trim_to_period(month, &Period::FiveDays).len(), 5);
+    }
+
+    #[test]
+    fn index_candles_keep_two_decimals_and_stock_candles_stay_whole() {
+        let body = r#"{"data":{"prices":[{"formatted_date":"2026-10-22","value":"5387.90478515625","open":"5393.924","high":"5404.508","low":"5185.106","volume":"364468067"}]}}"#;
+        let index = daily_for_period("^JKSE", body, &Period::FiveDays).unwrap();
+        let level = PriceDecimals::INDEX_LEVEL;
+        assert_eq!(
+            (index[0].open, index[0].high, index[0].low, index[0].close),
+            (
+                Price::quoted(5393.92, level).unwrap(),
+                Price::quoted(5404.51, level).unwrap(),
+                Price::quoted(5185.11, level).unwrap(),
+                Price::quoted(5387.90, level).unwrap()
+            )
+        );
+        let stock = daily_for_period("BBCA.JK", body, &Period::FiveDays).unwrap();
+        assert_eq!(stock[0].close, Price::whole(5388));
     }
 
     #[test]
@@ -814,7 +848,7 @@ mod tests {
                 edits in mutation::json_edits(),
             ) {
                 let raw = mutation::apply_json(fixture, &edits);
-                for candle in parse_daily(&raw).iter().flatten() {
+                for candle in parse_daily(&raw, PriceDecimals::WHOLE).iter().flatten() {
                     let broken = candle.broken_rule();
                     prop_assert!(broken.is_none(), "{:?}: {:?}", broken, candle);
                 }

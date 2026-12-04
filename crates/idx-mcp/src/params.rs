@@ -19,7 +19,7 @@ pub struct SymbolsParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryParams {
-    /// IDX ticker, e.g. "BBCA".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG".
     pub symbol: String,
     /// Lookback window (default "3mo").
     #[serde(default)]

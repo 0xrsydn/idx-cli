@@ -256,6 +256,9 @@ pub fn resolve_symbol(symbol: &str, exchange: &str) -> Result<String, IdxError> 
         )));
     }
     let exchange = exchange.trim().to_uppercase();
+    if let Some(index) = idx_index_alias(&trimmed, &exchange) {
+        return Ok(index.to_string());
+    }
     if is_index_symbol(&trimmed) {
         let listed_suffix = format!(".{exchange}");
         return Ok(trimmed
@@ -270,6 +273,21 @@ pub fn resolve_symbol(symbol: &str, exchange: &str) -> Result<String, IdxError> 
         return Ok(trimmed);
     }
     Ok(format!("{trimmed}.{exchange}"))
+}
+
+const IDX_EXCHANGE: &str = "JK";
+
+pub(crate) const IDX_INDEX_ALIASES: [(&str, &str); 2] = [("IHSG", "^JKSE"), ("LQ45", "^JKLQ45")];
+
+fn idx_index_alias(symbol: &str, exchange: &str) -> Option<&'static str> {
+    if exchange != IDX_EXCHANGE {
+        return None;
+    }
+    let code = symbol.strip_suffix(".JK").unwrap_or(symbol);
+    IDX_INDEX_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == code)
+        .map(|(_, yahoo)| *yahoo)
 }
 
 pub(crate) fn is_index_symbol(resolved: &str) -> bool {
@@ -510,6 +528,30 @@ mod tests {
             "the suffixed form older releases printed still names the index"
         );
         assert_eq!(resolve_symbol("BRK-B.US", "JK").unwrap(), "BRK-B.US");
+    }
+
+    #[test]
+    fn stockbit_index_codes_resolve_to_the_yahoo_index_ticker() {
+        for (alias, index) in [
+            ("IHSG", "^JKSE"),
+            (" ihsg ", "^JKSE"),
+            ("IHSG.JK", "^JKSE"),
+            ("lq45", "^JKLQ45"),
+            ("LQ45.jk", "^JKLQ45"),
+        ] {
+            assert_eq!(resolve_symbol(alias, "JK").unwrap(), index, "{alias:?}");
+        }
+        assert_eq!(
+            resolve_symbol("IHSG", "US").unwrap(),
+            "IHSG.US",
+            "the IDX index codes are aliases only on the IDX exchange"
+        );
+        assert_eq!(
+            resolve_symbol("IHSG.US", "JK").unwrap(),
+            "IHSG.US",
+            "a ticker listed elsewhere is not the IDX index"
+        );
+        assert_eq!(resolve_symbol("IHSGX", "JK").unwrap(), "IHSGX.JK");
     }
 
     #[test]

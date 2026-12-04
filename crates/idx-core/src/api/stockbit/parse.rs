@@ -21,8 +21,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::types::{Intraday, IntradayPoint, Price, Quote};
-use crate::api::{idx_offset, round_idr, round_idr_change};
+use crate::api::types::{Intraday, IntradayPoint, Price, PriceDecimals, Quote};
+use crate::api::{IDX_INDEX_ALIASES, idx_offset, is_index_symbol};
 use crate::error::IdxError;
 
 /// Stockbit's market status while continuous trading runs. Bid and offer are
@@ -105,11 +105,14 @@ pub fn stockbit_code(resolved: &str) -> Result<String, IdxError> {
             "{resolved}: Stockbit covers IDX (.JK) symbols only"
         ))
     };
-    let code = match resolved.strip_prefix('^') {
-        Some("JKSE") => "IHSG",
-        Some("JKLQ45") => "LQ45",
-        Some(_) => return Err(unsupported()),
-        None => resolved.strip_suffix(".JK").ok_or_else(unsupported)?,
+    let code = if is_index_symbol(resolved) {
+        IDX_INDEX_ALIASES
+            .iter()
+            .find(|(_, yahoo)| *yahoo == resolved)
+            .map(|(stockbit, _)| *stockbit)
+            .ok_or_else(unsupported)?
+    } else {
+        resolved.strip_suffix(".JK").ok_or_else(unsupported)?
     };
     let plain = |c: char| c.is_ascii_alphanumeric();
     if !code.starts_with(plain) || !code.chars().all(|c| plain(c) || c == '-') {
@@ -171,11 +174,12 @@ fn next_data(html: &str) -> Result<&str, IdxError> {
 fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> {
     let price = number(&company.price)
         .ok_or_else(|| layout_error(format!("price {} is not a number", company.price)))?;
-    let price = round_idr(price)
+    let decimals = quoted_decimals(resolved);
+    let price = Price::quoted(price, decimals)
         .ok_or_else(|| layout_error(format!("price {} is not a price", company.price)))?;
-    let prev_close = number(&company.previous).and_then(round_idr);
+    let prev_close = number(&company.previous).and_then(|p| Price::quoted(p, decimals));
     let change = number(&company.change)
-        .and_then(round_idr_change)
+        .and_then(|c| Price::difference(c, decimals))
         .or_else(|| prev_close.map(|prev| price - prev));
     let volume = count(&company.volume);
     let listing = company.status.as_deref().unwrap_or_default();
@@ -188,7 +192,7 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
     let level = |side: Option<&RawLevel>| {
         side.and_then(|l| number(&l.price))
             .filter(|p| *p > 0.0)
-            .and_then(round_idr)
+            .and_then(|p| Price::quoted(p, decimals))
     };
     let book = company.orderbook.as_ref();
     let (bid, offer) = if open {
@@ -215,8 +219,8 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
     };
     Ok(Quote {
         symbol: resolved.to_string(),
-        price: Price::whole(price),
-        change: change.map(Price::whole),
+        price,
+        change,
         change_pct: number(&company.percentage),
         volume,
         market_cap: None,
@@ -224,18 +228,26 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
         week52_low: None,
         week52_position: None,
         range_signal: None,
-        prev_close: prev_close.map(Price::whole),
+        prev_close,
         avg_volume: None,
         as_of,
         behind_session: false,
-        bid: bid.map(Price::whole),
-        offer: offer.map(Price::whole),
+        bid,
+        offer,
         market_status,
         session_note,
         dividend_yield_pct: None,
         currency: None,
         market_cap_currency: None,
     })
+}
+
+pub(super) fn quoted_decimals(resolved: &str) -> PriceDecimals {
+    if is_index_symbol(resolved) {
+        PriceDecimals::INDEX_LEVEL
+    } else {
+        PriceDecimals::WHOLE
+    }
 }
 
 /// Today's prices, oldest first, one per minute. The anchor row (no
@@ -252,7 +264,7 @@ fn parse_points(chart: &RawChart) -> Result<Vec<IntradayPoint>, IdxError> {
             .map_err(|_| bad())?;
         let time = wib(local).ok_or_else(bad)?;
         let price = number(&row.value).ok_or_else(bad)?;
-        if round_idr(price).is_none() {
+        if Price::quoted(price, PriceDecimals::FINEST).is_none() {
             continue;
         }
         points.push(IntradayPoint { time, price });
@@ -370,16 +382,22 @@ mod tests {
     }
 
     #[test]
-    fn index_keeps_decimals_in_the_series_and_rounds_the_quote() {
+    fn an_index_keeps_two_decimals_in_the_quote_and_the_series() {
         let day = parse_symbol_page("^JKSE", &fixture("stockbit_symbol_ihsg.html")).unwrap();
         let q = &day.quote;
+        let level = PriceDecimals::INDEX_LEVEL;
         assert_eq!(
             (q.price, q.prev_close, q.change),
             (
-                Price::whole(5388),
-                Some(Price::whole(5328)),
-                Some(Price::whole(60))
-            )
+                Price::quoted(5387.90, level).unwrap(),
+                Price::quoted(5328.36, level),
+                Price::difference(59.54, level)
+            ),
+            "an index level is quoted to two decimals, not rounded like a rupiah price"
+        );
+        assert_eq!(
+            serde_json::to_value(q).unwrap()["price"],
+            serde_json::json!(5387.9)
         );
         assert_eq!(
             (q.bid, q.offer),

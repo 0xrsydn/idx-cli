@@ -127,6 +127,15 @@ WIB as the fallback.
   not `0`. `currency` comes from MSN's `currency` (else IDR) or Yahoo's
   `meta.currency`, and is left out of JSON for IDR so IDX output is
   unchanged.
+- An index (`^JKSE`, `^JKLQ45`) is a level, not a rupiah price: Yahoo states
+  it in IDR, but its quote, candles and the Stockbit quote keep two decimals
+  (Yahoo's `priceHint` when it sends one). Stockbit's index codes `IHSG` and
+  `LQ45` resolve to Yahoo's tickers (`resolve_symbol`), so every tool and
+  command answers for the index under its Yahoo ticker. Stockbit's session
+  order book and its quote stay whole IDR.
+- Yahoo's `change_pct` is its own `regularMarketChangePercent` when it sends
+  one, not a percentage worked back through the (possibly derived) previous
+  close.
 - `change`, `change_pct`, and `volume` are nullable when the provider omits them;
   JSON consumers must not assume these fields are always numeric.
 - Listed MSN instruments without a price return `NOMARKETDATA`; unknown symbols

@@ -12,15 +12,26 @@ fn stated_currency(meta: Option<&ChartMeta>) -> Option<String> {
 }
 
 fn chart_decimals(symbol: &str, meta: Option<&ChartMeta>) -> PriceDecimals {
+    let price_hint = meta.and_then(|meta| meta.price_hint);
+    if crate::api::is_index_symbol(symbol) {
+        return price_hint.map_or(PriceDecimals::INDEX_LEVEL, PriceDecimals::at_most);
+    }
     let quoted_in_idr = match stated_currency(meta) {
         Some(code) => is_idr(&code),
-        None => symbol.ends_with(".JK") || crate::api::is_index_symbol(symbol),
+        None => symbol.ends_with(".JK"),
     };
     if quoted_in_idr {
         return PriceDecimals::WHOLE;
     }
-    meta.and_then(|meta| meta.price_hint)
-        .map_or(PriceDecimals::FINEST, PriceDecimals::at_most)
+    price_hint.map_or(PriceDecimals::FINEST, PriceDecimals::at_most)
+}
+
+fn stated_change_pct(meta: &ChartMeta) -> Option<f64> {
+    const PCT_DECIMALS: i32 = 4;
+    let scale = 10_f64.powi(PCT_DECIMALS);
+    meta.regular_market_change_percent
+        .filter(|pct| pct.is_finite() && *pct > -100.0)
+        .map(|pct| (pct * scale).round() / scale)
 }
 
 /// The close the day's change is measured from. Yahoo's
@@ -58,10 +69,11 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
     let raw_price = meta
         .regular_market_price
         .ok_or_else(|| IdxError::SymbolNotFound(symbol.to_string()))?;
+    let stated_pct = stated_change_pct(meta);
     let raw_prev_close = previous_close(
         raw_price,
         meta.previous_close.or(meta.chart_previous_close),
-        meta.regular_market_change_percent,
+        stated_pct,
     );
 
     let decimals = chart_decimals(symbol, Some(meta));
@@ -72,9 +84,11 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
     })?;
     let prev_close = raw_prev_close.and_then(|close| Price::quoted(close, decimals));
     let change = prev_close.map(|p| price - p);
-    let change_pct = raw_prev_close
-        .filter(|p| *p != 0.0)
-        .map(|p| ((raw_price - p) / p) * 100.0);
+    let change_pct = stated_pct.or_else(|| {
+        raw_prev_close
+            .filter(|p| *p != 0.0)
+            .map(|p| ((raw_price - p) / p) * 100.0)
+    });
 
     let (week52_position, range_signal) = match (meta.fifty_two_week_low, meta.fifty_two_week_high)
     {

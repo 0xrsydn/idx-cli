@@ -142,7 +142,7 @@ OHLCV price history for one IDX ticker. A bar is dated by the start of its day, 
 | --- | --- | --- | --- |
 | `interval` | `1d` / `1wk` / `1mo` | no | Candle size (default "1d"). |
 | `period` | `1d` / `5d` / `1mo` / `3mo` / `6mo` / `1y` / `2y` / `5y` | no | Lookback window (default "3mo"). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
 
 ## `get_quotes`
 

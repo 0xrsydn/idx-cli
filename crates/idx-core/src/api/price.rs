@@ -20,6 +20,7 @@ pub struct PriceDecimals(u32);
 impl PriceDecimals {
     pub const WHOLE: Self = Self(0);
     pub const FINEST: Self = Self(FINEST_DECIMALS);
+    pub const INDEX_LEVEL: Self = Self(2);
 
     pub fn of_currency(code: &str) -> Self {
         if is_idr(code) {

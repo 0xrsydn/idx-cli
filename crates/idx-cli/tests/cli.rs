@@ -3603,6 +3603,48 @@ fn yahoo_history_outside_idx_keeps_the_cents() {
 }
 
 #[test]
+fn stockbit_index_codes_quote_and_chart_the_index_to_two_decimals() {
+    for alias in ["IHSG", "^JKSE"] {
+        let quotes = run_success_json(
+            test_bin("index-quote")
+                .env("IDX_USE_MOCK_PROVIDER", "1")
+                .args(["-o", "json", "stocks", "quote", alias]),
+        );
+        let quote = &quotes[0];
+        assert_eq!(quote["symbol"], "^JKSE", "{alias}");
+        assert_eq!(quote["price"].as_f64(), Some(5387.24), "{alias}");
+        assert_eq!(quote["prev_close"].as_f64(), Some(5413.11), "{alias}");
+        assert_eq!(quote["change"].as_f64(), Some(-25.87), "{alias}");
+        assert_eq!(quote["change_pct"].as_f64(), Some(-0.478), "{alias}");
+
+        let bars = run_success_json(
+            test_bin("index-history")
+                .env("IDX_USE_MOCK_PROVIDER", "1")
+                .args(["-o", "json", "stocks", "history", alias, "--period", "5d"]),
+        );
+        let closes: Vec<f64> = bars
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|bar| bar["close"].as_f64().unwrap())
+            .collect();
+        assert_eq!(
+            closes,
+            [5394.3, 5476.18, 5434.58, 5413.14, 5390.81],
+            "{alias}"
+        );
+    }
+
+    let day = run_success_json(
+        test_bin("index-intraday")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "stocks", "intraday", "IHSG"]),
+    );
+    assert_eq!(day["quote"]["symbol"], "^JKSE");
+    assert_eq!(day["quote"]["price"].as_f64(), Some(5387.9));
+}
+
+#[test]
 fn msn_large_cap_and_high_volume_rank_every_listed_stock() {
     let root = test_env_dir("screen-every-listed-stock");
     let fixture = fixture_path("msn_screener_id_universe.json");

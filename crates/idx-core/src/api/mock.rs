@@ -31,6 +31,28 @@ pub struct MockProvider {
     quote: Result<Quote, IdxError>,
     fundamentals: Result<Fundamentals, IdxError>,
     history: Result<Vec<Bar>, IdxError>,
+    index: Option<IndexFixtures>,
+}
+
+struct IndexFixtures {
+    quote: Result<Quote, IdxError>,
+    history: Result<Vec<Bar>, IdxError>,
+}
+
+impl IndexFixtures {
+    fn from_yahoo_fixtures(history_verbose: bool) -> Self {
+        let read = |path: &str| std::fs::read_to_string(path).unwrap_or_else(|_| "{}".to_string());
+        let quote =
+            yahoo::parse_quote_from_str("^JKSE", &read("tests/fixtures/chart_jkse_1d.json"))
+                .map_err(|e| IdxError::ParseError(e.to_string()));
+        let history = yahoo::parse_history_from_str_with_verbose(
+            "^JKSE",
+            &read("tests/fixtures/chart_jkse_5d.json"),
+            history_verbose,
+        )
+        .map_err(|e| IdxError::ParseError(e.to_string()));
+        Self { quote, history }
+    }
 }
 
 impl MockProvider {
@@ -77,6 +99,7 @@ impl MockProvider {
             quote,
             fundamentals,
             history,
+            index: Some(IndexFixtures::from_yahoo_fixtures(history_verbose)),
         }
     }
 
@@ -101,6 +124,7 @@ impl MockProvider {
             quote,
             fundamentals,
             history,
+            index: None,
         }
     }
 
@@ -109,13 +133,24 @@ impl MockProvider {
             quote: Err(err.clone()),
             fundamentals: Err(err.clone()),
             history: Err(err),
+            index: None,
         }
+    }
+
+    fn index_fixtures(&self, symbol: &str) -> Option<&IndexFixtures> {
+        self.index
+            .as_ref()
+            .filter(|_| super::is_index_symbol(symbol))
     }
 }
 
 impl QuoteProvider for MockProvider {
     fn quote(&self, symbol: &str) -> Result<Quote, IdxError> {
-        let mut q = self.quote.clone()?;
+        let quote = match self.index_fixtures(symbol) {
+            Some(index) => &index.quote,
+            None => &self.quote,
+        };
+        let mut q = quote.clone()?;
         q.symbol = symbol.to_string();
         Ok(q)
     }
@@ -130,11 +165,14 @@ impl FundamentalsProvider for MockProvider {
 impl HistoryProvider for MockProvider {
     fn history(
         &self,
-        _symbol: &str,
+        symbol: &str,
         _period: &Period,
         _interval: &Interval,
     ) -> Result<Vec<Bar>, IdxError> {
-        self.history.clone()
+        match self.index_fixtures(symbol) {
+            Some(index) => index.history.clone(),
+            None => self.history.clone(),
+        }
     }
 }
 
@@ -308,7 +346,7 @@ impl HistoryProvider for MockStockbitProvider {
             .ok_or_else(|| exodus::unsupported_window(period, interval))?;
         let code = stockbit::stockbit_code(symbol)?.to_ascii_lowercase();
         let body = self.exodus(symbol, &format!("chart_candle_{code}_{window}.json"))?;
-        exodus::daily_for_period(&body, period)
+        exodus::daily_for_period(symbol, &body, period)
     }
 }
 

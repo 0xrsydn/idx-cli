@@ -126,6 +126,51 @@ mod tests {
     }
 
     #[test]
+    fn an_index_keeps_two_decimals_though_yahoo_quotes_it_in_idr() {
+        let level = PriceDecimals::INDEX_LEVEL;
+        let raw = include_str!("../../../tests/fixtures/chart_jkse_1d.json");
+        let quote = parse_quote_from_str("^JKSE", raw).expect("quote parsed");
+        assert_eq!(quote.symbol, "^JKSE");
+        assert_eq!(quote.price, Price::quoted(5387.24, level).unwrap());
+        assert_eq!(quote.prev_close, Price::quoted(5413.11, level));
+        assert_eq!(quote.change, Price::difference(-25.87, level));
+        assert_eq!(quote.week52_high, Price::quoted(9174.47, level));
+        assert_eq!(quote.week52_low, Price::quoted(4824.36, level));
+        assert_eq!(
+            quote.change_pct,
+            Some(-0.478),
+            "Yahoo's own percentage, not one worked back through the derived close"
+        );
+        let json = serde_json::to_value(&quote).unwrap();
+        assert_eq!(json["price"], serde_json::json!(5387.24));
+        assert!(json.get("currency").is_none(), "{json}");
+
+        let raw = include_str!("../../../tests/fixtures/chart_jkse_5d.json");
+        let closes: Vec<String> = parse_history_from_str("^JKSE", raw)
+            .expect("history parsed")
+            .iter()
+            .map(|bar| serde_json::to_value(bar.close).unwrap().to_string())
+            .collect();
+        assert_eq!(
+            closes,
+            ["5394.3", "5476.18", "5434.58", "5413.14", "5390.81"],
+            "index candles keep the level's cents and drop single-precision noise"
+        );
+    }
+
+    #[test]
+    fn a_stock_quote_stays_whole_and_takes_yahoos_percentage() {
+        let raw = include_str!("../../../tests/fixtures/chart_bbca_1wk_live.json");
+        let quote = parse_quote_from_str("BBCA.JK", raw).expect("quote parsed");
+        assert_eq!(quote.price, Price::whole(5950));
+        assert_eq!(quote.change_pct, Some(-3.644));
+        let json = serde_json::to_value(&quote).unwrap();
+        assert!(json["price"].is_i64(), "{json}");
+        assert!(json["prev_close"].is_i64(), "{json}");
+        assert!(json["change"].is_i64(), "{json}");
+    }
+
+    #[test]
     fn an_idx_quote_carries_no_currency_field() {
         let raw = std::fs::read_to_string("tests/fixtures/chart_bbca_1mo_live.json")
             .expect("fixture exists");
