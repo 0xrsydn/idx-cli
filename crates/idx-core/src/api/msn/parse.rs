@@ -37,6 +37,7 @@ pub(crate) fn parse_history_from_str(symbol: &str, raw: &str) -> Result<Vec<Ohlc
 #[cfg(test)]
 mod tests {
     use super::{parse_fundamentals_from_str, parse_history_from_str, parse_quote_from_str};
+    use crate::api::types::Price;
 
     fn minimal_quote_raw() -> &'static str {
         r#"[{"symbol":"BBCA","marketCap":1215200000000000}]"#
@@ -48,8 +49,8 @@ mod tests {
             .expect("quote fixture exists");
         let quote = parse_quote_from_str("BBCA.JK", &raw).expect("quote parsed");
         assert_eq!(quote.symbol, "BBCA.JK");
-        assert_eq!(quote.price, 9875);
-        assert_eq!(quote.change, Some(117));
+        assert_eq!(quote.price, Price::whole(9875));
+        assert_eq!(quote.change, Some(Price::whole(117)));
         assert_eq!(quote.volume, Some(12_300_000));
         assert_eq!(quote.market_cap, Some(1_215_200_000_000_000));
         assert_eq!(quote.avg_volume, Some(10_000_000));
@@ -79,7 +80,7 @@ mod tests {
 
         assert_eq!(history.len(), 3);
         assert_eq!(history[0].date.to_string(), "2026-01-14");
-        assert_eq!(history[0].close, 8000);
+        assert_eq!(history[0].close, Price::whole(8000));
     }
 
     #[test]

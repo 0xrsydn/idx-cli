@@ -3,6 +3,7 @@ pub mod ipot;
 #[cfg(feature = "testing")]
 pub mod mock;
 pub mod msn;
+pub mod price;
 pub mod stockbit;
 pub mod types;
 pub mod yahoo;
@@ -22,14 +23,14 @@ use types::{
 /// candles in UTC, so day boundaries must be taken in this zone.
 pub(crate) const IDX_UTC_OFFSET_SECS: i32 = 7 * 3600;
 
-pub(crate) const MAX_PRICE_IDR: f64 = 1e12;
+pub(crate) const MAX_PRICE: f64 = 1e12;
 
-pub(crate) fn round_price(value: f64) -> Option<i64> {
-    (value.is_finite() && (0.0..=MAX_PRICE_IDR).contains(&value)).then(|| value.round() as i64)
+pub(crate) fn round_idr(value: f64) -> Option<i64> {
+    (value.is_finite() && (0.0..=MAX_PRICE).contains(&value)).then(|| value.round() as i64)
 }
 
-pub(crate) fn round_change(value: f64) -> Option<i64> {
-    (value.is_finite() && value.abs() <= MAX_PRICE_IDR).then(|| value.round() as i64)
+pub(crate) fn round_idr_change(value: f64) -> Option<i64> {
+    (value.is_finite() && value.abs() <= MAX_PRICE).then(|| value.round() as i64)
 }
 
 pub(crate) fn idx_offset() -> FixedOffset {

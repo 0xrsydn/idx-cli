@@ -5,12 +5,13 @@ use super::raw_types::{
 };
 use super::statement_scale::normalize_statement_value;
 use super::symbols::{normalized_symbol, ticker_from_symbol};
+use crate::api::price::is_idr;
 use crate::api::types::{
     CompanyProfile, EarningsData, EarningsReport, FinancialStatements, Fundamentals, InsightData,
     InstrumentInfo, NewsItem, NewsRelevance, Officer, Ohlc, Quote, SentimentData, SentimentPeriod,
     StatementKind, StatementSection,
 };
-use crate::api::{round_change, round_price};
+use crate::api::types::{Price, PriceDecimals};
 use crate::error::IdxError;
 use crate::market::ScreenRegion;
 use chrono::DateTime;
@@ -26,46 +27,78 @@ pub(super) fn parse_quote(symbol: &str, quotes: &[MsnQuote]) -> Result<Quote, Id
         }
         return Err(IdxError::SymbolNotFound(symbol.to_string()));
     };
-    let prev_close = quote.price_previous_close.and_then(round_price);
-    let price = round_price(raw_price).ok_or_else(|| {
-        IdxError::ParseError(format!(
-            "MSN sent an implausible price for {symbol}: {raw_price}"
-        ))
-    })?;
-    let change = prev_close
-        .map(|previous| price - previous)
-        .or_else(|| quote.price_change.and_then(round_change));
-
     let ticker = quote
         .symbol
         .as_deref()
         .and_then(ticker_from_symbol)
         .unwrap_or_else(|| ticker_from_symbol(symbol).unwrap_or_default());
+    quote_from_msn(
+        quote,
+        normalized_symbol(symbol, &ticker),
+        raw_price,
+        IDX_LISTING_CURRENCY,
+    )
+    .ok_or_else(|| {
+        IdxError::ParseError(format!(
+            "MSN sent an implausible price for {symbol}: {raw_price}"
+        ))
+    })
+}
+
+const IDX_LISTING_CURRENCY: &str = "IDR";
+
+fn stated_code(code: Option<&str>) -> Option<String> {
+    let code = code?.trim();
+    (!code.is_empty()).then(|| code.to_ascii_uppercase())
+}
+
+fn quote_from_msn(
+    quote: &MsnQuote,
+    symbol: String,
+    raw_price: f64,
+    unstated_currency: &str,
+) -> Option<Quote> {
+    let currency = stated_code(quote.currency.as_deref())
+        .unwrap_or_else(|| unstated_currency.to_ascii_uppercase());
+    let decimals = PriceDecimals::of_currency(&currency);
+    let price = Price::quoted(raw_price, decimals)?;
+    let prev_close = quote
+        .price_previous_close
+        .and_then(|close| Price::quoted(close, decimals));
+    let change = prev_close.map(|previous| price - previous).or_else(|| {
+        quote
+            .price_change
+            .and_then(|change| Price::difference(change, decimals))
+    });
 
     let (week52_position, range_signal) = match (quote.price_52w_low, quote.price_52w_high) {
         (Some(low), Some(high)) if high > low => {
             let position = (raw_price - low) / (high - low);
             let signal = if position > 0.66 {
-                Some("upper".to_string())
+                "upper"
             } else if position < 0.33 {
-                Some("lower".to_string())
+                "lower"
             } else {
-                Some("middle".to_string())
+                "middle"
             };
-            (Some(position), signal)
+            (Some(position), Some(signal.to_string()))
         }
         _ => (None, None),
     };
 
-    Ok(Quote {
-        symbol: normalized_symbol(symbol, &ticker),
+    Some(Quote {
+        symbol,
         price,
         change,
         change_pct: quote.price_change_percent,
         volume: round_u64(quote.accumulated_volume),
         market_cap: round_u64(quote.market_cap),
-        week52_high: quote.price_52w_high.and_then(round_price),
-        week52_low: quote.price_52w_low.and_then(round_price),
+        week52_high: quote
+            .price_52w_high
+            .and_then(|high| Price::quoted(high, decimals)),
+        week52_low: quote
+            .price_52w_low
+            .and_then(|low| Price::quoted(low, decimals)),
         week52_position,
         range_signal,
         prev_close,
@@ -77,6 +110,7 @@ pub(super) fn parse_quote(symbol: &str, quotes: &[MsnQuote]) -> Result<Quote, Id
         market_status: None,
         session_note: None,
         dividend_yield_pct: None,
+        currency: (!is_idr(&currency)).then_some(currency),
     })
 }
 
@@ -746,50 +780,13 @@ pub(super) fn parse_screener_results(
         .iter()
         .filter_map(|q| {
             let raw_price = q.price.filter(|price| price.is_finite() && *price > 0.0)?;
-            let price = round_price(raw_price)?;
-            let prev_close = q.price_previous_close.and_then(round_price);
-            let change = prev_close
-                .map(|pc| price - pc)
-                .or_else(|| q.price_change.and_then(round_change));
             let symbol = screener_symbol(q.symbol.as_deref()?, region)?;
-            let (week52_position, range_signal) = match (q.price_52w_low, q.price_52w_high) {
-                (Some(low), Some(high)) if high > low => {
-                    let pos = (raw_price - low) / (high - low);
-                    let sig = if pos > 0.66 {
-                        "upper"
-                    } else if pos < 0.33 {
-                        "lower"
-                    } else {
-                        "middle"
-                    };
-                    (Some(pos), Some(sig.to_string()))
-                }
-                _ => (None, None),
-            };
-            Some(Quote {
-                symbol,
-                price,
-                change,
-                change_pct: q.price_change_percent,
-                volume: round_u64(q.accumulated_volume),
-                market_cap: round_u64(q.market_cap),
-                week52_high: q.price_52w_high.and_then(round_price),
-                week52_low: q.price_52w_low.and_then(round_price),
-                week52_position,
-                range_signal,
-                prev_close,
-                avg_volume: round_u64(q.average_volume),
-                as_of: crate::api::parse_as_of(q.time_last_traded.as_deref()),
-                behind_session: false,
-                bid: None,
-                offer: None,
-                market_status: None,
-                session_note: None,
-                dividend_yield_pct: q
-                    .instrument_id
-                    .as_deref()
-                    .and_then(|id| dividend_yields.get(id).copied()),
-            })
+            let mut quote = quote_from_msn(q, symbol, raw_price, region.currency())?;
+            quote.dividend_yield_pct = q
+                .instrument_id
+                .as_deref()
+                .and_then(|id| dividend_yields.get(id).copied());
+            Some(quote)
         })
         .collect();
 
@@ -813,7 +810,7 @@ pub(super) fn parse_history(
         let Some(close_raw) = series.prices.get(idx).copied().flatten() else {
             continue;
         };
-        let Some(close) = round_price(close_raw) else {
+        let Some(close) = Price::quoted(close_raw, MSN_CHART_DECIMALS) else {
             continue;
         };
         let timestamp = DateTime::parse_from_rfc3339(raw_ts)
@@ -851,13 +848,14 @@ pub(super) fn parse_history(
     Ok(out)
 }
 
-fn series_price_at(values: &[Option<f64>], idx: usize) -> Option<i64> {
+const MSN_CHART_DECIMALS: PriceDecimals = PriceDecimals::WHOLE;
+
+fn series_price_at(values: &[Option<f64>], idx: usize) -> Option<Price> {
     values
         .get(idx)
         .copied()
         .flatten()
-        .filter(|value| value.is_finite())
-        .and_then(round_price)
+        .and_then(|value| Price::quoted(value, MSN_CHART_DECIMALS))
 }
 
 fn series_volume_at(series: &RawChartSeries, idx: usize) -> u64 {
@@ -930,6 +928,7 @@ mod tests {
         parse_fundamentals, parse_history, parse_news, parse_quote, parse_screener_results,
         parse_sentiment,
     };
+    use crate::api::types::{Price, PriceDecimals};
     use crate::error::IdxError;
     use crate::market::ScreenRegion;
 
@@ -962,7 +961,7 @@ mod tests {
         )
         .unwrap();
         let quote = parse_quote("BBCA.JK", &raw).unwrap();
-        assert_eq!(quote.price, 6075);
+        assert_eq!(quote.price, Price::whole(6075));
         assert_eq!(quote.prev_close, None);
     }
 
@@ -971,7 +970,10 @@ mod tests {
         let raw: Vec<MsnQuote> =
             serde_json::from_str(r#"[{"symbol":"BBCA","price":100.0,"priceChange":-5.0}]"#)
                 .unwrap();
-        assert_eq!(parse_quote("BBCA.JK", &raw).unwrap().change, Some(-5));
+        assert_eq!(
+            parse_quote("BBCA.JK", &raw).unwrap().change,
+            Some(Price::whole(-5))
+        );
     }
 
     #[test]
@@ -1187,11 +1189,50 @@ mod tests {
 
         assert_eq!(quotes.len(), 2);
         assert_eq!(quotes[0].symbol, "BBCA.JK");
-        assert_eq!(quotes[0].price, 9_875);
-        assert_eq!(quotes[0].change, Some(117));
+        assert_eq!(quotes[0].price, Price::whole(9_875));
+        assert_eq!(quotes[0].change, Some(Price::whole(117)));
         assert_eq!(quotes[0].market_cap, Some(1_215_200_000_000_000));
         assert_eq!(quotes[0].range_signal.as_deref(), Some("upper"));
         assert_eq!(quotes[0].avg_volume, Some(10_000_000));
+    }
+
+    #[test]
+    fn screener_rows_outside_idx_keep_the_cents_of_their_currency() {
+        let raw: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_sg_topperfs.json"
+        ))
+        .expect("screener fixture should deserialize");
+        let quotes = parse_screener_results(&raw, ScreenRegion::Sg).expect("screener should parse");
+        let sgd = PriceDecimals::of_currency("SGD");
+        let medi = quotes.iter().find(|q| q.symbol == "Z4D").unwrap();
+        assert_eq!(medi.price, Price::quoted(0.043, sgd).unwrap());
+        assert_eq!(medi.prev_close, Price::quoted(0.041, sgd));
+        assert_eq!(medi.change, Price::difference(0.002, sgd));
+        assert_eq!(medi.week52_low, Price::quoted(0.007, sgd));
+        assert_eq!(medi.currency.as_deref(), Some("SGD"));
+        let row = serde_json::to_value(medi).unwrap();
+        assert_eq!(row["price"], serde_json::json!(0.043));
+        assert_eq!(row["change"], serde_json::json!(0.002));
+        assert_eq!(row["currency"], "SGD");
+        let falling = quotes.iter().find(|q| q.symbol == "BFT").unwrap();
+        assert_eq!(falling.change, Price::difference(-0.005, sgd));
+        assert!(
+            quotes.iter().all(|q| q.price > Price::ZERO),
+            "a sub-dollar stock must not read as a price of 0: {quotes:?}"
+        );
+    }
+
+    #[test]
+    fn idx_screener_rows_stay_whole_rupiah_without_a_currency_field() {
+        let raw: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_id_topperfs.json"
+        ))
+        .expect("screener fixture should deserialize");
+        let quotes = parse_screener_results(&raw, ScreenRegion::Id).expect("screener should parse");
+        let row = serde_json::to_value(&quotes[0]).unwrap();
+        assert_eq!(row["price"], serde_json::json!(9875));
+        assert!(row["price"].is_i64(), "{row}");
+        assert!(row.get("currency").is_none(), "{row}");
     }
 
     #[test]
@@ -1281,7 +1322,7 @@ mod tests {
 
         assert_eq!(quotes.len(), 1);
         assert_eq!(quotes[0].symbol, "BBCA.JK");
-        assert_eq!(quotes[0].price, 9_875);
+        assert_eq!(quotes[0].price, Price::whole(9_875));
     }
 
     #[test]
@@ -1394,10 +1435,10 @@ mod tests {
             "2026-01-14",
             "2026-01-13T17:00:00Z is midnight WIB on the 14th, the trading day it belongs to"
         );
-        assert_eq!(history[0].open, 8000);
-        assert_eq!(history[0].high, 8000);
-        assert_eq!(history[0].low, 8000);
-        assert_eq!(history[0].close, 8000);
+        assert_eq!(history[0].open, Price::whole(8000));
+        assert_eq!(history[0].high, Price::whole(8000));
+        assert_eq!(history[0].low, Price::whole(8000));
+        assert_eq!(history[0].close, Price::whole(8000));
         assert_eq!(history[0].volume, 0);
     }
 
@@ -1426,11 +1467,12 @@ mod tests {
         const SENTIMENT: &str = include_str!("../../../tests/fixtures/msn_sentiment_bbca.json");
         const INSIGHTS: &str = include_str!("../../../tests/fixtures/msn_insights_bbca.json");
         const NEWS: &str = include_str!("../../../tests/fixtures/msn_news_bbca.json");
-        const SCREENERS: [&str; 4] = [
+        const SCREENERS: [&str; 5] = [
             include_str!("../../../tests/fixtures/msn_screener_id_topperfs.json"),
             include_str!("../../../tests/fixtures/msn_screener_id_highdividend.json"),
             include_str!("../../../tests/fixtures/msn_screener_id_universe.json"),
             include_str!("../../../tests/fixtures/msn_screener_us_topperfs.json"),
+            include_str!("../../../tests/fixtures/msn_screener_sg_topperfs.json"),
         ];
 
         fn mutated<R: DeserializeOwned>(fixture: &str, edits: &[JsonEdit]) -> Option<R> {

@@ -1,20 +1,20 @@
 use chrono::{DateTime, Datelike, Days, FixedOffset, Months, NaiveDate, Weekday};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
+pub use super::price::{Price, PriceDecimals};
+
 /// Snapshot quote data normalized from Yahoo Finance `/v8/finance/chart` response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Quote {
     /// Trading symbol as returned by Yahoo `chart.result[0].meta.symbol`.
     pub symbol: String,
-    /// Last traded regular market price in IDR (whole Rupiah), mapped from
-    /// `chart.result[0].meta.regularMarketPrice` and rounded to nearest integer.
-    #[serde(deserialize_with = "de_i64_from_number")]
-    pub price: i64,
-    /// Absolute day change in IDR (whole Rupiah), computed as
-    /// `regularMarketPrice - previousClose` using rounded integer prices.
+    /// Last traded regular market price in `currency`: whole Rupiah for IDR,
+    /// up to four decimals otherwise.
+    pub price: Price,
+    /// Absolute day change, `price - prev_close`.
     /// `None` when the provider gives neither a previous close nor a change.
-    #[serde(default, deserialize_with = "de_opt_i64_from_number")]
-    pub change: Option<i64>,
+    #[serde(default)]
+    pub change: Option<Price>,
     /// Percentage day change as decimal percent (`0-100` scale), computed from
     /// Yahoo `regularMarketPrice` and `previousClose` raw floats.
     /// `None` when the provider does not report it (never a fake `0.0`).
@@ -24,24 +24,21 @@ pub struct Quote {
     /// `None` when the provider does not report it (never a fake `0`).
     #[serde(default, deserialize_with = "de_opt_u64_from_number")]
     pub volume: Option<u64>,
-    /// Company market capitalization in IDR, from `marketCap`.
+    /// Company market capitalization in `currency`, from `marketCap`.
     #[serde(default, deserialize_with = "de_opt_u64_from_number")]
     pub market_cap: Option<u64>,
-    /// 52-week high in IDR (whole Rupiah), from `fiftyTwoWeekHigh` rounded.
-    #[serde(default, deserialize_with = "de_opt_i64_from_number")]
-    pub week52_high: Option<i64>,
-    /// 52-week low in IDR (whole Rupiah), from `fiftyTwoWeekLow` rounded.
-    #[serde(default, deserialize_with = "de_opt_i64_from_number")]
-    pub week52_low: Option<i64>,
+    #[serde(default)]
+    pub week52_high: Option<Price>,
+    #[serde(default)]
+    pub week52_low: Option<Price>,
     /// Relative position within 52-week range (`0.0..=1.0`), computed from raw
     /// Yahoo `fiftyTwoWeekLow` and `fiftyTwoWeekHigh`.
     pub week52_position: Option<f64>,
     /// Coarse 52-week range bucket derived from `week52_position`.
     pub range_signal: Option<String>,
-    /// Previous close in IDR (whole Rupiah), from
-    /// `previousClose` or `chartPreviousClose`, rounded.
-    #[serde(default, deserialize_with = "de_opt_i64_from_number")]
-    pub prev_close: Option<i64>,
+    /// Previous close, from `previousClose` or `chartPreviousClose`.
+    #[serde(default)]
+    pub prev_close: Option<Price>,
     /// Average daily volume for the last 3 months (shares), from
     /// `averageDailyVolume3Month`.
     pub avg_volume: Option<u64>,
@@ -57,14 +54,14 @@ pub struct Quote {
     /// quote is returned, not when it is cached.
     #[serde(default)]
     pub behind_session: bool,
-    /// Best bid in IDR (whole Rupiah). Stockbit only, and only while its
+    /// Best bid. Stockbit only, and only while its
     /// market status is `open`: outside trading it is the closing book, not
     /// a live one. Absent from JSON when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bid: Option<i64>,
-    /// Best offer in IDR (whole Rupiah), gated like `bid`.
+    pub bid: Option<Price>,
+    /// Best offer, gated like `bid`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offer: Option<i64>,
+    pub offer: Option<Price>,
     /// Stockbit's market state as its public page words it: `open` while
     /// the regular market trades, `close` otherwise (also the lunch break
     /// and auctions). A logged-in quote maps its session state to the same
@@ -77,6 +74,8 @@ pub struct Quote {
     pub session_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dividend_yield_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
 }
 
 /// One price of today's session, minute by minute (Stockbit's chart).
@@ -151,18 +150,10 @@ pub struct OrderBook {
 pub struct Ohlc {
     /// Candle date (exchange-local day boundary from Yahoo timestamp).
     pub date: NaiveDate,
-    /// Opening price in IDR (whole Rupiah), from `indicators.quote[0].open` rounded.
-    #[serde(deserialize_with = "de_i64_from_number")]
-    pub open: i64,
-    /// Highest traded price in IDR (whole Rupiah), from `indicators.quote[0].high` rounded.
-    #[serde(deserialize_with = "de_i64_from_number")]
-    pub high: i64,
-    /// Lowest traded price in IDR (whole Rupiah), from `indicators.quote[0].low` rounded.
-    #[serde(deserialize_with = "de_i64_from_number")]
-    pub low: i64,
-    /// Closing price in IDR (whole Rupiah), from `indicators.quote[0].close` rounded.
-    #[serde(deserialize_with = "de_i64_from_number")]
-    pub close: i64,
+    pub open: Price,
+    pub high: Price,
+    pub low: Price,
+    pub close: Price,
     /// Traded volume (shares), from `indicators.quote[0].volume`.
     pub volume: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -348,32 +339,6 @@ enum NumberLike {
     F64(f64),
 }
 
-fn de_i64_from_number<'de, D>(deserializer: D) -> Result<i64, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = NumberLike::deserialize(deserializer)?;
-    Ok(match value {
-        NumberLike::I64(v) => v,
-        NumberLike::U64(v) => i64::try_from(v).map_err(D::Error::custom)?,
-        NumberLike::F64(v) => v.round() as i64,
-    })
-}
-
-fn de_opt_i64_from_number<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Option::<NumberLike>::deserialize(deserializer).and_then(|v| {
-        v.map(|n| match n {
-            NumberLike::I64(x) => Ok(x),
-            NumberLike::U64(x) => i64::try_from(x).map_err(D::Error::custom),
-            NumberLike::F64(x) => Ok(x.round() as i64),
-        })
-        .transpose()
-    })
-}
-
 fn de_opt_u64_from_number<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
 where
     D: Deserializer<'de>,
@@ -522,11 +487,16 @@ fn parse_named<T: Clone>(
 }
 
 #[cfg(test)]
-const PRICE_CEILING: i64 = crate::api::MAX_PRICE_IDR as i64;
+const PRICE_CEILING: i64 = crate::api::MAX_PRICE as i64;
 
 #[cfg(test)]
 fn price_out_of_range(price: Option<i64>) -> bool {
     price.is_some_and(|price| !(0..=PRICE_CEILING).contains(&price))
+}
+
+#[cfg(test)]
+fn quoted_price_out_of_range(price: Option<Price>) -> bool {
+    price.is_some_and(|price| !price.is_within(crate::api::MAX_PRICE))
 }
 
 #[cfg(test)]
@@ -537,7 +507,7 @@ fn not_finite(value: Option<f64>) -> bool {
 #[cfg(test)]
 impl Quote {
     pub(crate) fn broken_rule(&self) -> Option<&'static str> {
-        if price_out_of_range(Some(self.price)) {
+        if quoted_price_out_of_range(Some(self.price)) {
             return Some("the price is negative or above the price ceiling");
         }
         if [
@@ -548,7 +518,7 @@ impl Quote {
             self.offer,
         ]
         .into_iter()
-        .any(price_out_of_range)
+        .any(quoted_price_out_of_range)
         {
             return Some("a reference price is negative or above the price ceiling");
         }
@@ -570,7 +540,7 @@ impl Ohlc {
     pub(crate) fn broken_rule(&self) -> Option<&'static str> {
         [self.open, self.high, self.low, self.close]
             .into_iter()
-            .any(|price| price_out_of_range(Some(price)))
+            .any(|price| quoted_price_out_of_range(Some(price)))
             .then_some("a candle price is negative or above the price ceiling")
     }
 }

@@ -21,8 +21,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::types::{Intraday, IntradayPoint, Quote};
-use crate::api::{idx_offset, round_change, round_price};
+use crate::api::types::{Intraday, IntradayPoint, Price, Quote};
+use crate::api::{idx_offset, round_idr, round_idr_change};
 use crate::error::IdxError;
 
 /// Stockbit's market status while continuous trading runs. Bid and offer are
@@ -171,11 +171,11 @@ fn next_data(html: &str) -> Result<&str, IdxError> {
 fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> {
     let price = number(&company.price)
         .ok_or_else(|| layout_error(format!("price {} is not a number", company.price)))?;
-    let price = round_price(price)
+    let price = round_idr(price)
         .ok_or_else(|| layout_error(format!("price {} is not a price", company.price)))?;
-    let prev_close = number(&company.previous).and_then(round_price);
+    let prev_close = number(&company.previous).and_then(round_idr);
     let change = number(&company.change)
-        .and_then(round_change)
+        .and_then(round_idr_change)
         .or_else(|| prev_close.map(|prev| price - prev));
     let volume = count(&company.volume);
     let listing = company.status.as_deref().unwrap_or_default();
@@ -188,7 +188,7 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
     let level = |side: Option<&RawLevel>| {
         side.and_then(|l| number(&l.price))
             .filter(|p| *p > 0.0)
-            .and_then(round_price)
+            .and_then(round_idr)
     };
     let book = company.orderbook.as_ref();
     let (bid, offer) = if open {
@@ -215,8 +215,8 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
     };
     Ok(Quote {
         symbol: resolved.to_string(),
-        price,
-        change,
+        price: Price::whole(price),
+        change: change.map(Price::whole),
         change_pct: number(&company.percentage),
         volume,
         market_cap: None,
@@ -224,15 +224,16 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
         week52_low: None,
         week52_position: None,
         range_signal: None,
-        prev_close,
+        prev_close: prev_close.map(Price::whole),
         avg_volume: None,
         as_of,
         behind_session: false,
-        bid,
-        offer,
+        bid: bid.map(Price::whole),
+        offer: offer.map(Price::whole),
         market_status,
         session_note,
         dividend_yield_pct: None,
+        currency: None,
     })
 }
 
@@ -250,7 +251,7 @@ fn parse_points(chart: &RawChart) -> Result<Vec<IntradayPoint>, IdxError> {
             .map_err(|_| bad())?;
         let time = wib(local).ok_or_else(bad)?;
         let price = number(&row.value).ok_or_else(bad)?;
-        if round_price(price).is_none() {
+        if round_idr(price).is_none() {
             continue;
         }
         points.push(IntradayPoint { time, price });
@@ -322,7 +323,11 @@ mod tests {
         let q = &day.quote;
         assert_eq!(
             (q.price, q.prev_close, q.change),
-            (5175, Some(5275), Some(-100))
+            (
+                Price::whole(5175),
+                Some(Price::whole(5275)),
+                Some(Price::whole(-100))
+            )
         );
         assert_eq!(q.change_pct, Some(-1.9));
         assert_eq!(q.volume, Some(286_928_500));
@@ -348,7 +353,10 @@ mod tests {
     #[test]
     fn open_market_reports_best_bid_and_offer() {
         let day = parse_symbol_page("BBCA.JK", &bbca_with_status(MARKET_OPEN)).unwrap();
-        assert_eq!((day.quote.bid, day.quote.offer), (Some(5175), Some(5200)));
+        assert_eq!(
+            (day.quote.bid, day.quote.offer),
+            (Some(Price::whole(5175)), Some(Price::whole(5200)))
+        );
         assert_eq!(day.quote.market_status.as_deref(), Some(MARKET_OPEN));
     }
 
@@ -366,7 +374,11 @@ mod tests {
         let q = &day.quote;
         assert_eq!(
             (q.price, q.prev_close, q.change),
-            (5388, Some(5328), Some(60))
+            (
+                Price::whole(5388),
+                Some(Price::whole(5328)),
+                Some(Price::whole(60))
+            )
         );
         assert_eq!(
             (q.bid, q.offer),

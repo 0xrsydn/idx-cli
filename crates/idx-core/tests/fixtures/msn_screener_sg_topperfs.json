@@ -1,0 +1,73 @@
+{
+  "count": 4,
+  "quote": [
+    {
+      "symbol": "42C",
+      "shortName": "IX Biopharma",
+      "instrumentId": "alz1u2",
+      "price": 0.45,
+      "priceChange": 0.015,
+      "priceChangePercent": 3.4483,
+      "pricePreviousClose": 0.435,
+      "price52wHigh": 0.625,
+      "price52wLow": 0.11,
+      "accumulatedVolume": 1413700.0,
+      "averageVolume": 4177150.0,
+      "marketCap": 493199100.0,
+      "marketCapCurrency": "SGD",
+      "currency": "SGD",
+      "timeLastTraded": "2026-12-04T01:59:30Z"
+    },
+    {
+      "symbol": "Z4D",
+      "shortName": "Medi Lifestyle",
+      "instrumentId": "alzf5r",
+      "price": 0.043,
+      "priceChange": 0.002,
+      "priceChangePercent": 4.878,
+      "pricePreviousClose": 0.041,
+      "price52wHigh": 0.096,
+      "price52wLow": 0.007,
+      "accumulatedVolume": 1784100.0,
+      "averageVolume": 3662990.0,
+      "marketCap": 32067722.0,
+      "marketCapCurrency": "SGD",
+      "currency": "SGD",
+      "timeLastTraded": "2026-12-04T01:52:45Z"
+    },
+    {
+      "symbol": "AWX",
+      "shortName": "AEM Holdings",
+      "instrumentId": "alzlww",
+      "price": 6.29,
+      "priceChange": 0.31,
+      "priceChangePercent": 5.1839,
+      "pricePreviousClose": 5.98,
+      "price52wHigh": 11.54,
+      "price52wLow": 1.58,
+      "accumulatedVolume": 1254600.0,
+      "averageVolume": 6148820.0,
+      "marketCap": 2027325497.0,
+      "marketCapCurrency": "SGD",
+      "currency": "SGD",
+      "timeLastTraded": "2026-12-04T01:59:45Z"
+    },
+    {
+      "symbol": "BFT",
+      "shortName": "Lincotrade",
+      "instrumentId": "alzpzr",
+      "price": 0.24,
+      "priceChange": -0.005,
+      "priceChangePercent": -2.0408,
+      "pricePreviousClose": 0.245,
+      "price52wHigh": 0.39,
+      "price52wLow": 0.182,
+      "accumulatedVolume": 2100.0,
+      "averageVolume": 28560.0,
+      "marketCap": 43686648.0,
+      "marketCapCurrency": "SGD",
+      "currency": "SGD",
+      "timeLastTraded": "2026-12-04T01:31:51Z"
+    }
+  ]
+}

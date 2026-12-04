@@ -3504,6 +3504,60 @@ fn msn_screen_outside_idx_returns_the_exchange_symbols() {
 }
 
 #[test]
+fn msn_screen_outside_idx_keeps_sub_dollar_prices_and_names_the_currency() {
+    let root = test_env_dir("screen-sg-decimals");
+    let fixture = fixture_path("msn_screener_sg_topperfs.json");
+    let mut cmd = screener_fixture_command(&root, &fixture, "top-performers", 4);
+    cmd.args(["--region", "sg"]);
+    let rows = run_success_json(&mut cmd);
+    let medi = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["symbol"] == "Z4D")
+        .expect("Z4D row");
+    assert_eq!(medi["price"], serde_json::json!(0.043), "{medi}");
+    assert_eq!(medi["prev_close"], serde_json::json!(0.041), "{medi}");
+    assert_eq!(medi["change"], serde_json::json!(0.002), "{medi}");
+    assert_eq!(medi["currency"], "SGD", "{medi}");
+
+    let mut table = bin_with_root(&root);
+    table
+        .env("IDX_PROVIDER", "msn")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_MOCK_MSN_SCREENER_FIXTURE", &fixture)
+        .args([
+            "-o", "table", "stocks", "screen", "--region", "sg", "--limit", "4",
+        ]);
+    let table = run_success_stdout(&mut table);
+    assert!(table.contains("0.043"), "{table}");
+    assert!(table.contains("+0.002"), "{table}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn yahoo_history_outside_idx_keeps_the_cents() {
+    let history_fixture = fixture_path("chart_d05_si_5d.json");
+    let output = test_bin("yahoo-history-sgd")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_MOCK_YAHOO_HISTORY_FIXTURE", &history_fixture)
+        .args([
+            "-o", "json", "stocks", "history", "D05.SI", "--period", "5d",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let bars: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let closes: Vec<f64> = bars
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|bar| bar["close"].as_f64().unwrap())
+        .collect();
+    assert_eq!(closes, [66.2, 66.6, 66.55, 66.65, 67.01]);
+}
+
+#[test]
 fn msn_large_cap_and_high_volume_rank_every_listed_stock() {
     let root = test_env_dir("screen-every-listed-stock");
     let fixture = fixture_path("msn_screener_id_universe.json");

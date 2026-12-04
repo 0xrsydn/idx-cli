@@ -236,6 +236,34 @@ fn screen_stocks_outside_idx_returns_the_exchange_symbols() {
 }
 
 #[test]
+fn screen_stocks_outside_idx_keeps_sub_dollar_prices() {
+    let screen = screen_with_fixture(
+        "msn_screener_sg_topperfs.json",
+        json!({"filter": "top-performers", "region": "sg", "limit": 4}),
+    );
+    let rows = screen["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert!(row["price"].as_f64().unwrap() > 0.0, "{row}");
+        assert_eq!(row["currency"], "SGD", "{row}");
+    }
+    let medi = rows.iter().find(|row| row["symbol"] == "Z4D").unwrap();
+    assert_eq!(medi["price"], json!(0.043), "{medi}");
+}
+
+#[test]
+fn screen_stocks_idx_rows_keep_integer_prices_and_no_currency() {
+    let screen = screen_with_fixture(
+        "msn_screener_id_universe.json",
+        json!({"filter": "large-cap", "region": "id", "limit": 3}),
+    );
+    for row in screen["data"].as_array().unwrap() {
+        assert!(row["price"].is_i64(), "{row}");
+        assert!(row.get("currency").is_none(), "{row}");
+    }
+}
+
+#[test]
 fn screen_stocks_large_cap_ranks_the_whole_market() {
     let screen = screen_with_fixture(
         "msn_screener_id_universe.json",

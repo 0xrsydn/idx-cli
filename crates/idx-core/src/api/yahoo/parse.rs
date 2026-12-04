@@ -64,6 +64,7 @@ mod tests {
         parse_history_from_str_with_verbose, parse_history_with_verbose, parse_quote,
         parse_quote_from_str,
     };
+    use crate::api::types::{Price, PriceDecimals};
 
     const SAMPLE: &str = r#"{
       "chart": {
@@ -95,10 +96,43 @@ mod tests {
         let chart: ChartResponse = serde_json::from_str(SAMPLE).expect("valid chart fixture");
         let quote = parse_quote("BBCA.JK", &chart).expect("quote parsed");
         assert_eq!(quote.symbol, "BBCA.JK");
-        assert_eq!(quote.price, 9875);
+        assert_eq!(quote.price, Price::whole(9875));
         let history = parse_history_with_verbose("BBCA.JK", &chart, false).expect("history parsed");
         assert_eq!(history.len(), 2);
-        assert_eq!(history[0].close, 9875);
+        assert_eq!(history[0].close, Price::whole(9875));
+    }
+
+    #[test]
+    fn a_singapore_quote_keeps_its_cents_and_names_its_currency() {
+        let raw = include_str!("../../../tests/fixtures/chart_d05_si_5d.json");
+        let cents = PriceDecimals::at_most(2);
+        let quote = parse_quote_from_str("D05.SI", raw).expect("quote parsed");
+        assert_eq!(quote.price, Price::quoted(67.01, cents).unwrap());
+        assert_eq!(quote.prev_close, Price::quoted(66.65, cents));
+        assert_eq!(quote.change, Price::difference(0.36, cents));
+        assert_eq!(quote.week52_low, Price::quoted(53.5, cents));
+        assert_eq!(quote.currency.as_deref(), Some("SGD"));
+
+        let closes: Vec<String> = parse_history_from_str("D05.SI", raw)
+            .expect("history parsed")
+            .iter()
+            .map(|bar| serde_json::to_value(bar.close).unwrap().to_string())
+            .collect();
+        assert_eq!(
+            closes,
+            ["66.2", "66.6", "66.55", "66.65", "67.01"],
+            "Yahoo's single-precision candles round to the priceHint, not to whole dollars"
+        );
+    }
+
+    #[test]
+    fn an_idx_quote_carries_no_currency_field() {
+        let raw = std::fs::read_to_string("tests/fixtures/chart_bbca_1mo_live.json")
+            .expect("fixture exists");
+        let quote = parse_quote_from_str("BBCA.JK", &raw).expect("quote parsed");
+        let json = serde_json::to_value(&quote).unwrap();
+        assert!(json["price"].is_i64(), "{json}");
+        assert!(json.get("currency").is_none(), "{json}");
     }
 
     #[test]

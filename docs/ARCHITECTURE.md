@@ -120,6 +120,13 @@ WIB as the fallback.
   quotes, `--region id` screens and `stocks intraday` are marked; other exchanges keep other hours.
   Table output notes behind quotes, and calls those over seven days old not
   current.
+- Quote and candle prices are `Price` values in the quote's `currency`. IDR
+  prices round to whole rupiah, as before; other currencies keep up to four
+  decimals (Yahoo's `priceHint` when it sends one, which also strips the
+  single-precision noise of its candles), so an SGX penny stock reads `0.043`,
+  not `0`. `currency` comes from MSN's `currency` (else the screened region's)
+  or Yahoo's `meta.currency`, and is left out of JSON for IDR so IDX output is
+  unchanged.
 - `change`, `change_pct`, and `volume` are nullable when the provider omits them;
   JSON consumers must not assume these fields are always numeric.
 - Listed MSN instruments without a price return `NOMARKETDATA`; unknown symbols

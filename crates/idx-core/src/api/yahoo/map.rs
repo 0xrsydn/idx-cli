@@ -1,10 +1,27 @@
 use chrono::NaiveDate;
 
-use crate::api::round_price;
-use crate::api::types::{Fundamentals, Interval, Ohlc, Quote};
+use crate::api::price::is_idr;
+use crate::api::types::{Fundamentals, Interval, Ohlc, Price, PriceDecimals, Quote};
 use crate::error::IdxError;
 
-use super::raw_types::{ChartError, ChartResponse, QuoteSummaryResponse};
+use super::raw_types::{ChartError, ChartMeta, ChartResponse, QuoteSummaryResponse};
+
+fn stated_currency(meta: Option<&ChartMeta>) -> Option<String> {
+    let code = meta?.currency.as_deref()?.trim();
+    (!code.is_empty()).then(|| code.to_ascii_uppercase())
+}
+
+fn chart_decimals(symbol: &str, meta: Option<&ChartMeta>) -> PriceDecimals {
+    let quoted_in_idr = match stated_currency(meta) {
+        Some(code) => is_idr(&code),
+        None => symbol.ends_with(".JK") || crate::api::is_index_symbol(symbol),
+    };
+    if quoted_in_idr {
+        return PriceDecimals::WHOLE;
+    }
+    meta.and_then(|meta| meta.price_hint)
+        .map_or(PriceDecimals::FINEST, PriceDecimals::at_most)
+}
 
 /// The close the day's change is measured from. Yahoo's
 /// `chartPreviousClose` can be a session behind for an index (`^JKSE` on
@@ -47,12 +64,13 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         meta.regular_market_change_percent,
     );
 
-    let price = round_price(raw_price).ok_or_else(|| {
+    let decimals = chart_decimals(symbol, Some(meta));
+    let price = Price::quoted(raw_price, decimals).ok_or_else(|| {
         IdxError::ParseError(format!(
             "Yahoo sent an implausible price for {symbol}: {raw_price}"
         ))
     })?;
-    let prev_close = raw_prev_close.and_then(round_price);
+    let prev_close = raw_prev_close.and_then(|close| Price::quoted(close, decimals));
     let change = prev_close.map(|p| price - p);
     let change_pct = raw_prev_close
         .filter(|p| *p != 0.0)
@@ -81,8 +99,12 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         change_pct,
         volume: meta.regular_market_volume,
         market_cap: meta.market_cap,
-        week52_high: meta.fifty_two_week_high.and_then(round_price),
-        week52_low: meta.fifty_two_week_low.and_then(round_price),
+        week52_high: meta
+            .fifty_two_week_high
+            .and_then(|high| Price::quoted(high, decimals)),
+        week52_low: meta
+            .fifty_two_week_low
+            .and_then(|low| Price::quoted(low, decimals)),
         week52_position,
         range_signal,
         prev_close,
@@ -97,6 +119,7 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         market_status: None,
         session_note: None,
         dividend_yield_pct: None,
+        currency: stated_currency(Some(meta)).filter(|code| !is_idr(code)),
     })
 }
 
@@ -130,30 +153,21 @@ pub(super) fn parse_history(
         .and_then(|m| m.gmtoffset)
         .and_then(chrono::FixedOffset::east_opt)
         .unwrap_or_else(crate::api::idx_offset);
+    let decimals = chart_decimals(symbol, result.meta.as_ref());
+    let price_at = |prices: &Option<Vec<Option<f64>>>, i: usize| {
+        prices
+            .as_ref()
+            .and_then(|v| v.get(i).copied().flatten())
+            .and_then(|price| Price::quoted(price, decimals))
+    };
 
     let mut out = Vec::new();
     let mut dropped = 0usize;
     for (i, ts) in timestamps.iter().enumerate() {
-        let open = quote
-            .open
-            .as_ref()
-            .and_then(|v| v.get(i).copied().flatten())
-            .and_then(round_price);
-        let high = quote
-            .high
-            .as_ref()
-            .and_then(|v| v.get(i).copied().flatten())
-            .and_then(round_price);
-        let low = quote
-            .low
-            .as_ref()
-            .and_then(|v| v.get(i).copied().flatten())
-            .and_then(round_price);
-        let close = quote
-            .close
-            .as_ref()
-            .and_then(|v| v.get(i).copied().flatten())
-            .and_then(round_price);
+        let open = price_at(&quote.open, i);
+        let high = price_at(&quote.high, i);
+        let low = price_at(&quote.low, i);
+        let close = price_at(&quote.close, i);
         let volume = quote
             .volume
             .as_ref()
@@ -273,6 +287,7 @@ pub(super) fn map_yahoo_error(symbol: &str, endpoint: &str, err: &ChartError) ->
 
 #[cfg(test)]
 mod tests {
+    use crate::api::types::Price;
     use chrono::NaiveDate;
     use proptest::prelude::*;
 
@@ -292,10 +307,10 @@ mod tests {
     fn bar(date: &str, open: i64, high: i64, low: i64, close: i64, volume: u64) -> Ohlc {
         Ohlc {
             date: day(date),
-            open,
-            high,
-            low,
-            close,
+            open: Price::whole(open),
+            high: Price::whole(high),
+            low: Price::whole(low),
+            close: Price::whole(close),
             volume,
             partial: false,
         }
@@ -327,7 +342,12 @@ mod tests {
         assert_eq!(week.date, day("2026-11-30"));
         assert_eq!(
             (week.open, week.high, week.low, week.close),
-            (6000, 6200, 5900, 5950),
+            (
+                Price::whole(6000),
+                Price::whole(6200),
+                Price::whole(5900),
+                Price::whole(5950)
+            ),
             "the week opens with Monday's bar and closes with the live session"
         );
         assert_eq!(week.volume, 730_293_700 + 237_366_500);
@@ -345,7 +365,11 @@ mod tests {
         assert_eq!(month.date, day("2026-12-01"));
         assert_eq!(
             (month.open, month.close, month.volume),
-            (6050, 5950, 331_868_900 + 237_366_500)
+            (
+                Price::whole(6050),
+                Price::whole(5950),
+                331_868_900 + 237_366_500
+            )
         );
     }
 

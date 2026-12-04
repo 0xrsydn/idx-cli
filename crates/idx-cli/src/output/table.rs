@@ -12,8 +12,8 @@ use idx_core::analysis::report::TechnicalReport;
 use idx_core::analysis::signals::Signal;
 use idx_core::api::types::{
     BookLevel, CompanyProfile, EarningsData, EarningsReport, FinancialStatements, InsightData,
-    Intraday, NewsItem, Ohlc, OrderBook, Quote, SentimentData, StatementKind, StatementSection,
-    StatementUnit,
+    Intraday, NewsItem, Ohlc, OrderBook, Price, Quote, SentimentData, StatementKind,
+    StatementSection, StatementUnit,
 };
 use idx_core::broker::types::{BrokerBoard, BrokerFlow, BrokerInvestor, BrokerKind, BrokerSummary};
 use idx_core::corporate::types::{ActionKind, CalendarRange, CorporateAction, DateRange};
@@ -34,6 +34,15 @@ pub fn format_idr(value: i64) -> String {
         out.push(*ch);
     }
     format!("{sign}{}", out.chars().rev().collect::<String>())
+}
+
+pub fn format_quote_price(price: Price) -> String {
+    let sign = if price.is_negative() { "-" } else { "" };
+    let whole = format_u64(price.whole_units().unsigned_abs());
+    match price.fraction_digits() {
+        Some(digits) => format!("{sign}{whole}.{digits}"),
+        None => format!("{sign}{whole}"),
+    }
 }
 
 pub fn format_u64(value: u64) -> String {
@@ -82,7 +91,7 @@ pub fn print_quotes(quotes: &[Quote], no_color: bool) -> Result<(), IdxError> {
         let pct_cell = pct_cell(q.change_pct, no_color);
         let mut row = vec![
             cell(&q.symbol),
-            cell(format_idr(q.price)),
+            cell(format_quote_price(q.price)),
             cell(
                 q.change
                     .map(|c| format!("{c:+}"))
@@ -166,6 +175,12 @@ fn opt_idr(value: Option<i64>) -> String {
     value.map(format_idr).unwrap_or_else(|| "-".to_string())
 }
 
+fn opt_quote_price(value: Option<Price>) -> String {
+    value
+        .map(format_quote_price)
+        .unwrap_or_else(|| "-".to_string())
+}
+
 fn wib_minute(time: chrono::DateTime<chrono::FixedOffset>) -> String {
     time.format("%Y-%m-%d %H:%M").to_string()
 }
@@ -183,7 +198,7 @@ pub fn print_stockbit_quotes(quotes: &[Quote], no_color: bool) -> Result<(), Idx
     for q in quotes {
         table.add_row(vec![
             cell(&q.symbol),
-            cell(format_idr(q.price)),
+            cell(format_quote_price(q.price)),
             cell(
                 q.change
                     .map(|c| format!("{c:+}"))
@@ -191,8 +206,8 @@ pub fn print_stockbit_quotes(quotes: &[Quote], no_color: bool) -> Result<(), Idx
             ),
             pct_cell(q.change_pct, no_color),
             cell(q.volume.map(format_u64).unwrap_or_else(|| "-".to_string())),
-            cell(opt_idr(q.bid)),
-            cell(opt_idr(q.offer)),
+            cell(opt_quote_price(q.bid)),
+            cell(opt_quote_price(q.offer)),
             cell(
                 q.market_status
                     .as_deref()
@@ -233,15 +248,20 @@ pub fn print_intraday(day: &Intraday, no_color: bool) -> Result<(), IdxError> {
     };
     let change = match q.change {
         _ if no_color || change.is_empty() => change,
-        Some(c) if c >= 0 => change.green(),
+        Some(c) if !c.is_negative() => change.green(),
         _ => change.red(),
     };
     println!(
         "{}{change}",
-        format!("{} {}", terminal_safe(&q.symbol), format_idr(q.price)).bold()
+        format!(
+            "{} {}",
+            terminal_safe(&q.symbol),
+            format_quote_price(q.price)
+        )
+        .bold()
     );
     let mut facts = vec![
-        format!("prev close {}", opt_idr(q.prev_close)),
+        format!("prev close {}", opt_quote_price(q.prev_close)),
         format!(
             "volume {}",
             q.volume.map(format_u64).unwrap_or_else(|| "-".to_string())
@@ -256,7 +276,11 @@ pub fn print_intraday(day: &Intraday, no_color: bool) -> Result<(), IdxError> {
     }
     println!("{}", facts.join(" · "));
     if q.bid.is_some() || q.offer.is_some() {
-        println!("bid {} · offer {}", opt_idr(q.bid), opt_idr(q.offer));
+        println!(
+            "bid {} · offer {}",
+            opt_quote_price(q.bid),
+            opt_quote_price(q.offer)
+        );
     }
     if let Some(note) = &q.session_note {
         println!("Note: {}", terminal_safe(note));
@@ -319,7 +343,7 @@ pub fn print_orderbook(book: &OrderBook, no_color: bool) -> Result<(), IdxError>
     };
     let change = match book.change {
         _ if no_color || change.is_empty() => change,
-        Some(c) if c >= 0 => change.green(),
+        Some(c) if !c.is_negative() => change.green(),
         _ => change.red(),
     };
     let name = book
@@ -453,10 +477,10 @@ pub fn print_history(symbol: &str, history: &[Ohlc]) -> Result<(), IdxError> {
         };
         table.add_row(vec![
             cell(date),
-            cell(format_idr(item.open)),
-            cell(format_idr(item.high)),
-            cell(format_idr(item.low)),
-            cell(format_idr(item.close)),
+            cell(format_quote_price(item.open)),
+            cell(format_quote_price(item.high)),
+            cell(format_quote_price(item.low)),
+            cell(format_quote_price(item.close)),
             cell(format_u64(item.volume)),
         ]);
     }
@@ -483,7 +507,7 @@ pub fn print_technical(report: &TechnicalReport, no_color: bool) -> Result<(), I
 
     table.add_row(vec![
         cell("Current Price"),
-        cell(format_idr(report.current_price)),
+        cell(format_quote_price(report.current_price)),
         cell("-"),
     ]);
     table.add_row(vec![
@@ -926,7 +950,7 @@ fn trend_context(report: &TechnicalReport) -> String {
     match (report.sma50, report.sma200) {
         (Some(sma50), Some(sma200)) => format!(
             "{} vs SMA50 {}, SMA200 {}",
-            format_idr(report.current_price),
+            format_quote_price(report.current_price),
             format_idr(sma50.round() as i64),
             format_idr(sma200.round() as i64)
         ),
@@ -2104,7 +2128,7 @@ mod tests {
         stale_quote_notes,
     };
     use idx_core::analysis::signals::Signal;
-    use idx_core::api::types::{Quote, StatementUnit};
+    use idx_core::api::types::{Price, Quote, StatementUnit};
 
     fn statement_cell(unit: StatementUnit, value: f64, currency: &str) -> (String, String) {
         format_statement_value(Some(unit), value, currency)
@@ -2206,7 +2230,7 @@ mod tests {
     fn quote_as_of(symbol: &str, as_of: &str) -> Quote {
         Quote {
             symbol: symbol.into(),
-            price: 204,
+            price: Price::whole(204),
             change: None,
             change_pct: None,
             volume: None,
@@ -2224,6 +2248,7 @@ mod tests {
             market_status: None,
             session_note: None,
             dividend_yield_pct: None,
+            currency: None,
         }
     }
 

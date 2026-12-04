@@ -71,6 +71,8 @@ pub(super) struct ChartMeta {
     pub(super) average_daily_volume_3month: Option<u64>,
     pub(super) gmtoffset: Option<i32>,
     pub(super) regular_market_time: Option<i64>,
+    pub(super) currency: Option<String>,
+    pub(super) price_hint: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]

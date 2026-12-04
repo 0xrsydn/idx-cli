@@ -329,8 +329,9 @@ high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in perce
 this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures \
 (compare_stocks has them, for IDX tickers). An empty `data` means no stock matched. Rows carry \
 `as_of` and, for the IDX region, `behind_session` as in get_quotes; behind rows rank after \
-current ones. Other regions return the exchange's own symbols (not IDX tickers), and a `us` \
-screen of every listed stock ranks its 5000 largest, the most MSN returns."
+current ones. Other regions return the exchange's own symbols (not IDX tickers) with prices \
+to four decimals in the row's `currency` (absent for IDR, whose prices are whole rupiah), and \
+a `us` screen of every listed stock ranks its 5000 largest, the most MSN returns."
     )]
     async fn screen_stocks(&self, params: Parameters<ScreenParams>) -> ToolResult {
         let ScreenParams {

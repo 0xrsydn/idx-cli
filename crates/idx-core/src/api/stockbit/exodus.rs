@@ -28,8 +28,8 @@ use super::auth::SessionStore;
 use super::parse::number;
 use super::{USER_AGENT, pace, stockbit_code};
 use super::{corpaction, movement};
-use crate::api::types::{BookLevel, Interval, Ohlc, OrderBook, Period, Quote};
-use crate::api::{round_change, round_price};
+use crate::api::types::{BookLevel, Interval, Ohlc, OrderBook, Period, Price, Quote};
+use crate::api::{round_idr, round_idr_change};
 use crate::corporate::types::{ActionKind, CorporateAction};
 use crate::error::IdxError;
 use crate::movements::types::{MovementPage, MovementQuery};
@@ -352,11 +352,11 @@ fn whole(value: Option<&Value>) -> Option<i64> {
 }
 
 fn price(value: Option<&Value>) -> Option<i64> {
-    value.and_then(number).and_then(round_price)
+    value.and_then(number).and_then(round_idr)
 }
 
 fn change(value: Option<&Value>) -> Option<i64> {
-    value.and_then(number).and_then(round_change)
+    value.and_then(number).and_then(round_idr_change)
 }
 
 fn count(value: Option<&Value>) -> Option<u64> {
@@ -435,11 +435,14 @@ pub fn parse_orderbook(
 /// Stockbit's state verbatim.
 pub fn quote_from_book(book: &OrderBook) -> Quote {
     let open = book.market_status.as_deref().is_some_and(is_trading);
-    let best = |levels: &[BookLevel]| open.then(|| levels.first().map(|l| l.price)).flatten();
+    let best = |levels: &[BookLevel]| {
+        open.then(|| levels.first().map(|l| Price::whole(l.price)))
+            .flatten()
+    };
     Quote {
         symbol: book.symbol.clone(),
-        price: book.price,
-        change: book.change,
+        price: Price::whole(book.price),
+        change: book.change.map(Price::whole),
         change_pct: book.change_pct,
         volume: book.volume,
         market_cap: None,
@@ -447,7 +450,7 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
         week52_low: None,
         week52_position: None,
         range_signal: None,
-        prev_close: book.prev_close,
+        prev_close: book.prev_close.map(Price::whole),
         avg_volume: None,
         as_of: None,
         behind_session: false,
@@ -459,6 +462,7 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
             .map(|_| if open { "open" } else { "close" }.to_string()),
         session_note: book.session_note.clone(),
         dividend_yield_pct: None,
+        currency: None,
     }
 }
 
@@ -507,7 +511,7 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
         .ok_or_else(|| IdxError::ParseError("stockbit chart: no prices".to_string()))?;
     let mut bars = Vec::with_capacity(rows.len());
     for row in rows {
-        let Some(close) = price(row.get("value")) else {
+        let Some(close) = price(row.get("value")).map(Price::whole) else {
             continue;
         };
         let Some(date) = row
@@ -521,9 +525,9 @@ pub fn parse_daily(body: &str) -> Result<Vec<Ohlc>, IdxError> {
         };
         bars.push(Ohlc {
             date,
-            open: price(row.get("open")).unwrap_or(close),
-            high: price(row.get("high")).unwrap_or(close),
-            low: price(row.get("low")).unwrap_or(close),
+            open: price(row.get("open")).map_or(close, Price::whole),
+            high: price(row.get("high")).map_or(close, Price::whole),
+            low: price(row.get("low")).map_or(close, Price::whole),
             close,
             volume: count(row.get("volume")).unwrap_or(0).saturating_mul(100),
             partial: false,
@@ -645,8 +649,11 @@ mod tests {
             parse_orderbook("BBCA.JK", &fixture("orderbook_bbca_in_session.json"), state).unwrap()
         };
         let open = quote_from_book(&book(trading));
-        assert_eq!((open.bid, open.offer), (Some(4850), Some(4860)));
-        assert_eq!(open.price, 4860);
+        assert_eq!(
+            (open.bid, open.offer),
+            (Some(Price::whole(4850)), Some(Price::whole(4860)))
+        );
+        assert_eq!(open.price, Price::whole(4860));
         assert_eq!(open.market_status.as_deref(), Some("open"));
         for state in ["market_session_break.json", "market_session.json"] {
             let shut = quote_from_book(&book(parse_market_status(&fixture(state))));
@@ -746,7 +753,12 @@ mod tests {
         assert_eq!(first.date.to_string(), "2026-09-16");
         assert_eq!(
             (first.open, first.high, first.low, first.close),
-            (6350, 6425, 6325, 6325)
+            (
+                Price::whole(6350),
+                Price::whole(6425),
+                Price::whole(6325),
+                Price::whole(6325)
+            )
         );
         assert_eq!(first.volume, 72_157_400);
 

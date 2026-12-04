@@ -110,7 +110,11 @@ let conn = Connection::open(path)
 ## Integer Precision
 - **Percentages:** basis points (i64). `41.10%` → `4110`
 - **Shares:** absolute count (i64). No floats.
-- **Prices:** whole IDR (i64). Rounded from float at parse boundary.
+- **Prices:** `Price`, a fixed-point amount in ten-thousandths of its currency,
+  rounded from float at the parse boundary: IDR to whole rupiah, other currencies
+  to Yahoo's `priceHint` or four decimals. A whole `Price` serializes as a JSON
+  integer, so IDX output reads `9875`, never `9875.0`. IDX-only types (order
+  book, broker and flow figures) keep whole IDR in `i64`.
 - **Money (USD):** whole dollars (i64) for Bing data.
 
 ## Comments

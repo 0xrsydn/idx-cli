@@ -455,6 +455,16 @@ impl ScreenRegion {
         }
     }
 
+    pub fn currency(self) -> &'static str {
+        match self {
+            Self::Id => "IDR",
+            Self::Us => "USD",
+            Self::Sg => "SGD",
+            Self::Hk => "HKD",
+            Self::Jp => "JPY",
+        }
+    }
+
     pub(crate) fn msn_key(self) -> &'static str {
         match self {
             Self::Id => "st_reg_id",
@@ -547,7 +557,7 @@ mod tests {
         AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, ScreenRegion,
         latest_session, mark_behind_session, rank_screener_quotes, sort_screener_quotes,
     };
-    use crate::api::types::Quote;
+    use crate::api::types::{Price, Quote};
     use crate::error::IdxError;
 
     /// Only an index asked of MSN changes provider.
@@ -564,7 +574,7 @@ mod tests {
     fn sample_quote(symbol: &str, change_pct: Option<f64>) -> Quote {
         Quote {
             symbol: symbol.into(),
-            price: 100,
+            price: Price::whole(100),
             change: None,
             change_pct,
             volume: None,
@@ -582,6 +592,7 @@ mod tests {
             market_status: None,
             session_note: None,
             dividend_yield_pct: None,
+            currency: None,
         }
     }
 
@@ -621,10 +632,10 @@ mod tests {
         use crate::api::types::{Interval, Ohlc};
         let bar = |date: &str| Ohlc {
             date: day(date),
-            open: 1,
-            high: 1,
-            low: 1,
-            close: 1,
+            open: Price::whole(1),
+            high: Price::whole(1),
+            low: Price::whole(1),
+            close: Price::whole(1),
             volume: 1,
             partial: false,
         };
