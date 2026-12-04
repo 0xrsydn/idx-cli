@@ -7,7 +7,7 @@ them. Each version's section is also its GitHub release notes.
 
 Changes that are merged but not yet released live in
 [`changes/unreleased/`](changes/unreleased/), one file per pull request, and are
-folded in here at release time. See [`changes/README.md`](changes/README.md).
+folded in here at release time.
 
 ## [0.5.2] - 2026-12-03
 
