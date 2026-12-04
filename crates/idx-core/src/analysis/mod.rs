@@ -131,7 +131,7 @@ impl Analysis<'_> {
         let resolved = idx.resolve(symbol)?;
         idx.market().with_history_fallback(source, |source| {
             let provider = history_provider(source.provider, idx.config.verbose);
-            let bucket = format!("{}-technical", source.provider.as_str());
+            let bucket = format!("{}-technical-v2", source.provider.as_str());
             cached_fetch(
                 &idx.cache,
                 CacheSpec {

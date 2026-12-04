@@ -112,6 +112,16 @@ using the chart price as open/high/low/close and `0` volume.
 MSN candle dates use WIB (UTC+7); Yahoo candle dates use `meta.gmtoffset`, with
 WIB as the fallback.
 
+Yahoo pads the daily history of a stock that did not trade (a suspension, a
+halt, or just a quiet day) with bars of `0` volume whose open, high, low and
+close all equal the previous close. `stocks history` serves them as Yahoo does;
+the technical report (`stocks technical`, `analyze_stock`) skips them, so its
+indicators run over traded sessions and its `as_of` is the last trade. The skip
+applies only to a series that reports volume on some bar: an MSN price-only
+series has `0` volume on every bar, and an unchanged close there is a session.
+Reports are cached under `<provider>-technical-v2`, so none built from filler
+bars are served.
+
 ### Quote and Screener Data
 - Quotes expose nullable `as_of` last-trade timestamps in WIB, and
   `behind_session` when `as_of` is before the latest weekday whose session has

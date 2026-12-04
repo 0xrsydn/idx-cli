@@ -37,7 +37,8 @@ pub struct VolumeSnapshot {
 }
 
 pub fn build_technical_report(symbol: &str, history: &[Ohlc]) -> Result<TechnicalReport, IdxError> {
-    let latest = history
+    let history = traded_sessions(history);
+    let latest = *history
         .last()
         .ok_or_else(|| IdxError::ParseError(format!("no history available for {symbol}")))?;
     let closes: Vec<f64> = history.iter().map(|item| item.close.to_f64()).collect();
@@ -87,6 +88,29 @@ pub fn build_technical_report(symbol: &str, history: &[Ohlc]) -> Result<Technica
             overall,
         },
     })
+}
+
+fn traded_sessions(history: &[Ohlc]) -> Vec<&Ohlc> {
+    let series_reports_volume = history.iter().any(|bar| bar.volume > 0);
+    history
+        .first()
+        .into_iter()
+        .chain(history.windows(2).filter_map(|pair| {
+            let [previous, bar] = pair else {
+                return None;
+            };
+            let filler = series_reports_volume && is_no_trade_filler(bar, previous.close);
+            (!filler).then_some(bar)
+        }))
+        .collect()
+}
+
+fn is_no_trade_filler(bar: &Ohlc, previous_close: Price) -> bool {
+    bar.volume == 0
+        && bar.close == previous_close
+        && [bar.open, bar.high, bar.low]
+            .iter()
+            .all(|price| *price == bar.close)
 }
 
 fn last_value(values: &[Option<f64>]) -> Option<f64> {
@@ -151,5 +175,87 @@ mod tests {
         assert!(report.rsi14.is_some());
         assert!(report.volume.ratio20.is_some());
         assert_eq!(report.signals.trend, Signal::Neutral);
+    }
+
+    fn date(raw: &str) -> NaiveDate {
+        raw.parse().expect("valid date")
+    }
+
+    fn truk_history() -> Vec<Ohlc> {
+        crate::api::yahoo::parse_history_from_str(
+            "TRUK.JK",
+            include_str!("../../tests/fixtures/chart_truk_suspended_3mo.json"),
+        )
+        .expect("TRUK chart fixture should parse")
+    }
+
+    #[test]
+    fn test_build_technical_report_ends_at_the_last_trade_before_yahoo_filler_bars() {
+        let history = truk_history();
+        assert_eq!(
+            history.last().map(|bar| (bar.date, bar.volume)),
+            Some((date("2026-12-03"), 0)),
+            "the fixture pads TRUK's suspension with zero-volume bars up to 2026-12-03"
+        );
+
+        let report = build_technical_report("TRUK.JK", &history).expect("report should build");
+
+        assert_eq!(report.as_of, date("2026-10-21"));
+        assert_eq!(report.current_price, Price::whole(6025));
+        assert_eq!(report.volume.current, 621_800);
+    }
+
+    #[test]
+    fn test_traded_sessions_drops_interior_and_trailing_filler_but_keeps_locked_limit_moves() {
+        let history = truk_history();
+        let sessions: Vec<NaiveDate> = super::traded_sessions(&history)
+            .iter()
+            .map(|bar| bar.date)
+            .collect();
+
+        assert!(
+            !sessions.contains(&date("2026-09-28")) && !sessions.contains(&date("2026-10-15")),
+            "flat zero-volume bars at the previous close inside a halt are not sessions"
+        );
+        assert!(
+            sessions.contains(&date("2026-09-16")) && sessions.contains(&date("2026-09-25")),
+            "a limit-up day with open=high=low=close still traded volume and is a session"
+        );
+        assert_eq!(sessions.last(), Some(&date("2026-10-21")));
+        assert_eq!(
+            sessions.len(),
+            13,
+            "the first bar, 8 sessions in September, 4 in October"
+        );
+    }
+
+    #[test]
+    fn test_build_technical_report_keeps_price_only_candles_with_unchanged_closes() {
+        let start = date("2026-01-05");
+        let closes = [8000, 8000, 8075, 8075, 8075, 8025, 8025];
+        let history: Vec<Ohlc> = closes
+            .iter()
+            .enumerate()
+            .map(|(offset, close)| Ohlc {
+                date: start
+                    .checked_add_days(Days::new(offset as u64))
+                    .expect("valid offset"),
+                open: Price::whole(*close),
+                high: Price::whole(*close),
+                low: Price::whole(*close),
+                close: Price::whole(*close),
+                volume: 0,
+                partial: false,
+            })
+            .collect();
+
+        assert_eq!(
+            super::traded_sessions(&history).len(),
+            history.len(),
+            "a price-only series (MSN) reports no volume, so an unchanged close is still a session"
+        );
+        let report = build_technical_report("BBCA.JK", &history).expect("report should build");
+        assert_eq!(report.as_of, date("2026-01-11"));
+        assert_eq!(report.current_price, Price::whole(8025));
     }
 }

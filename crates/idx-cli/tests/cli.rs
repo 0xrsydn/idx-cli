@@ -558,6 +558,36 @@ fn technical_json_matches_history_and_auto_provider_fallback() {
 }
 
 #[test]
+fn technical_reports_the_last_traded_session_of_a_suspended_stock() {
+    let history_fixture = fixture_path("chart_truk_suspended_3mo.json");
+    let report = run_success_json(
+        test_bin("technical-suspended-json")
+            .env("IDX_PROVIDER", "yahoo")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .env("IDX_MOCK_YAHOO_HISTORY_FIXTURE", &history_fixture)
+            .args(["-o", "json", "stocks", "technical", "TRUK"]),
+    );
+    assert_eq!(report["as_of"], "2026-10-21");
+    assert_eq!(report["current_price"], 6025);
+    assert_eq!(report["volume"]["current"], 621_800);
+
+    let history = run_success_json(
+        test_bin("history-suspended-json")
+            .env("IDX_PROVIDER", "yahoo")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .env("IDX_MOCK_YAHOO_HISTORY_FIXTURE", &history_fixture)
+            .args(["-o", "json", "stocks", "history", "TRUK", "--period", "3mo"]),
+    );
+    assert_eq!(
+        history.as_array().and_then(|rows| rows.last()),
+        Some(&serde_json::json!({
+            "date": "2026-12-03", "open": 6025, "high": 6025, "low": 6025, "close": 6025, "volume": 0
+        })),
+        "history keeps Yahoo's bars as served; only the technical report skips the no-trade filler"
+    );
+}
+
+#[test]
 fn explicit_msn_history_provider_uses_msn_chart_fixture() {
     test_bin("msn-history-explicit")
         .env("IDX_PROVIDER", "msn")

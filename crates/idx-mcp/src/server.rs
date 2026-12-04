@@ -612,8 +612,10 @@ that fail are listed under `errors`; the call fails only if every section fails.
         title = "Stock analysis",
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Analyze one IDX ticker: technical signals (trend, RSI, MACD, \
-moving averages) and fundamental growth, valuation, and risk ratings. Analyses that fail \
-are listed under `errors`; the call fails only if every analysis fails."
+moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators \
+run over traded sessions only: its `as_of` and `current_price` are the last trade, so a \
+suspended stock reads as of the day it stopped trading. Analyses that fail are listed under \
+`errors`; the call fails only if every analysis fails."
     )]
     async fn analyze_stock(&self, params: Parameters<AnalyzeParams>) -> ToolResult {
         let AnalyzeParams { symbol, kinds } = params.0;
