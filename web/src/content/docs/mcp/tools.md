@@ -58,7 +58,7 @@ Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots 
 
 ## `get_company`
 
-Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news). Earnings `eps_last_year` and `revenue_last_year` are not full-year figures: they are the actuals of the same quarter a year before the next quarter to report (with Q4 2026 next, Q4 2025's), null when MSN has none; full-year actuals are the `history` rows whose `period_type` is a year, such as `2025`. Sections that fail are listed under `errors`; the call fails only if every section fails.
+Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news). Earnings `eps_year_ago_quarter` and `revenue_year_ago_quarter` are the actuals of the same quarter a year before the next quarter to report (with Q4 2026 next, Q4 2025's), null when MSN has none; full-year actuals are the `history` rows whose `period_type` is a year, such as `2025`. Sections that fail are listed under `errors`; the call fails only if every section fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |

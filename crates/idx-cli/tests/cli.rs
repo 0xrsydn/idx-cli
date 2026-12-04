@@ -730,7 +730,7 @@ fn msn_earnings_json_filters_preserve_values() {
             .args(["-o", "json", "stocks", "earnings", "BBCA"]),
     );
     assert_eq!(full["symbol"], "BBCA.JK");
-    assert_eq!(full["eps_last_year"].as_f64(), Some(1200.0));
+    assert_eq!(full["eps_year_ago_quarter"].as_f64(), Some(1200.0));
     assert_eq!(full["forecast"].as_array().unwrap().len(), 2);
     assert_eq!(full["history"].as_array().unwrap().len(), 2);
     for (scope, period, key, period_type, field, value) in [

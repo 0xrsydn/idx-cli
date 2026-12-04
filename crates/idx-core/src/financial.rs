@@ -256,8 +256,8 @@ impl EarningsFilter {
 
         EarningsReport {
             symbol: report.symbol.clone(),
-            eps_last_year: report.eps_last_year,
-            revenue_last_year: report.revenue_last_year,
+            eps_year_ago_quarter: report.eps_year_ago_quarter,
+            revenue_year_ago_quarter: report.revenue_year_ago_quarter,
             forecast: if self.include_forecast() {
                 filter_rows(&report.forecast)
             } else {
@@ -360,8 +360,8 @@ mod tests {
     fn filters_earnings_by_scope_and_period() {
         let report = EarningsReport {
             symbol: "BBCA.JK".into(),
-            eps_last_year: Some(1_200.0),
-            revenue_last_year: Some(100_000_000_000.0),
+            eps_year_ago_quarter: Some(1_200.0),
+            revenue_year_ago_quarter: Some(100_000_000_000.0),
             forecast: vec![
                 earnings_row("2026", Some(1_300.0)),
                 earnings_row("Q12026", Some(330.0)),

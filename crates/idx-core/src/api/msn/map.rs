@@ -538,8 +538,8 @@ pub(super) fn parse_earnings(
 
     Ok(EarningsReport {
         symbol: symbol.to_string(),
-        eps_last_year: raw.eps_last_year,
-        revenue_last_year: raw.revenue_last_year,
+        eps_year_ago_quarter: raw.eps_last_year,
+        revenue_year_ago_quarter: raw.revenue_last_year,
         forecast,
         history,
     })
@@ -924,7 +924,7 @@ mod tests {
         parse_earnings, parse_financial_statements, parse_fundamentals, parse_history, parse_news,
         parse_quote, parse_screener_results, parse_sentiment,
     };
-    use crate::api::types::Price;
+    use crate::api::types::{EarningsReport, Price};
     use crate::error::IdxError;
 
     #[test]
@@ -948,19 +948,33 @@ mod tests {
     fn test_parse_earnings_year_ago_quarter_is_null_when_msn_omits_it() {
         let raw: RawEarningsResponse = serde_json::from_str(r#"{"History":{}}"#).unwrap();
         let report = parse_earnings("BBCA.JK", &raw).unwrap();
-        assert_eq!(report.eps_last_year, None, "a missing EPS is not 0");
-        assert_eq!(report.revenue_last_year, None, "a missing revenue is not 0");
+        assert_eq!(report.eps_year_ago_quarter, None, "a missing EPS is not 0");
+        assert_eq!(
+            report.revenue_year_ago_quarter, None,
+            "a missing revenue is not 0"
+        );
         let json = serde_json::to_value(&report).unwrap();
-        assert!(json["eps_last_year"].is_null(), "{json}");
-        assert!(json["revenue_last_year"].is_null(), "{json}");
+        assert!(json["eps_year_ago_quarter"].is_null(), "{json}");
+        assert!(json["revenue_year_ago_quarter"].is_null(), "{json}");
 
         let raw: RawEarningsResponse = serde_json::from_str(include_str!(
             "../../../tests/fixtures/msn_earnings_bbca.json"
         ))
         .unwrap();
         let report = parse_earnings("BBCA.JK", &raw).unwrap();
-        assert_eq!(report.eps_last_year, Some(1200.0));
-        assert_eq!(report.revenue_last_year, Some(100_000_000_000.0));
+        assert_eq!(report.eps_year_ago_quarter, Some(1200.0));
+        assert_eq!(report.revenue_year_ago_quarter, Some(100_000_000_000.0));
+    }
+
+    #[test]
+    fn test_earnings_cached_under_the_old_field_names_still_load() {
+        let cached = r#"{"symbol":"BBCA.JK","eps_last_year":115.0,"revenue_last_year":25980000000000.0,"forecast":[],"history":[]}"#;
+        let report: EarningsReport = serde_json::from_str(cached).unwrap();
+        assert_eq!(
+            (report.eps_year_ago_quarter, report.revenue_year_ago_quarter),
+            (Some(115.0), Some(25_980_000_000_000.0)),
+            "a cache entry written before the rename keeps its figures"
+        );
     }
 
     #[test]
