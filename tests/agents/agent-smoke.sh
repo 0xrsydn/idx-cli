@@ -2,7 +2,7 @@
 # Agent smoke test: runs real coding agents headless against a local idx-mcp
 # build and checks which MCP tools they call. Opt-in: it needs agent logins
 # and model credits, and agent behavior is nondeterministic. It is not part
-# of `nix flake check`. See docs/SMOKE.md.
+# of `nix flake check`. See "Live checks" in docs/DESIGN.md.
 set -Eeuo pipefail
 
 usage() {
@@ -33,7 +33,7 @@ Environment:
                           IDX_AGENT_MODEL_OPENCODE=opencode-go/glm-5.3
   IDX_AGENT_TIMEOUT       Seconds per agent run (default: 300)
   IDX_BINARY_URL          With --npx: binary the npm package installs instead
-                          of the release download (see docs/NPM_DISTRIBUTION.md)
+                          of the release download (see scripts/install.js)
 
 Exit status: 0 when every agent passed every case at least once, 1 when some
 agent failed a case in all runs, 2 on usage or setup errors.

@@ -96,7 +96,7 @@ impl IdxError {
     }
 
     /// Exit status by error class, so scripts can branch without parsing
-    /// stderr. Clap usage errors also exit 2. See docs/DESIGN.md.
+    /// stderr. Clap usage errors also exit 2.
     pub fn exit_code(&self) -> i32 {
         match self.code() {
             ErrorCode::InvalidInput | ErrorCode::ConfigError => 2,
