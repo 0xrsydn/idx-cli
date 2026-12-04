@@ -239,7 +239,8 @@ several MB.
 As built (phase 4):
 
 - Live tools return `Fetched<T>` objects; `get_quotes` wraps its list as
-  `{quotes}`. `get_company` and `analyze_stock` return one key per section
+  `{quotes, failures}` and, like `compare_stocks` and `analyze_bandar`, fails
+  only if every ticker fails or the provider refuses this client. `get_company` and `analyze_stock` return one key per section
   (default: all) and list failed sections under `errors`, failing only if every
   section fails.
 - `get_ownership_changes` returns at most `limit` rows (default 200) with the

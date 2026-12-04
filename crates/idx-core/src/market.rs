@@ -39,13 +39,27 @@ fn quote_route(selected: ProviderKind, resolved: &str) -> ProviderKind {
     }
 }
 
+pub struct Quotes {
+    pub quotes: Vec<Fetched<Quote>>,
+    pub failures: Vec<(String, IdxError)>,
+}
+
+fn refuses_this_client(err: &IdxError) -> bool {
+    matches!(
+        err,
+        IdxError::UpstreamBlocked(_)
+            | IdxError::CloudflareChallenge(_)
+            | IdxError::RateLimited
+            | IdxError::AuthError(_)
+    )
+}
+
 impl Market<'_> {
-    /// Quotes in input order; stops at the first symbol that fails.
     pub fn quotes<S: AsRef<str>>(
         &self,
         symbols: &[S],
         policy: CachePolicy,
-    ) -> Result<Vec<Fetched<Quote>>, IdxError> {
+    ) -> Result<Quotes, IdxError> {
         let idx = self.idx;
         let bucket = idx.bucket("quote");
         let ttl_secs = match idx.provider.kind() {
@@ -55,6 +69,7 @@ impl Market<'_> {
         let session = latest_session(Utc::now());
         let yahoo = std::cell::OnceCell::new();
         let mut quotes = Vec::with_capacity(symbols.len());
+        let mut failures = Vec::new();
         for symbol in symbols {
             let resolved = idx.resolve(symbol.as_ref())?;
             let (provider, bucket) = match quote_route(idx.provider.kind(), &resolved) {
@@ -66,7 +81,7 @@ impl Market<'_> {
                 ),
                 _ => (&idx.provider, bucket.clone()),
             };
-            let mut quote = cached_fetch(
+            let fetched = cached_fetch(
                 &idx.cache,
                 CacheSpec {
                     bucket: &bucket,
@@ -79,13 +94,25 @@ impl Market<'_> {
                 policy,
                 || provider.market().quote(&resolved),
                 Ok,
-            )?;
-            if on_idx_clock(&resolved) {
-                mark_behind_session(&mut quote.data, session);
+            );
+            match fetched {
+                Ok(mut quote) => {
+                    if on_idx_clock(&resolved) {
+                        mark_behind_session(&mut quote.data, session);
+                    }
+                    quotes.push(quote);
+                }
+                Err(err) if refuses_this_client(&err) => return Err(err),
+                Err(err) => failures.push((resolved, err)),
             }
-            quotes.push(quote);
         }
-        Ok(quotes)
+        if quotes.is_empty() {
+            return Err(failures
+                .pop()
+                .map(|(_, err)| err)
+                .unwrap_or_else(|| IdxError::InvalidInput("no symbols to quote".to_string())));
+        }
+        Ok(Quotes { quotes, failures })
     }
 
     /// Today's session of one IDX symbol from Stockbit's public page,

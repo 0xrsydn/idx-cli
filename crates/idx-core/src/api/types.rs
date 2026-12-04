@@ -261,8 +261,8 @@ pub enum StatementUnit {
 pub struct EarningsReport {
     #[serde(default)]
     pub symbol: String,
-    pub eps_last_year: f64,
-    pub revenue_last_year: f64,
+    pub eps_last_year: Option<f64>,
+    pub revenue_last_year: Option<f64>,
     pub forecast: Vec<EarningsData>,
     pub history: Vec<EarningsData>,
 }

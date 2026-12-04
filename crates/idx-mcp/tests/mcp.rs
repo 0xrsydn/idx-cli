@@ -330,6 +330,7 @@ fn live_tools_wrap_data_with_freshness() {
     let quotes = client.ok("get_quotes", json!({"symbols": ["BBCA"]}));
     assert_fetched(&quotes["quotes"][0]);
     assert_eq!(quotes["quotes"][0]["data"]["symbol"], "BBCA.JK");
+    assert_eq!(quotes["failures"], json!([]));
 
     let history = client.ok("get_price_history", json!({"symbol": "BBCA"}));
     assert_fetched(&history);
@@ -464,6 +465,41 @@ fn stockbit_provider_quotes_carry_market_status_and_blocks_surface_once() {
     let quotes = client.ok("get_quotes", json!({"symbols": ["BBCA"]}));
     assert_eq!(quotes["quotes"][0]["source"], "stockbit");
     assert_eq!(quotes["quotes"][0]["data"]["market_status"], "close");
+
+    let partial = client.ok(
+        "get_quotes",
+        json!({"symbols": ["BBCA", "ZZZZ", "MABA.JK"]}),
+    );
+    let quotes = partial["quotes"].as_array().unwrap();
+    assert_eq!(quotes.len(), 2, "{partial}");
+    assert_eq!(quotes[0]["data"]["symbol"], "BBCA.JK");
+    assert_eq!(quotes[1]["data"]["symbol"], "MABA.JK");
+    assert_eq!(
+        partial["failures"].as_array().unwrap().len(),
+        1,
+        "{partial}"
+    );
+    assert_eq!(partial["failures"][0]["symbol"], "ZZZZ.JK");
+    assert_eq!(partial["failures"][0]["code"], "SYMBOLNOTFOUND");
+    assert_eq!(partial["failures"][0]["error"], true);
+    let (is_error, body) = client.call("get_quotes", json!({"symbols": ["ZZZZ", "NOPE"]}));
+    assert!(
+        is_error,
+        "a call where every ticker fails is an error: {body}"
+    );
+    assert_eq!(body["code"], "SYMBOLNOTFOUND");
+
+    let mut blocked = Client::start_with_env(
+        &[],
+        false,
+        &[
+            ("IDX_PROVIDER", "stockbit"),
+            ("IDX_MOCK_STOCKBIT_STATUS", "403"),
+        ],
+    );
+    let (is_error, body) = blocked.call("get_quotes", json!({"symbols": ["BBCA", "MABA"]}));
+    assert!(is_error, "a refused client fails the whole call: {body}");
+    assert_eq!(body["code"], "UPSTREAMBLOCKED");
 
     let mut blocked = Client::start_with_env(&[], false, &[("IDX_MOCK_STOCKBIT_STATUS", "403")]);
     let (is_error, body) = blocked.call("get_intraday", json!({"symbol": "BBCA"}));

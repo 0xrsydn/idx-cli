@@ -50,7 +50,7 @@
 51 crates/idx-core/src/flow/types.rs
 59 crates/idx-core/src/investor.rs
 12 crates/idx-core/src/lib.rs
-28 crates/idx-core/src/market.rs
+27 crates/idx-core/src/market.rs
 26 crates/idx-core/src/movements/mod.rs
 38 crates/idx-core/src/movements/types.rs
 39 crates/idx-core/src/ownership/db.rs

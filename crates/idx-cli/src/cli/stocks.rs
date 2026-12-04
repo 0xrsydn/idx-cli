@@ -385,8 +385,11 @@ pub fn handle(
 
     match &cmd.command {
         StocksSubcommand::Quote { symbols } => {
-            let quotes = idx.market().quotes(&expand_symbols(symbols)?, policy)?;
-            let quotes: Vec<_> = quotes.into_iter().map(|q| q.data).collect();
+            let fetched = idx.market().quotes(&expand_symbols(symbols)?, policy)?;
+            for (resolved, err) in fetched.failures {
+                runtime::warn(format!("failed to quote {resolved}: {err}"));
+            }
+            let quotes: Vec<_> = fetched.quotes.into_iter().map(|q| q.data).collect();
             render_quotes(&quotes, config.core.provider, format, no_color)
         }
         StocksSubcommand::Intraday { symbol } => {

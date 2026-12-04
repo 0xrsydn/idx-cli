@@ -192,7 +192,9 @@ provider lags, the stock did not trade, or the day was an exchange holiday. When
 runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the \
 regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open) and \
 `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 \
-minutes."
+minutes. Tickers that fail are listed under `failures`; the call fails only if every \
+ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or \
+AUTHERROR)."
     )]
     async fn get_quotes(&self, params: Parameters<SymbolsParams>) -> ToolResult {
         let symbols = match checked_symbols(params.0.symbols) {
@@ -200,8 +202,11 @@ minutes."
             Err(err) => return err,
         };
         self.live(move |idx| {
-            let quotes = idx.market().quotes(&symbols, CachePolicy::Default)?;
-            Ok(json!({ "quotes": quotes }))
+            let fetched = idx.market().quotes(&symbols, CachePolicy::Default)?;
+            Ok(json!({
+                "quotes": fetched.quotes,
+                "failures": failures_json(&fetched.failures),
+            }))
         })
         .await
     }
@@ -555,7 +560,11 @@ session: call stockbit_status, then stockbit_login."
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Company data for one IDX ticker: profile, financial statements, \
 earnings, analyst sentiment, insights, and news. News items carry `relevance`: \
-`company` (about this ticker) first, then `market` (general market news). Sections \
+`company` (about this ticker) first, then `market` (general market news). Earnings \
+`eps_last_year` and `revenue_last_year` are not full-year figures: they are the actuals \
+of the same quarter a year before the next quarter to report (with Q4 2026 next, Q4 \
+2025's), null when MSN has none; full-year actuals are the `history` rows whose \
+`period_type` is a year, such as `2025`. Sections \
 that fail are listed under `errors`; the call fails only if every section fails."
     )]
     async fn get_company(&self, params: Parameters<CompanyParams>) -> ToolResult {

@@ -468,6 +468,39 @@ fn quote_with_mock_provider_json() {
 }
 
 #[test]
+fn test_quote_lists_unknown_symbols_on_stderr_and_fails_only_when_all_fail() {
+    let output = test_bin("quote-partial")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .args(["-o", "json", "--provider", "stockbit"])
+        .args(["stocks", "quote", "BBCA,ZZZZ,MABA"])
+        .output()
+        .expect("run partial quote");
+    assert!(output.status.success(), "{output:?}");
+    let quotes: Value = serde_json::from_slice(&output.stdout).expect("JSON on stdout");
+    let symbols: Vec<_> = quotes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|quote| quote["symbol"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        symbols,
+        ["BBCA.JK", "MABA.JK"],
+        "good symbols keep input order"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ZZZZ.JK"), "{stderr}");
+
+    run_error_json(
+        test_bin("quote-all-failed")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "--provider", "stockbit"])
+            .args(["stocks", "quote", "ZZZZ,NOPE"]),
+        "SYMBOLNOTFOUND",
+    );
+}
+
+#[test]
 fn history_with_mock_provider_table_contains_columns() {
     test_bin("history-table")
         .env("IDX_USE_MOCK_PROVIDER", "1")

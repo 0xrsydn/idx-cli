@@ -538,8 +538,8 @@ pub(super) fn parse_earnings(
 
     Ok(EarningsReport {
         symbol: symbol.to_string(),
-        eps_last_year: raw.eps_last_year.unwrap_or_default(),
-        revenue_last_year: raw.revenue_last_year.unwrap_or_default(),
+        eps_last_year: raw.eps_last_year,
+        revenue_last_year: raw.revenue_last_year,
         forecast,
         history,
     })
@@ -919,10 +919,10 @@ fn collect_earnings(
 #[cfg(test)]
 mod tests {
     use super::{
-        KeyRatios, MsnQuote, NewsRelevance, RawChartResponse, RawFinancialStatement, RawNewsFeed,
-        RawScreenerResponse, RawSentiment, company_names, parse_financial_statements,
-        parse_fundamentals, parse_history, parse_news, parse_quote, parse_screener_results,
-        parse_sentiment,
+        KeyRatios, MsnQuote, NewsRelevance, RawChartResponse, RawEarningsResponse,
+        RawFinancialStatement, RawNewsFeed, RawScreenerResponse, RawSentiment, company_names,
+        parse_earnings, parse_financial_statements, parse_fundamentals, parse_history, parse_news,
+        parse_quote, parse_screener_results, parse_sentiment,
     };
     use crate::api::types::Price;
     use crate::error::IdxError;
@@ -942,6 +942,25 @@ mod tests {
         assert_eq!(sentiment.statistics[0].bullish, 10);
         assert_eq!(sentiment.statistics[0].bearish, 2);
         assert_eq!(sentiment.statistics[0].neutral, 3);
+    }
+
+    #[test]
+    fn test_parse_earnings_year_ago_quarter_is_null_when_msn_omits_it() {
+        let raw: RawEarningsResponse = serde_json::from_str(r#"{"History":{}}"#).unwrap();
+        let report = parse_earnings("BBCA.JK", &raw).unwrap();
+        assert_eq!(report.eps_last_year, None, "a missing EPS is not 0");
+        assert_eq!(report.revenue_last_year, None, "a missing revenue is not 0");
+        let json = serde_json::to_value(&report).unwrap();
+        assert!(json["eps_last_year"].is_null(), "{json}");
+        assert!(json["revenue_last_year"].is_null(), "{json}");
+
+        let raw: RawEarningsResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_earnings_bbca.json"
+        ))
+        .unwrap();
+        let report = parse_earnings("BBCA.JK", &raw).unwrap();
+        assert_eq!(report.eps_last_year, Some(1200.0));
+        assert_eq!(report.revenue_last_year, Some(100_000_000_000.0));
     }
 
     #[test]

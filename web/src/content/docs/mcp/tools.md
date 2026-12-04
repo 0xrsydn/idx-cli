@@ -58,7 +58,7 @@ Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots 
 
 ## `get_company`
 
-Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news). Sections that fail are listed under `errors`; the call fails only if every section fails.
+Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news). Earnings `eps_last_year` and `revenue_last_year` are not full-year figures: they are the actuals of the same quarter a year before the next quarter to report (with Q4 2026 next, Q4 2025's), null when MSN has none; full-year actuals are the `history` rows whose `period_type` is a year, such as `2025`. Sections that fail are listed under `errors`; the call fails only if every section fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -146,7 +146,7 @@ OHLCV price history for one IDX ticker. A bar is dated by the start of its day, 
 
 ## `get_quotes`
 
-Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the latest IDX session, so the price is not that session's close: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes.
+Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the latest IDX session, so the price is not that session's close: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
