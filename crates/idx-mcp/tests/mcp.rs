@@ -1010,6 +1010,7 @@ fn plant_cached_book(client: &Client, book: &Value, age: chrono::Duration) {
         "fetched_at": (chrono::Utc::now() - age).to_rfc3339(),
         "ttl_secs": 5,
         "schema_version": 1,
+        "idx_version": env!("CARGO_PKG_VERSION"),
         "data": book,
     });
     std::fs::write(path, entry.to_string()).expect("write the cache entry");
