@@ -163,7 +163,9 @@ That needs `--board all`, since IPOT gives one side's selling only across all
 boards. It is a
 heuristic: a broker trades for many clients, and a broker on both sides of
 the summary is listed, since its gross figures overstate which way it traded.
-The JSON names the rules in `method` (`top_concentration_v1`).
+The JSON names the rules in `method` (`top_concentration_v1`). IPOT rounds
+each broker and the totals separately, so the top brokers can sum past a
+side's rounded total; their share is then capped at 100% (10000 bps).
 
 ## Analysis
 

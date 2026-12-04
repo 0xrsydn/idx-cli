@@ -4430,6 +4430,45 @@ fn bandar_reads_one_investor_side_against_its_own_trading() {
 }
 
 #[test]
+fn bandar_caps_a_side_share_when_rounded_rows_sum_past_the_rounded_total() {
+    let reports = run_success_json(mock_bin("bandar-foreign-top10").args([
+        "-o",
+        "json",
+        "stocks",
+        "bandar",
+        "BBCA",
+        "--date",
+        "2026-10-16",
+        "--investor",
+        "foreign",
+        "--top",
+        "10",
+    ]));
+    let report = &reports[0];
+    assert_eq!(report["rounded"], true);
+    assert_eq!(report["sell_value"], 4_000_000_000_000_i64);
+    let top10 = &report["tiers"][3];
+    assert_eq!(top10["top"], 10);
+    assert_eq!(top10["sell_value"], 4_004_200_000_000_i64);
+    assert_eq!(
+        top10["sell_share_bps"], 10_000,
+        "the top 10 sellers' rounded rows sum past the rounded 4.0 T: all of the selling, never 100.10%"
+    );
+    assert_eq!(top10["buy_share_bps"], 9820);
+    assert_eq!(top10["imbalance_bps"], -179);
+    assert_eq!(report["imbalance_bps"], -179);
+    assert_eq!(report["signal"], "neutral");
+    for tier in report["tiers"].as_array().unwrap() {
+        for share in ["buy_share_bps", "sell_share_bps"] {
+            assert!(
+                (0..=10_000).contains(&tier[share].as_i64().unwrap()),
+                "{tier}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bandar_never_reads_a_broker_summary_cached_in_the_old_shape() {
     let root = test_env_dir("bandar-legacy-cache");
     let bucket = root.join("cache").join("idx").join("ipot-broker");

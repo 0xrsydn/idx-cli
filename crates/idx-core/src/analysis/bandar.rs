@@ -85,9 +85,9 @@ pub struct BandarTier {
     /// `buy_share_bps - sell_share_bps`, computed exactly: for all investors,
     /// `imbalance_value` in basis points of the value traded.
     pub imbalance_bps: Option<i64>,
-    /// The top N buyers' share of the value bought, basis points.
+    /// The top N buyers' share of the value bought, basis points, at most 10000.
     pub buy_share_bps: Option<i64>,
-    /// The top N sellers' share of the value sold, basis points.
+    /// The top N sellers' share of the value sold, basis points, at most 10000.
     pub sell_share_bps: Option<i64>,
     /// Volume-weighted average price the top N buyers paid, whole IDR.
     pub buy_average: Option<i64>,
@@ -174,6 +174,37 @@ fn vwap(flows: &[BrokerFlow]) -> Option<i64> {
     (shares > 0.0).then(|| (value / shares).round() as i64)
 }
 
+struct SideShare {
+    part: i128,
+    whole: i128,
+}
+
+impl SideShare {
+    fn of(part: Option<i64>, whole: Option<i64>) -> Option<Self> {
+        let whole = whole.filter(|whole| *whole > 0)?;
+        let part_within_rounded_whole = part?.clamp(0, whole);
+        Some(Self {
+            part: i128::from(part_within_rounded_whole),
+            whole: i128::from(whole),
+        })
+    }
+
+    fn bps(&self) -> Option<i64> {
+        i64::try_from(self.part * 10_000 / self.whole).ok()
+    }
+}
+
+fn imbalance_over_one_denominator(bought: &SideShare, sold: &SideShare) -> Option<i64> {
+    bought
+        .part
+        .checked_mul(sold.whole)
+        .zip(sold.part.checked_mul(bought.whole))
+        .and_then(|(buys, sells)| buys.checked_sub(sells))
+        .and_then(|diff| diff.checked_mul(10_000))
+        .zip(bought.whole.checked_mul(sold.whole))
+        .and_then(|(diff, denominator)| i64::try_from(diff / denominator).ok())
+}
+
 pub fn bandar_tier(summary: &BrokerSummary, top: u8) -> BandarTier {
     let n = usize::from(top);
     let buyers = &summary.buyers[..n.min(summary.buyers.len())];
@@ -183,33 +214,20 @@ pub fn bandar_tier(summary: &BrokerSummary, top: u8) -> BandarTier {
     let imbalance_value = buy_value
         .zip(sell_value)
         .and_then(|(buy, sell)| buy.checked_sub(sell));
-    let imbalance_bps = match (buy_value, sell_value, summary.buy_value, summary.sell_value) {
-        (Some(buy), Some(sell), Some(bought), Some(sold)) if bought > 0 && sold > 0 => {
-            // buy/bought - sell/sold over one denominator, so equal totals
-            // give exactly (buy - sell) / total.
-            let (buy, sell, bought, sold) = (
-                i128::from(buy),
-                i128::from(sell),
-                i128::from(bought),
-                i128::from(sold),
-            );
-            buy.checked_mul(sold)
-                .zip(sell.checked_mul(bought))
-                .and_then(|(buys, sells)| buys.checked_sub(sells))
-                .and_then(|diff| diff.checked_mul(10_000))
-                .zip(bought.checked_mul(sold))
-                .and_then(|(diff, denominator)| i64::try_from(diff / denominator).ok())
-        }
-        _ => None,
-    };
+    let bought = SideShare::of(buy_value, summary.buy_value);
+    let sold = SideShare::of(sell_value, summary.sell_value);
+    let imbalance_bps = bought
+        .as_ref()
+        .zip(sold.as_ref())
+        .and_then(|(bought, sold)| imbalance_over_one_denominator(bought, sold));
     BandarTier {
         top,
         buy_value,
         sell_value,
         imbalance_value,
         imbalance_bps,
-        buy_share_bps: buy_value.and_then(|value| bps(value, summary.buy_value)),
-        sell_share_bps: sell_value.and_then(|value| bps(value, summary.sell_value)),
+        buy_share_bps: bought.as_ref().and_then(SideShare::bps),
+        sell_share_bps: sold.as_ref().and_then(SideShare::bps),
         buy_average: vwap(buyers),
         sell_average: vwap(sellers),
         signal: imbalance_bps.map(BandarSignal::from_imbalance_bps),
@@ -420,6 +438,72 @@ mod tests {
             None,
             "without the selling total (one side on one board) there is no reading"
         );
+    }
+
+    #[test]
+    fn test_bandar_tier_caps_a_share_whose_rounded_rows_sum_past_the_rounded_total() {
+        let html = std::fs::read_to_string(
+            "tests/fixtures/ipot_brokersummary_bbca_20261016_foreign_all.html",
+        )
+        .unwrap();
+        let raw = crate::api::ipot::summary_from_html("BBCA", &html).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
+        let query = crate::broker::types::BrokerQuery {
+            from: day,
+            to: day,
+            investor: BrokerInvestor::Foreign,
+            board: BrokerBoard::All,
+        };
+        let s = crate::broker::summary_from_raw("BBCA.JK", &query, raw);
+        assert_eq!(s.sell_value, Some(4_000_000_000_000));
+        assert!(s.rounded);
+
+        let report = analyze_bandar(&s, 10);
+        let top10 = &report.tiers[3];
+        assert_eq!(
+            (top10.buy_value, top10.sell_value),
+            (Some(1_669_500_000_000), Some(4_004_200_000_000)),
+            "the tier keeps the rows' own sums"
+        );
+        assert_eq!(top10.imbalance_value, Some(-2_334_700_000_000));
+        assert_eq!(
+            (top10.buy_share_bps, top10.sell_share_bps),
+            (Some(9820), Some(10_000)),
+            "4,004.2 B of rounded rows against a 4.0 T rounded total is all of the selling, not 100.10%"
+        );
+        assert_eq!(
+            top10.imbalance_bps,
+            Some(-179),
+            "the imbalance weighs the capped share: 98.21% bought less 100% sold"
+        );
+        assert_eq!(top10.signal, Some(BandarSignal::Neutral));
+        assert_eq!(report.imbalance_bps, top10.imbalance_bps);
+        for tier in &report.tiers {
+            for share in [tier.buy_share_bps, tier.sell_share_bps] {
+                assert!(
+                    share.is_some_and(|bps| (0..=10_000).contains(&bps)),
+                    "{tier:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_bandar_tier_caps_the_buying_share_like_the_selling_share() {
+        let mut s = summary(
+            vec![flow("AA", Some(1_040), 100)],
+            vec![flow("BB", Some(500), 100)],
+            1_000,
+        );
+        s.rounded = true;
+        let tier = bandar_tier(&s, 1);
+        assert_eq!(
+            (tier.buy_share_bps, tier.sell_share_bps),
+            (Some(10_000), Some(5000))
+        );
+        assert_eq!(tier.imbalance_bps, Some(5000));
+        assert_eq!(tier.imbalance_value, Some(540));
+        assert_eq!(tier.signal, Some(BandarSignal::BigAccumulation));
     }
 
     #[test]

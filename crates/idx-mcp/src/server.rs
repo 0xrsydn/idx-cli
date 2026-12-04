@@ -400,7 +400,9 @@ strongest accumulation first; tickers that fail are listed under `failures`. A h
 end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose \
 gross figures overstate their direction. `method` names the rules applied. With `investor` \
 foreign or domestic, shares are of that side's own buying (`buy_value`) and selling \
-(`sell_value`); that needs `board` all."
+(`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at \
+10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, \
+and `imbalance_bps` weighs the capped shares."
     )]
     async fn analyze_bandar(&self, params: Parameters<BandarParams>) -> ToolResult {
         let BandarParams {

@@ -207,7 +207,12 @@ WIB as the fallback.
   value bought minus the sellers' share of the value sold (for all investors,
   buy value minus sell value in basis points of value traded), with thresholds ±500/±1500 bps taken from
   fzn0x/idx. A tier with a missing figure has no reading; missing values are
-  never summed as zero. A change to the rules gets a new method name.
+  never summed as zero. A share is capped at 10000 bps: IPOT rounds each
+  broker row and the footer separately, so on a rounded one-side summary the
+  top 10 sellers can sum past the side's selling (BBCA foreign, 2026-10-16:
+  4,004.2 B against 4.0 T), and the imbalance weighs the capped shares. The
+  cap kept `top_concentration_v1`, since it changes only readings whose share
+  passed 100%. Any other change to the rules gets a new method name.
 
 ### Foreign Flow
 - The default source is IPOT: per session, the all-investor broker summary
