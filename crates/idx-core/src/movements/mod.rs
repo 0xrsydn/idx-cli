@@ -6,8 +6,8 @@
 //! of a feed that gains rows at the top.
 //!
 //! These are the reports as filed. Whether they predict anything is not
-//! claimed here: share plans read as a cluster of buys at one price, and a
-//! row appears days after the trade (see `docs/STOCKBIT.md`).
+//! claimed here: share plans read as a cluster of buys at one price, and a row
+//! appears days after the trade ("Shareholder movements" in `docs/STOCKBIT.md`).
 
 pub mod types;
 

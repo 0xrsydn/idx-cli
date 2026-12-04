@@ -1,5 +1,5 @@
 //! Broker summaries: which IDX brokers bought and sold a stock over a date
-//! range (IPOT, end of day). See docs/ARCHITECTURE.md.
+//! range (IPOT, end of day). See IPOT in docs/ARCHITECTURE.md.
 
 pub mod types;
 
