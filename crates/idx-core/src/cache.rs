@@ -218,7 +218,6 @@ impl Cache {
         symbol: &str,
     ) -> Result<Option<CacheEntry<T>>, IdxError> {
         let path = self.entry_path(data_type, symbol);
-
         if !path.exists() {
             return Ok(None);
         }
