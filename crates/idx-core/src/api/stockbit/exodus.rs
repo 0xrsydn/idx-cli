@@ -463,6 +463,7 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
         session_note: book.session_note.clone(),
         dividend_yield_pct: None,
         currency: None,
+        market_cap_currency: None,
     }
 }
 

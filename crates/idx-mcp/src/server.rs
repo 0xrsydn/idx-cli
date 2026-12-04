@@ -323,7 +323,9 @@ carries `partial: true`."
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Run a stock screen. `top-performers`/`worst-performers` rank MSN's \
 performer lists by day change. `large-cap` and `high-volume` rank every stock listed in the \
-region by market cap or volume; `52w-high` and `52w-low` return every listed stock in the top or \
+region by market cap or volume; `large-cap` compares market caps in the region's currency only \
+and leaves out, with a warning, stocks whose market cap MSN states in another (rows elsewhere \
+name it in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or \
 bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's \
 high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only \
 this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures \

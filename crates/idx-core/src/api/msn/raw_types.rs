@@ -38,6 +38,8 @@ pub(crate) struct MsnQuote {
     pub(crate) time_last_traded: Option<String>,
     #[serde(default)]
     pub(crate) currency: Option<String>,
+    #[serde(default)]
+    pub(crate) market_cap_currency: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

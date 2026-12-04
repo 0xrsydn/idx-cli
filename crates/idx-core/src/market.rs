@@ -261,7 +261,7 @@ impl Market<'_> {
             limit: (!filter.needs_full_list()).then_some(limit),
             with_dividend_yield: filter == ScreenFilter::HighDividend,
         };
-        let bucket = idx.bucket("screen");
+        let bucket = idx.bucket("screen-v2");
         let universe = match scope.universe {
             ScreenerUniverse::List(list) => list,
             ScreenerUniverse::EveryListedStock => "every-listed-stock",
@@ -292,6 +292,11 @@ impl Market<'_> {
             }
         }
         fetched.data.retain(|quote| filter.admits(quote));
+        if filter == ScreenFilter::LargeCap
+            && let Some(notice) = keep_market_caps_in_currency(&mut fetched.data, region.currency())
+        {
+            crate::runtime::warn(notice);
+        }
         rank_screener_quotes(&mut fetched.data, filter);
         fetched.data.truncate(limit);
         Ok(fetched)
@@ -499,6 +504,28 @@ impl FromStr for ScreenRegion {
     }
 }
 
+fn keep_market_caps_in_currency(quotes: &mut Vec<Quote>, currency: &str) -> Option<String> {
+    let screened = quotes.len();
+    let mut left_out = std::collections::BTreeSet::new();
+    quotes.retain(|quote| {
+        let unit = quote.market_cap_currency_or_idr();
+        let comparable = quote.market_cap.is_none() || unit == currency;
+        if !comparable {
+            left_out.insert(unit.to_string());
+        }
+        comparable
+    });
+    let dropped = screened - quotes.len();
+    (dropped > 0).then(|| {
+        let currencies: Vec<_> = left_out.into_iter().collect();
+        format!(
+            "large-cap leaves out {dropped} of {screened} stocks whose market cap MSN states in a \
+             currency other than {currency} ({}): MSN gives no exchange rate to compare them",
+            currencies.join(", ")
+        )
+    })
+}
+
 fn rank_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
     sort_screener_quotes(quotes, filter);
     quotes.sort_by_key(|quote| quote.behind_session);
@@ -593,6 +620,7 @@ mod tests {
             session_note: None,
             dividend_yield_pct: None,
             currency: None,
+            market_cap_currency: None,
         }
     }
 
@@ -763,6 +791,47 @@ mod tests {
             ["BBCA", "SRAJ", "BUMI", "MPRO", "MORA"],
             "a quote MSN has not updated since an earlier session must not outrank a current one"
         );
+    }
+
+    #[test]
+    fn large_cap_compares_market_caps_only_in_the_region_currency() {
+        use super::keep_market_caps_in_currency;
+        let row = |symbol: &str, market_cap: u64, market_cap_currency: Option<&str>| Quote {
+            market_cap: Some(market_cap),
+            currency: Some("USD".into()),
+            market_cap_currency: market_cap_currency.map(str::to_string),
+            ..sample_quote(symbol, None)
+        };
+        let mut quotes = vec![
+            row("LTM", 13_654_250_000_000, Some("CLP")),
+            row("AAPL", 5_040_486_633_000, None),
+            row("RY", 371_802_800_000, Some("CAD")),
+            row("NVDA", 3_628_737_000_000, None),
+            Quote {
+                currency: Some("USD".into()),
+                ..sample_quote("SUZ", None)
+            },
+        ];
+        let notice = keep_market_caps_in_currency(&mut quotes, "USD").expect("a notice");
+        rank_screener_quotes(&mut quotes, ScreenFilter::LargeCap);
+        let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
+        assert_eq!(
+            symbols,
+            ["AAPL", "NVDA", "SUZ"],
+            "a market cap in pesos must not outrank one in dollars"
+        );
+        assert!(notice.contains("2 of 5"), "{notice}");
+        assert!(notice.contains("(CAD, CLP)"), "{notice}");
+
+        let mut idx = vec![
+            Quote {
+                market_cap: Some(753),
+                ..sample_quote("BBCA", None)
+            },
+            sample_quote("NONE", None),
+        ];
+        assert_eq!(keep_market_caps_in_currency(&mut idx, "IDR"), None);
+        assert_eq!(idx.len(), 2);
     }
 
     #[test]

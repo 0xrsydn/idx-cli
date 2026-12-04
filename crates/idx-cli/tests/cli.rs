@@ -3536,6 +3536,54 @@ fn msn_screen_outside_idx_keeps_sub_dollar_prices_and_names_the_currency() {
 }
 
 #[test]
+fn msn_large_cap_ranks_only_market_caps_in_the_region_currency() {
+    let root = test_env_dir("screen-us-large-cap-currency");
+    let fixture = fixture_path("msn_screener_us_universe.json");
+    let mut cmd = screener_fixture_command(&root, &fixture, "large-cap", 50);
+    cmd.args(["--region", "us"]);
+    let output = cmd.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        screener_symbols(&rows),
+        ["AAPL", "NVDA", "GOOGL", "MSFT", "LTM", "SID", "SUZ"],
+        "LATAM's 13.6T peso market cap must not outrank Apple's dollars"
+    );
+    assert_eq!(rows[4]["market_cap"], 13_338_732_880_u64);
+    assert!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("market_cap_currency").is_none()),
+        "{rows}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("leaves out 3 of 10") && stderr.contains("(CAD, CLP, GBP)"),
+        "{stderr}"
+    );
+
+    let mut table = bin_with_root(&root);
+    table
+        .env("IDX_PROVIDER", "msn")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_MOCK_MSN_SCREENER_FIXTURE", &fixture)
+        .args([
+            "-o",
+            "table",
+            "stocks",
+            "screen",
+            "--filter",
+            "high-volume",
+            "--region",
+            "us",
+        ]);
+    let table = run_success_stdout(&mut table);
+    assert!(table.contains("13,654,250,000,000 CLP"), "{table}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn yahoo_history_outside_idx_keeps_the_cents() {
     let history_fixture = fixture_path("chart_d05_si_5d.json");
     let output = test_bin("yahoo-history-sgd")

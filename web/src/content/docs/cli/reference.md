@@ -921,9 +921,12 @@ Filters:
   low-pe                            MSN's low P/E list in MSN's order, without P/E figures;
                                     it can be empty
 
+large-cap compares market caps in the region's currency and leaves out, with a
+warning, stocks whose market cap MSN states in another.
+
 IDX rows behind the latest session rank after current ones. Regions other than id
-return each exchange's own symbols. A us screen of every listed stock ranks the
-5000 largest, the most MSN returns.
+return each exchange's own symbols, priced in their currency (JSON `currency`).
+A us screen of every listed stock ranks the 5000 largest, the most MSN returns.
 
 Examples:
   idx stocks screen --filter large-cap --limit 10

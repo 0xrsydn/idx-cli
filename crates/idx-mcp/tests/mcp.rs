@@ -252,6 +252,17 @@ fn screen_stocks_outside_idx_keeps_sub_dollar_prices() {
 }
 
 #[test]
+fn screen_stocks_large_cap_compares_market_caps_in_one_currency() {
+    let screen = screen_with_fixture(
+        "msn_screener_us_universe.json",
+        json!({"filter": "large-cap", "region": "us", "limit": 3}),
+    );
+    assert_eq!(screen_symbols(&screen), ["AAPL", "NVDA", "GOOGL"]);
+    let warnings = screen["warnings"].to_string();
+    assert!(warnings.contains("leaves out 3 of 10"), "{screen}");
+}
+
+#[test]
 fn screen_stocks_idx_rows_keep_integer_prices_and_no_currency() {
     let screen = screen_with_fixture(
         "msn_screener_id_universe.json",

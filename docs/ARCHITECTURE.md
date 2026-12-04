@@ -139,6 +139,16 @@ WIB as the fallback.
   first two (`st_list_largecap`, `st_list_highvol` and `st_list_mostactive`
   return no rows), and its `st_list_52wkhi`/`st_list_52wklow` lists hold
   stocks far from either end of their range while missing ones at it.
+- MSN states each row's market cap currency (`marketCapCurrency`), which can
+  differ from the region's: a December 2026 survey found 251 of the 5000 us
+  rows in another currency (196 CAD, 18 CHF, LATAM's `LTM` in CLP at 13.6T,
+  ...), 70 of 579 on sg (IDR depositary receipts at 753T), 30 of 2796 on hk, 2
+  of 3970 on jp and none on IDX, plus 23 rows stating none (`""`). MSN sends no
+  exchange rate (its `marketCapSort` is always 0), so rows name it in
+  `market_cap_currency` when it differs from `currency`, `large-cap` ranks only
+  market caps in the region's currency and warns how many it left out, and a
+  market cap MSN states in no currency (`""`) is withheld as `null`. Screens
+  cache under `screen-v2`, so rows parsed before this are never served.
 - 52-week screens keep rows with `week52_position` at least
   `AT_52W_HIGH_MIN_POSITION` (0.95) or at most `AT_52W_LOW_MAX_POSITION` (0.05).
 - Screens request `quote` rows only, except `high-dividend`, which also

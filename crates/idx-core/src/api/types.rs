@@ -24,7 +24,7 @@ pub struct Quote {
     /// `None` when the provider does not report it (never a fake `0`).
     #[serde(default, deserialize_with = "de_opt_u64_from_number")]
     pub volume: Option<u64>,
-    /// Company market capitalization in `currency`, from `marketCap`.
+    /// Company market capitalization in `market_cap_currency`, else `currency`.
     #[serde(default, deserialize_with = "de_opt_u64_from_number")]
     pub market_cap: Option<u64>,
     #[serde(default)]
@@ -76,6 +76,17 @@ pub struct Quote {
     pub dividend_yield_pct: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub market_cap_currency: Option<String>,
+}
+
+impl Quote {
+    pub fn market_cap_currency_or_idr(&self) -> &str {
+        self.market_cap_currency
+            .as_deref()
+            .or(self.currency.as_deref())
+            .unwrap_or("IDR")
+    }
 }
 
 /// One price of today's session, minute by minute (Stockbit's chart).

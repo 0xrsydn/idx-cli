@@ -234,6 +234,7 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
         session_note,
         dividend_yield_pct: None,
         currency: None,
+        market_cap_currency: None,
     })
 }
 

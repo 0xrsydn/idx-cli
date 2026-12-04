@@ -99,11 +99,7 @@ pub fn print_quotes(quotes: &[Quote], no_color: bool) -> Result<(), IdxError> {
             ),
             pct_cell,
             cell(q.volume.map(format_u64).unwrap_or_else(|| "-".to_string())),
-            cell(
-                q.market_cap
-                    .map(format_u64)
-                    .unwrap_or_else(|| "-".to_string()),
-            ),
+            cell(market_cap_cell(q)),
             cell(format_52w_range_bar(q.week52_position)),
         ];
         if with_dividend_yield {
@@ -173,6 +169,14 @@ const STOCKBIT_SESSION_NOTE: &str =
 
 fn opt_idr(value: Option<i64>) -> String {
     value.map(format_idr).unwrap_or_else(|| "-".to_string())
+}
+
+fn market_cap_cell(q: &Quote) -> String {
+    match (q.market_cap, q.market_cap_currency.as_deref()) {
+        (None, _) => "-".to_string(),
+        (Some(cap), None) => format_u64(cap),
+        (Some(cap), Some(currency)) => format!("{} {currency}", format_u64(cap)),
+    }
 }
 
 fn opt_quote_price(value: Option<Price>) -> String {
@@ -2249,6 +2253,7 @@ mod tests {
             session_note: None,
             dividend_yield_pct: None,
             currency: None,
+            market_cap_currency: None,
         }
     }
 

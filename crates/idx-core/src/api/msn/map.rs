@@ -86,13 +86,20 @@ fn quote_from_msn(
         _ => (None, None),
     };
 
+    let market_cap_unit_unstated = quote
+        .market_cap_currency
+        .as_deref()
+        .is_some_and(|code| code.trim().is_empty());
+    let market_cap_currency =
+        stated_code(quote.market_cap_currency.as_deref()).filter(|code| *code != currency);
+
     Some(Quote {
         symbol,
         price,
         change,
         change_pct: quote.price_change_percent,
         volume: round_u64(quote.accumulated_volume),
-        market_cap: round_u64(quote.market_cap),
+        market_cap: round_u64(quote.market_cap).filter(|_| !market_cap_unit_unstated),
         week52_high: quote
             .price_52w_high
             .and_then(|high| Price::quoted(high, decimals)),
@@ -111,6 +118,7 @@ fn quote_from_msn(
         session_note: None,
         dividend_yield_pct: None,
         currency: (!is_idr(&currency)).then_some(currency),
+        market_cap_currency,
     })
 }
 
@@ -1223,6 +1231,46 @@ mod tests {
     }
 
     #[test]
+    fn screener_rows_name_a_market_cap_currency_that_differs_from_the_price() {
+        let raw: RawScreenerResponse = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/msn_screener_us_universe.json"
+        ))
+        .expect("screener fixture should deserialize");
+        let quotes = parse_screener_results(&raw, ScreenRegion::Us).expect("screener should parse");
+        let caps: Vec<_> = quotes
+            .iter()
+            .map(|q| {
+                (
+                    q.symbol.as_str(),
+                    q.market_cap.is_some(),
+                    q.market_cap_currency_or_idr(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            caps,
+            [
+                ("LTM", true, "CLP"),
+                ("NVDA", true, "USD"),
+                ("AAPL", true, "USD"),
+                ("GOOGL", true, "USD"),
+                ("MSFT", true, "USD"),
+                ("RY", true, "CAD"),
+                ("AZN", true, "GBP"),
+                ("SUZ", false, "USD"),
+                ("LTM", true, "USD"),
+                ("SID", true, "USD"),
+            ],
+            "a market cap MSN states in no currency is withheld, not read as dollars"
+        );
+        let latam = serde_json::to_value(&quotes[0]).unwrap();
+        assert_eq!(latam["currency"], "USD");
+        assert_eq!(latam["market_cap_currency"], "CLP");
+        let apple = serde_json::to_value(&quotes[2]).unwrap();
+        assert!(apple.get("market_cap_currency").is_none(), "{apple}");
+    }
+
+    #[test]
     fn idx_screener_rows_stay_whole_rupiah_without_a_currency_field() {
         let raw: RawScreenerResponse = serde_json::from_str(include_str!(
             "../../../tests/fixtures/msn_screener_id_topperfs.json"
@@ -1233,6 +1281,7 @@ mod tests {
         assert_eq!(row["price"], serde_json::json!(9875));
         assert!(row["price"].is_i64(), "{row}");
         assert!(row.get("currency").is_none(), "{row}");
+        assert!(row.get("market_cap_currency").is_none(), "{row}");
     }
 
     #[test]
@@ -1467,12 +1516,13 @@ mod tests {
         const SENTIMENT: &str = include_str!("../../../tests/fixtures/msn_sentiment_bbca.json");
         const INSIGHTS: &str = include_str!("../../../tests/fixtures/msn_insights_bbca.json");
         const NEWS: &str = include_str!("../../../tests/fixtures/msn_news_bbca.json");
-        const SCREENERS: [&str; 5] = [
+        const SCREENERS: [&str; 6] = [
             include_str!("../../../tests/fixtures/msn_screener_id_topperfs.json"),
             include_str!("../../../tests/fixtures/msn_screener_id_highdividend.json"),
             include_str!("../../../tests/fixtures/msn_screener_id_universe.json"),
             include_str!("../../../tests/fixtures/msn_screener_us_topperfs.json"),
             include_str!("../../../tests/fixtures/msn_screener_sg_topperfs.json"),
+            include_str!("../../../tests/fixtures/msn_screener_us_universe.json"),
         ];
 
         fn mutated<R: DeserializeOwned>(fixture: &str, edits: &[JsonEdit]) -> Option<R> {

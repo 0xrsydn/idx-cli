@@ -120,6 +120,7 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         session_note: None,
         dividend_yield_pct: None,
         currency: stated_currency(Some(meta)).filter(|code| !is_idr(code)),
+        market_cap_currency: None,
     })
 }
 
