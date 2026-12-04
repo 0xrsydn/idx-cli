@@ -5,27 +5,14 @@ description: Remove code comments from idx-cli's Rust sources and ratchet the co
 
 # /delete-comment
 
-idx-cli bans comments in Rust sources: the code has to explain itself, and
-`docs/` holds architecture. `crates/idx-cli/tests/comments.rs` counts the
-comment lines in each file and checks them against
-`crates/idx-cli/tests/comment_baseline.txt`. A file may not go above its
-count, and a lower count must be written back. This skill brings the counts
-down.
-
-Read `docs/CONVENTIONS.md` ("Comments" and "Testing") before you start.
+Read `docs/DESIGN.md` ("Testing") before you start.
 
 ## 1. Pick the scope
 
-- If the user named a scope, use it.
-- Otherwise list the largest counts:
-  `sort -rn crates/idx-cli/tests/comment_baseline.txt | head`.
-  Take one module per run so the diff stays reviewable.
-
-What counts: `//`, `/* */`, `//!` and `///`. The exception is a doc comment
-on an item that derives clap's `Parser`/`Args`/`Subcommand`/`ValueEnum` or
-schemars' `JsonSchema`. Those become `--help` text, the website's CLI
-reference, or MCP tool schemas, so they are data. Leave them alone; editing
-them changes golden output.
+The user's scope, or the largest counts
+(`sort -rn crates/idx-cli/tests/comment_baseline.txt | head`). One module per
+run, so the diff stays reviewable. Leave doc comments on clap and schemars
+items alone: they are `--help` text and MCP schemas.
 
 ## 2. Classify every comment in scope
 
@@ -66,16 +53,16 @@ In tests, a comment above a case list becomes labelled tuples:
 message.
 
 If none of these fits yet, for example because the rule needs a concurrency
-test you can't write in this pass, leave the comment. The ratchet allows it.
-Record it as "kept" in the ledger with what it would need.
+test you can't write in this pass, leave the comment and record it as "kept"
+in the ledger with what it would need.
 
 Do not change behavior. Do not edit golden files or fixtures.
 
 ## 4. File issues for excuses
 
-One issue per hack, with `gh issue create`. Give it the file:line, what the
-hack is, why it is a problem, and what fixing it means. Don't leave a
-`TODO`/`FIXME` in the code; the issue is the record.
+One issue per hack, with `gh issue create`: file:line, what the hack is, why
+it is a problem, and what fixing it means. No `TODO`/`FIXME` in the code; the
+issue is the record.
 
 ## 5. Ratchet and verify
 
@@ -86,12 +73,11 @@ nix flake check -L
 ```
 
 If you touched provider code, also run a few real commands against live
-upstreams (`idx stocks quote BBCA`, `idx stocks news BBCA`, ...) and report
-the outcome, including IDX `403`s.
+upstreams and report the outcome, including IDX `403`s.
 
 ## 6. Report
 
-Give one ledger line per comment: `path:line|Category|action|note`, where
-action is `deleted`, `assert-msg`, `renamed`, `extracted`, `docs`,
-`test-added`, `issue` or `kept`. Add the before and after totals from the
-baseline and the issue links. Put the ledger in the PR description.
+One ledger line per comment: `path:line|Category|action|note`, where action
+is `deleted`, `assert-msg`, `renamed`, `extracted`, `docs`, `test-added`,
+`issue` or `kept`. Add the before and after baseline totals and the issue
+links. Put the ledger in the PR description.

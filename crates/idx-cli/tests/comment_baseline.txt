@@ -8,7 +8,7 @@
 29 crates/idx-cli/src/output/table.rs
 6 crates/idx-cli/src/output/text.rs
 31 crates/idx-cli/tests/cli.rs
-19 crates/idx-cli/tests/golden.rs
+18 crates/idx-cli/tests/golden.rs
 63 crates/idx-core/src/analysis/bandar.rs
 18 crates/idx-core/src/analysis/mod.rs
 1 crates/idx-core/src/analysis/report.rs

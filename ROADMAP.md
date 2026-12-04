@@ -32,11 +32,10 @@ history lives in git.
   and moving to Stockbit's official OAuth 2.1 + PKCE sign-in
   (`stockbit.com/oauth/authorize`, `market:read`) once a client can register
   (`docs/STOCKBIT.md`, "Signing in").
-- Google sign-in in idx's browser window: Google refused it on 2026-10-31,
-  most likely over `--remote-debugging-port`. First confirm by trying Google
-  in a plain window on a throwaway profile; if that works, sign in with no
-  debugging flag and reopen the profile with it, on a blank page, to read the
-  cookie.
+- Google sign-in in idx's browser window: refused on 2026-10-31, most likely
+  over `--remote-debugging-port`.
+- Show the Stockbit public page's best bid/offer sizes (shares, equal to the
+  session API's book on 2026-10-23).
 - Observe Stockbit's `market_hour.status` in the pre-open (08:45-09:00) and
   the closing auction (15:50-16:00) before `--watch` or alerts build on it;
   `open`, `break` and `close` are known, and the bid/offer gate hides the book
@@ -64,25 +63,21 @@ history lives in git.
 
 ## Agent integration
 - JSON Schema export for command output
-- Composite `analyze` command (quote, fundamentals, ownership, sentiment)
+
+## Frontends
+- `idx-api`, an HTTP frontend over idx-core. Decide first whether it is
+  self-hosted only: re-serving MSN, Yahoo or IDX data publicly raises
+  terms-of-use and rate-limit questions a local CLI does not. Map errors to
+  status by class (`INVALIDINPUT` 400, `SYMBOLNOTFOUND` 404, `RATELIMITED` 429,
+  upstream failures 502) with the same `{code, message}` body.
+- Bundling: an `idx mcp` subcommand behind a Cargo feature, or one npm
+  package that installs both binaries.
 
 ## Known limits
-- `stocks broker` and `stocks bandar` show only IPOT's top 10 buyers and
-  sellers, ranked by gross lots, with figures of a million and more rounded
-  to one decimal.
 - `stocks flow --source idx` depends on IDX's Cloudflare passing a
   curl-impersonate profile (only `curl_safari184` in October 2026) and on the
   network; the default IPOT source rounds to one decimal.
-- Stockbit's terms call its data delayed at least 10 minutes and for
-  personal, non-commercial use (on 2026-10-23 the last trade was within a
-  minute of the clock); its CDN refuses some user agents with a 403
-  (`UPSTREAMBLOCKED`). The public page's best bid/offer sizes are not shown
-  yet; they are shares (equal to the session API's book on 2026-10-23).
 - Yahoo can return `429` from datacenter IPs; requests retry with backoff but
   can still fail.
-- `stocks technical` reports the SMA200 trend as unavailable when fewer than
-  200 daily candles are returned.
-- MSN's `low-pe` screen returns no priced stocks (`PARSEERROR`; still so on
-  2026-10-23, upstream; other filters work).
 - MSN history for IDX is price-only (`1mo`, `3mo`, `1y`); Yahoo stays the
   default OHLCV source.

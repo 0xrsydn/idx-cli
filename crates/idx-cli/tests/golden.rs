@@ -1,6 +1,5 @@
 //! Golden output tests: byte-for-byte parity of CLI stdout, stderr, and exit
-//! code for every shipped command (see "Parity and Verification" in
-//! docs/DESIGN.md).
+//! code for every shipped command.
 //!
 //! Cases live in `tests/golden/cases.toml`; expected output in
 //! `tests/golden/<case>.golden`. Regenerate only for an intentional, reviewed
