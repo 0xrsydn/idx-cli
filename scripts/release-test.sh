@@ -86,7 +86,8 @@ EOF
   cat >"$checkout/README.md" <<'EOF'
 Pin it with `--version v0.4.0`.
 EOF
-  cat >"$checkout/docs/NPM_DISTRIBUTION.md" <<'EOF'
+  mkdir -p "$checkout/web/src/content/docs/start"
+  cat >"$checkout/web/src/content/docs/start/install.mdx" <<'EOF'
 Package version `0.4.0` downloads from the `v0.4.0` release.
 EOF
   cp "$repo_root/.github/workflows/release.yml" "$checkout/.github/workflows/release.yml"
@@ -199,7 +200,7 @@ for crate_name in idx-core idx-cli idx-mcp; do
     fail "prepare left ${crate_name} in Cargo.lock"
 done
 grep -qF -- '--version v0.5.0' "$checkout/README.md" || fail "prepare left the README pin"
-diff -u - "$checkout/docs/NPM_DISTRIBUTION.md" <<'EOF' || fail "prepare left a pin in docs/NPM_DISTRIBUTION.md"
+diff -u - "$checkout/web/src/content/docs/start/install.mdx" <<'EOF' || fail "prepare left a pin in the web install page"
 Package version `0.5.0` downloads from the `v0.5.0` release.
 EOF
 grep -q '^## \[0.5.0\] - ' "$checkout/CHANGELOG.md" || fail "prepare did not fold the changelog"

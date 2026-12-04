@@ -10,7 +10,7 @@ on:
       history:
         description: Number of earlier monthly above-1% reports to include for `ownership changes`
         required: false
-        default: "5"
+        default: "2"
 
 permissions:
   contents: write

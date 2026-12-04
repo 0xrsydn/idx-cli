@@ -14,7 +14,7 @@ history lives in git.
 - Multi-period financial statements (today `financials` is single-period)
 - Order book depth without a login: no free source exists (IDX sells delayed
   depth to vendors); `stocks orderbook` needs the user's Stockbit login.
-- Shareholder movement follow-ups (`docs/STOCKBIT.md`): `ownership movements
+- Shareholder movement follow-ups: `ownership movements
   --summary`, a per-symbol score (net value, distinct buyers, share-plan
   flag), then an event study before calling any of it a signal; joining
   holders to ownership entities by name. Corporate-action follow-ups:
@@ -72,6 +72,21 @@ history lives in git.
   upstream failures 502) with the same `{code, message}` body.
 - Bundling: an `idx mcp` subcommand behind a Cargo feature, or one npm
   package that installs both binaries.
+
+## Upstream sources not used yet
+- Stockbit holder composition by period
+  (`/insider/shareholding/composition/companies/{SYM}`) as a source for
+  `ownership changes`.
+- Stockbit market detector as `--source stockbit` for `stocks broker` and
+  `bandar`.
+- Analyst consensus and ratings from Stockbit `/analyst-ratings/{SYM}`.
+- Stockbit trade tape (running trade, trade book), alongside `--watch`.
+- Whether Stockbit `/corpaction/{type}` takes a date range.
+- An IDX news publisher: a scheduled stealth browser writing static JSON (90
+  days of disclosures plus exchange news, hourly on trading days), merged with
+  MSN as `source: idx|msn`. Decide IDX's terms and hosting first. Also test
+  publisher RSS feeds (Kontan, Bisnis, CNBC Indonesia, Katadata).
+- A versioned JSON result envelope that can carry staleness in CLI output.
 
 ## Known limits
 - `stocks flow --source idx` depends on IDX's Cloudflare passing a

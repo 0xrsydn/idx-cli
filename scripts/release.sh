@@ -19,8 +19,6 @@ version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 # Files that pin the latest release for install instructions (vX.Y.Z or `X.Y.Z`).
 doc_pins=(
   "README.md"
-  "docs/INSTALL.md"
-  "docs/NPM_DISTRIBUTION.md"
   "web/src/content/docs/start/install.mdx"
 )
 

@@ -1,8 +1,8 @@
 # Architecture
 
 What each upstream was found to do that the code and fixtures do not show,
-with the date it was seen, and the choices that follow from it. Layout is in
-`AGENTS.md`; the rules the code keeps are its tests.
+with the date it was seen, and the choices that follow from it. The rules the
+code keeps are its tests.
 
 ## MSN
 

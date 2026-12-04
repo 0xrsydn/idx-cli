@@ -1,7 +1,6 @@
 # Design
 
-Decisions the code cannot show by itself. Layout is in `AGENTS.md`; behavior
-is in the tests.
+Decisions the code cannot show by itself; behavior is in the tests.
 
 ## idx-core and its frontends
 

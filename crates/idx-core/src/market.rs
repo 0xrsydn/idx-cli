@@ -342,8 +342,10 @@ pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
 }
 
 pub(crate) fn on_idx_clock(resolved: &str) -> bool {
-    resolved.ends_with(".JK") || crate::api::is_index_symbol(resolved)
+    resolved.ends_with(".JK") || resolved.starts_with(IDX_INDEX_PREFIX)
 }
+
+const IDX_INDEX_PREFIX: &str = "^JK";
 
 fn mark_partial(mut bars: Vec<Ohlc>, interval: &Interval, session: NaiveDate) -> Vec<Ohlc> {
     for bar in &mut bars {
@@ -537,9 +539,20 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_idx_stocks_and_idx_indices_run_on_the_idx_clock() {
+        for symbol in ["BBCA.JK", "^JKSE", "^JKLQ45"] {
+            assert!(on_idx_clock(symbol), "{symbol}");
+        }
+        for symbol in ["^GSPC", "^N225", "D05.SI", "AAPL"] {
+            assert!(!on_idx_clock(symbol), "{symbol}");
+        }
+    }
+
     use super::{
         AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, latest_session,
-        mark_behind_session, rank_screener_quotes, sort_screener_quotes,
+        mark_behind_session, on_idx_clock, rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::{Price, Quote};
     use crate::error::IdxError;
