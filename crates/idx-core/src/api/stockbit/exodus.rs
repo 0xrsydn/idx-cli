@@ -241,9 +241,7 @@ impl Exodus {
             let token = self.store.after_rejection(&token, &refresher)?;
             reply = self.send(path, &token)?;
             if reply.rejected() {
-                return Err(IdxError::AuthError(
-                    "Stockbit rejected the session; run `idx stockbit login` again".to_string(),
-                ));
+                return Err(super::auth::session_rejected());
             }
         }
         classify(reply, subject)
@@ -281,11 +279,7 @@ impl Exodus {
         let reply = read_reply(response)?;
         match reply.status {
             200..=299 => Ok(reply.body),
-            401 | 403 => Err(IdxError::AuthError(
-                "Stockbit rejected the refresh token (expired or revoked); run `idx stockbit \
-                 login` again"
-                    .to_string(),
-            )),
+            401 | 403 => Err(super::auth::refresh_rejected()),
             status => Err(IdxError::Http(format!("stockbit refresh: HTTP {status}"))),
         }
     }

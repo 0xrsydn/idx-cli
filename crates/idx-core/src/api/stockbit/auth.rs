@@ -33,8 +33,29 @@ const LOCK_FILE: &str = "stockbit-session.lock";
 /// the expiry.
 const REFRESH_BUFFER_SECS: i64 = 60 * 60;
 
-pub(crate) const NO_SESSION: &str =
-    "no Stockbit session; run `idx stockbit login` (or set IDX_STOCKBIT_REFRESH_TOKEN)";
+pub const LOGIN_STEP: &str = "run `idx stockbit login`";
+
+pub(crate) fn no_session() -> IdxError {
+    IdxError::AuthError(format!(
+        "no Stockbit session; {LOGIN_STEP} (or set {ENV_REFRESH})"
+    ))
+}
+
+pub(crate) fn session_rejected() -> IdxError {
+    IdxError::AuthError(format!("Stockbit rejected the session; {LOGIN_STEP} again"))
+}
+
+pub(crate) fn refresh_rejected() -> IdxError {
+    IdxError::AuthError(format!(
+        "Stockbit rejected the refresh token (expired or revoked); {LOGIN_STEP} again"
+    ))
+}
+
+fn no_refresh_token() -> IdxError {
+    IdxError::AuthError(format!(
+        "the Stockbit session has no refresh token; {LOGIN_STEP}"
+    ))
+}
 
 /// The persisted token pair. Expiries are read from the tokens themselves.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -83,13 +104,19 @@ impl TokenInfo {
             expires_in_secs: exp.map(|e| e - now),
         }
     }
+
+    fn usable(&self) -> bool {
+        self.present && self.expires_in_secs.is_none_or(|secs| secs > 0)
+    }
 }
 
 /// What `idx stockbit status` and the MCP `stockbit_status` tool report.
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionStatus {
-    /// A refresh or access token is stored or seeded (live or not).
+    /// idx can still use the session: a refresh or access token that has not expired.
     pub logged_in: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub expired: bool,
     pub access: TokenInfo,
     pub refresh: TokenInfo,
     pub session_file: String,
@@ -284,10 +311,14 @@ impl SessionStore {
 
     pub fn status(&self, now: i64) -> SessionStatus {
         let session = self.load();
+        let access = TokenInfo::of(&session.access, now);
+        let refresh = TokenInfo::of(&session.refresh, now);
+        let logged_in = access.usable() || refresh.usable();
         SessionStatus {
-            logged_in: !session.is_empty(),
-            access: TokenInfo::of(&session.access, now),
-            refresh: TokenInfo::of(&session.refresh, now),
+            logged_in,
+            expired: !session.is_empty() && !logged_in,
+            access,
+            refresh,
             session_file: self.path().display().to_string(),
         }
     }
@@ -301,7 +332,7 @@ impl SessionStore {
     ) -> Result<String, IdxError> {
         let current = self.load();
         if current.is_empty() {
-            return Err(IdxError::AuthError(NO_SESSION.to_string()));
+            return Err(no_session());
         }
         if fresh(&current.access, now) {
             return Ok(current.access);
@@ -346,9 +377,7 @@ impl SessionStore {
         refresher: &dyn Fn(&str) -> Result<String, IdxError>,
     ) -> Result<String, IdxError> {
         if session.refresh.is_empty() {
-            return Err(IdxError::AuthError(
-                "the Stockbit session has no refresh token; run `idx stockbit login`".to_string(),
-            ));
+            return Err(no_refresh_token());
         }
         let body = refresher(&session.refresh)?;
         let next = parse_refresh(&body, session)?;
@@ -777,6 +806,53 @@ mod tests {
             store.load()
         );
         assert!(!shown.contains(&token), "{shown}");
+    }
+
+    #[test]
+    fn test_status_logged_in_only_while_a_token_is_unexpired() {
+        let dir = TempDir::new("status-expiry");
+        let live = jwt(NOW + 100, "live");
+        let dead = jwt(NOW - 100, "dead");
+        let cases = [
+            ("", "", false, false),
+            (dead.as_str(), live.as_str(), true, false),
+            (live.as_str(), dead.as_str(), true, false),
+            ("", "not-a-jwt", true, false),
+            (dead.as_str(), "", false, true),
+            ("", dead.as_str(), false, true),
+            (dead.as_str(), dead.as_str(), false, true),
+        ];
+        for (access, refresh, logged_in, expired) in cases {
+            let store = SessionStore::at(
+                dir.0.clone(),
+                Session {
+                    access: access.to_string(),
+                    refresh: refresh.to_string(),
+                },
+            );
+            let status = store.status(NOW);
+            let shown = serde_json::to_value(&status).unwrap();
+            assert_eq!(
+                (status.logged_in, status.expired),
+                (logged_in, expired),
+                "an expired access token with a live refresh token is still a session; \
+                 two dead tokens are not: {shown}"
+            );
+            assert_eq!(shown.get("expired").is_some(), expired, "{shown}");
+        }
+    }
+
+    #[test]
+    fn test_session_errors_name_the_login_step_frontends_rewrite() {
+        for err in [
+            no_session(),
+            session_rejected(),
+            refresh_rejected(),
+            no_refresh_token(),
+        ] {
+            assert_eq!(err.code(), crate::error::ErrorCode::AuthError);
+            assert!(err.to_string().contains(LOGIN_STEP), "{err}");
+        }
     }
 
     mod properties {

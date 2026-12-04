@@ -50,6 +50,7 @@ const CHANGES_TOP_TICKERS: usize = 10;
 const MAX_INTRADAY_POINTS: usize = 400;
 const BOOK_DEPTH: usize = 10;
 const MAX_BOOK_DEPTH: usize = 50;
+const MCP_LOGIN_STEP: &str = "call stockbit_login";
 
 /// Tool calls running at once; the rest wait their turn.
 static CALL_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -258,9 +259,12 @@ the user can open."
         title = "Stockbit session status",
         annotations(read_only_hint = true, open_world_hint = false),
         description = "Whether a Stockbit session is stored (or seeded by \
-IDX_STOCKBIT_REFRESH_TOKEN) and when its tokens expire; never the tokens. Without one, \
-get_orderbook fails and stockbit-provider quotes use Stockbit's delayed public page; the \
-user adds one with stockbit_login, or `idx stockbit login` in a terminal. After \
+IDX_STOCKBIT_REFRESH_TOKEN) and when its tokens expire; never the tokens. `logged_in` is true \
+while idx can still use the session: a refresh or access token that has not expired. A stored \
+session whose tokens have all expired answers `logged_in: false` with `expired: true`. Without \
+a usable session, get_orderbook fails and stockbit-provider quotes use Stockbit's delayed public \
+page, and `next` says to call stockbit_login (or the user runs `idx stockbit login` in a \
+terminal). After \
 stockbit_login, `sign_in.state` says whether that sign-in is waiting, signed_in or failed \
 (with `sign_in.error`). While it waits, `sign_in.warning` is the latest problem it hit, such \
 as Stockbit refusing the session the user signed in with: pass it on, since the user may need \
@@ -874,11 +878,34 @@ fn start_login(method: Option<LoginMethod>) -> Result<Value, IdxError> {
 
 /// The session's state, plus this server's sign-in when one has run.
 fn login_status() -> Result<Value, IdxError> {
-    let mut value = to_json(stockbit::session_status()?)?;
-    if let Some(progress) = signin::progress() {
+    let status = stockbit::session_status()?;
+    let progress = signin::progress();
+    let waiting = progress
+        .as_ref()
+        .is_some_and(|progress| matches!(progress.state, signin::State::Waiting));
+    let next = match (status.logged_in, status.expired, waiting) {
+        (true, _, _) | (false, _, true) => None,
+        (false, true, false) => Some(
+            "The stored Stockbit session has expired. Call stockbit_login and hand the user the \
+             URL it returns; never ask for their password or the cookie.",
+        ),
+        (false, false, false) => Some(
+            "There is no Stockbit session. Call stockbit_login and hand the user the URL it \
+             returns; never ask for their password or the cookie.",
+        ),
+    };
+    let mut value = to_json(status)?;
+    if let Some(progress) = progress {
         value["sign_in"] = to_json(progress)?;
     }
+    if let Some(next) = next {
+        value["next"] = json!(next);
+    }
     Ok(value)
+}
+
+fn for_mcp_clients(message: &str) -> String {
+    message.replace(stockbit::auth::LOGIN_STEP, MCP_LOGIN_STEP)
 }
 
 async fn blocking<T, F>(f: F) -> ToolResult
@@ -898,9 +925,10 @@ where
         let sink = {
             let warnings = warnings.clone();
             runtime::on_warning(move |message| {
+                let message = for_mcp_clients(message);
                 let mut warnings = warnings.borrow_mut();
-                if !warnings.iter().any(|seen| seen == message) {
-                    warnings.push(message.to_string());
+                if !warnings.contains(&message) {
+                    warnings.push(message);
                 }
             })
         };
@@ -1040,7 +1068,7 @@ fn error_body(err: &IdxError) -> Map<String, Value> {
     let mut body = Map::new();
     body.insert("error".into(), json!(true));
     body.insert("code".into(), json!(err.code().to_string()));
-    body.insert("message".into(), json!(err.to_string()));
+    body.insert("message".into(), json!(for_mcp_clients(&err.to_string())));
     body
 }
 

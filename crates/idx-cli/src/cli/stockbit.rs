@@ -90,7 +90,7 @@ pub fn handle(cmd: &StockbitCmd, format: &OutputFormat) -> Result<(), IdxError> 
         }
         StockbitSubcommand::Logout => {
             let (removed, status) = stockbit::logout()?;
-            if status.logged_in {
+            if status.access.present || status.refresh.present {
                 runtime::warn(
                     "IDX_STOCKBIT_REFRESH_TOKEN or IDX_STOCKBIT_ACCESS_TOKEN still provides a session",
                 );
@@ -250,14 +250,18 @@ fn read_paste() -> Result<String, IdxError> {
 }
 
 fn print_status(status: &SessionStatus) {
-    println!(
-        "logged in:     {}",
-        if status.logged_in { "yes" } else { "no" }
-    );
+    let logged_in = match (status.logged_in, status.expired) {
+        (true, _) => "yes",
+        (false, true) => "no (session expired)",
+        (false, false) => "no",
+    };
+    println!("logged in:     {logged_in}");
     println!("access token:  {}", token_line(&status.access));
     println!("refresh token: {}", token_line(&status.refresh));
     println!("session file:  {}", terminal_safe(&status.session_file));
-    if !status.logged_in {
+    if status.expired {
+        println!("The session has expired. Run `idx stockbit login` to sign in again.");
+    } else if !status.logged_in {
         println!("Run `idx stockbit login` to add one.");
     }
 }

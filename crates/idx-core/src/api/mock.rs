@@ -179,12 +179,10 @@ impl MockStockbitProvider {
     /// A session API fixture, or the error a request would meet.
     fn exodus(&self, symbol: &str, name: &str) -> Result<String, IdxError> {
         if !stockbit::has_session() {
-            return Err(IdxError::AuthError(stockbit::auth::NO_SESSION.to_string()));
+            return Err(stockbit::auth::no_session());
         }
         if std::env::var("IDX_MOCK_STOCKBIT_STATUS").as_deref() == Ok("401") {
-            return Err(IdxError::AuthError(
-                "Stockbit rejected the session; run `idx stockbit login` again".to_string(),
-            ));
+            return Err(stockbit::auth::session_rejected());
         }
         if std::env::var("IDX_MOCK_STOCKBIT_STATUS").as_deref() == Ok("403") {
             return Err(stockbit::exodus::blocked());

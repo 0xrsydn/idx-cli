@@ -88,8 +88,7 @@ impl StockbitProvider {
     }
 
     fn require_session(&self) -> Result<&Exodus, IdxError> {
-        self.session()
-            .ok_or_else(|| IdxError::AuthError(auth::NO_SESSION.to_string()))
+        self.session().ok_or_else(auth::no_session)
     }
 
     /// The quote and today's series for a resolved symbol (`BBCA.JK`).

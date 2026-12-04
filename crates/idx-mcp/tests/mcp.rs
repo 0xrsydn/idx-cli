@@ -749,6 +749,88 @@ fn the_order_book_needs_a_session_and_status_never_shows_tokens() {
     }
 }
 
+const TOKEN_EXPIRED_IN_2001: &str =
+    "eyJhbGciOiJub25lIn0.eyJleHAiOiAxMDAwMDAwMDAwLCAibm90ZSI6ICJleHBpcmVkIHRlc3QgdG9rZW4ifQ.c2ln";
+
+#[test]
+fn an_expired_session_is_not_logged_in_and_points_to_stockbit_login() {
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[
+            ("IDX_STOCKBIT_ACCESS_TOKEN", TOKEN_EXPIRED_IN_2001),
+            ("IDX_STOCKBIT_REFRESH_TOKEN", TOKEN_EXPIRED_IN_2001),
+        ],
+    );
+    let status = client.ok("stockbit_status", json!({}));
+    assert_eq!(status["logged_in"], false, "{status}");
+    assert_eq!(status["expired"], true, "{status}");
+    assert!(status["refresh"]["expires_in_secs"].as_i64().unwrap() < 0);
+    let next = status["next"].as_str().expect("next");
+    assert!(
+        next.contains("expired") && next.contains("stockbit_login"),
+        "{next}"
+    );
+
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[
+            ("IDX_STOCKBIT_ACCESS_TOKEN", TOKEN_EXPIRED_IN_2001),
+            TEST_SESSION,
+        ],
+    );
+    let status = client.ok("stockbit_status", json!({}));
+    assert_eq!(
+        status["logged_in"], true,
+        "a live refresh token renews an expired access token: {status}"
+    );
+    assert!(status.get("expired").is_none(), "{status}");
+    assert!(status.get("next").is_none(), "{status}");
+}
+
+#[test]
+fn session_errors_name_the_stockbit_login_tool_not_the_cli() {
+    let mut none = Client::start(&[], false);
+    let status = none.ok("stockbit_status", json!({}));
+    assert!(status.get("expired").is_none(), "{status}");
+    assert!(
+        status["next"].as_str().unwrap().contains("stockbit_login"),
+        "{status}"
+    );
+    let (is_error, missing) = none.call("get_orderbook", json!({"symbol": "BBCA"}));
+
+    let mut refused = Client::start_with_env(
+        &[],
+        false,
+        &[
+            TEST_SESSION,
+            ("IDX_PROVIDER", "stockbit"),
+            ("IDX_MOCK_STOCKBIT_STATUS", "401"),
+        ],
+    );
+    let (refused_is_error, rejected) = refused.call("get_orderbook", json!({"symbol": "BBCA"}));
+    let history = refused.ok(
+        "get_price_history",
+        json!({"symbol": "BBCA", "period": "1mo"}),
+    );
+
+    assert!(is_error && refused_is_error, "{missing} {rejected}");
+    for body in [&missing, &rejected] {
+        assert_eq!(body["code"], "AUTHERROR", "{body}");
+        let message = body["message"].as_str().unwrap();
+        assert!(
+            message.contains("call stockbit_login") && !message.contains("idx stockbit login"),
+            "{message}"
+        );
+    }
+    let warning = history["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.contains("call stockbit_login") && !warning.contains("idx stockbit login"),
+        "{warning}"
+    );
+}
+
 fn plant_cached_book(client: &Client, book: &Value, age: chrono::Duration) {
     let path = client
         ._home

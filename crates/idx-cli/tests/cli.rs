@@ -3158,6 +3158,69 @@ fn movements_keep_the_pages_read_when_a_later_one_fails() {
 /// A test session, signed by nobody, that expires in 2100.
 const FAKE_STOCKBIT_TOKEN: &str = "eyJhbGciOiJub25lIn0.eyJleHAiOiA0MTAyNDQ0ODAwLCAibm90ZSI6ICJ0ZXN0IHRva2VuLCBzaWduZWQgYnkgbm9ib2R5In0.c2ln";
 
+const STOCKBIT_TOKEN_EXPIRED_IN_2001: &str =
+    "eyJhbGciOiJub25lIn0.eyJleHAiOiAxMDAwMDAwMDAwLCAibm90ZSI6ICJleHBpcmVkIHRlc3QgdG9rZW4ifQ.c2ln";
+
+#[test]
+fn stockbit_status_is_logged_out_once_every_token_has_expired() {
+    let root = test_env_dir("stockbit-status-expired");
+    let status = |access: &str, refresh: &str| {
+        run_success_json(
+            bin_with_root(&root)
+                .env("IDX_USE_MOCK_PROVIDER", "1")
+                .env("IDX_STOCKBIT_ACCESS_TOKEN", access)
+                .env("IDX_STOCKBIT_REFRESH_TOKEN", refresh)
+                .args(["-o", "json", "stockbit", "status"]),
+        )
+    };
+
+    let expired = status(
+        STOCKBIT_TOKEN_EXPIRED_IN_2001,
+        STOCKBIT_TOKEN_EXPIRED_IN_2001,
+    );
+    assert_eq!(expired["logged_in"], false, "{expired}");
+    assert_eq!(expired["expired"], true, "{expired}");
+    assert_eq!(expired["refresh"]["present"], true, "{expired}");
+    assert!(expired["refresh"]["expires_in_secs"].as_i64().unwrap() < 0);
+
+    let refreshable = status(STOCKBIT_TOKEN_EXPIRED_IN_2001, FAKE_STOCKBIT_TOKEN);
+    assert_eq!(
+        refreshable["logged_in"], true,
+        "a live refresh token renews an expired access token: {refreshable}"
+    );
+    assert!(refreshable.get("expired").is_none(), "{refreshable}");
+
+    let table = bin_with_root(&root)
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_STOCKBIT_REFRESH_TOKEN", STOCKBIT_TOKEN_EXPIRED_IN_2001)
+        .args(["stockbit", "status"])
+        .output()
+        .expect("run status");
+    assert!(table.status.success());
+    let table = String::from_utf8(table.stdout).unwrap();
+    assert!(
+        table.contains("logged in:     no (session expired)")
+            && table.contains("idx stockbit login"),
+        "{table}"
+    );
+
+    let output = bin_with_root(&root)
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .args(["-o", "json", "--no-cache", "stocks", "orderbook", "BBCA"])
+        .output()
+        .expect("run orderbook");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON error");
+    assert_eq!(error["code"], "AUTHERROR");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("run `idx stockbit login`"),
+        "the CLI names its own login command: {error}"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
 /// An agent on a headless box gets told how to log in, not "nothing pasted".
 #[test]
 fn stockbit_login_with_empty_stdin_says_how_to_log_in() {
