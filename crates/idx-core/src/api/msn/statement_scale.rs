@@ -1,9 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Statement {
-    BalanceSheet,
-    CashFlow,
-    Income,
-}
+use crate::api::types::{StatementKind, StatementUnit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MsnScale {
@@ -26,29 +21,47 @@ impl MsnScale {
     }
 }
 
+type MsnField = (MsnScale, StatementUnit);
+
+fn declared_field(statement: StatementKind, field: &str) -> Option<MsnField> {
+    match statement {
+        StatementKind::BalanceSheet => balance_sheet_field(field),
+        StatementKind::CashFlow => cash_flow_field(field),
+        StatementKind::Income => income_statement_field(field),
+    }
+}
+
 pub(super) fn normalize_statement_value(
-    statement: Statement,
+    statement: StatementKind,
     field: &str,
     value: f64,
 ) -> Option<f64> {
-    let scale = match statement {
-        Statement::BalanceSheet => balance_sheet_field(field),
-        Statement::CashFlow => cash_flow_field(field),
-        Statement::Income => income_statement_field(field),
-    }?;
+    let (scale, _) = declared_field(statement, field)?;
     scale.normalize(value)
 }
 
-fn balance_sheet_field(field: &str) -> Option<MsnScale> {
+impl StatementKind {
+    pub fn unit_of(self, field: &str) -> Option<StatementUnit> {
+        declared_field(self, field)
+            .filter(|(scale, _)| *scale != MsnScale::Mislabeled)
+            .map(|(_, unit)| unit)
+    }
+}
+
+fn balance_sheet_field(field: &str) -> Option<MsnField> {
     Some(match field {
         "accountsReceivableTradeGross"
         | "deferredIncomeTaxCurrentAsset"
         | "inventoriesOther"
         | "provisionForDoubtfulAccounts"
-        | "receivablesOther" => MsnScale::Millions,
-        "fullTimeEmployees"
-        | "numberOfCommonShareholders"
-        | "tangibleBookValuePerShareCommonEq" => MsnScale::MillionfoldInflated,
+        | "receivablesOther" => (MsnScale::Millions, StatementUnit::CurrencyAmount),
+        "tangibleBookValuePerShareCommonEq" => (
+            MsnScale::MillionfoldInflated,
+            StatementUnit::CurrencyPerShare,
+        ),
+        "fullTimeEmployees" | "numberOfCommonShareholders" => {
+            (MsnScale::MillionfoldInflated, StatementUnit::Count)
+        }
         "accountsPayable"
         | "accountsReceivableTradeNet"
         | "accruedExpenses"
@@ -65,7 +78,6 @@ fn balance_sheet_field(field: &str) -> Option<MsnScale> {
         | "commonStockTotal"
         | "currDerivativeLiabHedgingSuppl"
         | "currentPortOfLTDebtCapitalLeases"
-        | "currentRatio"
         | "customerAdvances"
         | "deferredIncomeTax"
         | "deferredIncomeTaxLTLiability"
@@ -91,7 +103,6 @@ fn balance_sheet_field(field: &str) -> Option<MsnScale> {
         | "longTermDebtMaturingInYear5"
         | "longTermDebtMaturingInYear6AndBeyond"
         | "longTermDebtMaturingWithin1Year"
-        | "longTermDebtToEquity"
         | "longTermInvestments"
         | "ltInvestmentAffiliateCompanies"
         | "machineryEquipmentGross"
@@ -126,13 +137,10 @@ fn balance_sheet_field(field: &str) -> Option<MsnScale> {
         | "prepaidExpenses"
         | "propertyPlantEquipmentTotalGross"
         | "propertyPlantEquipmentTotalNet"
-        | "quickRatio"
         | "retainedEarningsAccumulatedDeficit"
-        | "sharesOutstandingCommonStockPrimaryIssue"
         | "shortTermInvestments"
         | "tangibleBookValueCommonEquity"
         | "totalAssets"
-        | "totalCommonSharesOutstanding"
         | "totalCurrentAssets"
         | "totalCurrentAssetsLessInventory"
         | "totalCurrentLiabilities"
@@ -150,13 +158,18 @@ fn balance_sheet_field(field: &str) -> Option<MsnScale> {
         | "totalReceivablesNet"
         | "totalShortTermBorrowings"
         | "translationAdjustment"
-        | "treasurySharesCommonStockPrimaryIssue"
-        | "unrealizedGainLoss" => MsnScale::AsSent,
+        | "unrealizedGainLoss" => (MsnScale::AsSent, StatementUnit::CurrencyAmount),
+        "sharesOutstandingCommonStockPrimaryIssue"
+        | "totalCommonSharesOutstanding"
+        | "treasurySharesCommonStockPrimaryIssue" => (MsnScale::AsSent, StatementUnit::Count),
+        "currentRatio" | "longTermDebtToEquity" | "quickRatio" => {
+            (MsnScale::AsSent, StatementUnit::Ratio)
+        }
         _ => return None,
     })
 }
 
-fn cash_flow_field(field: &str) -> Option<MsnScale> {
+fn cash_flow_field(field: &str) -> Option<MsnField> {
     Some(match field {
         "accountsPayable"
         | "accountsReceivable"
@@ -204,12 +217,12 @@ fn cash_flow_field(field: &str) -> Option<MsnScale> {
         | "shortTermDebtReduction"
         | "totalCashDividendsPaid"
         | "totalDebtIssued"
-        | "totalDebtReduction" => MsnScale::AsSent,
+        | "totalDebtReduction" => (MsnScale::AsSent, StatementUnit::CurrencyAmount),
         _ => return None,
     })
 }
 
-fn income_statement_field(field: &str) -> Option<MsnScale> {
+fn income_statement_field(field: &str) -> Option<MsnField> {
     Some(match field {
         "advertisingExpense"
         | "advertisingExpenseSupplemental"
@@ -247,25 +260,14 @@ fn income_statement_field(field: &str) -> Option<MsnScale> {
         | "researchDevelopmentExpSupplemental"
         | "stockBasedCompensationSupplemental"
         | "taxFees"
-        | "totalInterestExpense" => MsnScale::Millions,
-        "minorityInterest" => MsnScale::Mislabeled,
+        | "totalInterestExpense" => (MsnScale::Millions, StatementUnit::CurrencyAmount),
+        "minorityInterest" => (MsnScale::Mislabeled, StatementUnit::CurrencyPerShare),
         "bankTotalRevenue"
-        | "basicEPSExcludingExtraordinaryItems"
-        | "basicEPSIncludingExtraordinaryItems"
-        | "basicNormalizedEPS"
-        | "basicWeightedAverageShares"
         | "costOfRevenue"
         | "costOfRevenueTotal"
         | "depreciationSupplemental"
-        | "dilutedEPSExcludingExtraOrdItems"
-        | "dilutedEPSIncludingExtraOrdItems"
-        | "dilutedNormalizedEPS"
-        | "dilutedWeightedAverageShares"
-        | "dpsCommonStockPrimaryIssue"
         | "effectOfSpecialItemsOnIncomeTaxes"
-        | "effectiveTaxRate"
         | "financing"
-        | "grossMargin"
         | "grossProfit"
         | "impairmentAssetsHeldForUse"
         | "incomeAvailableToComExclExtraOrd"
@@ -282,11 +284,9 @@ fn income_statement_field(field: &str) -> Option<MsnScale> {
         | "lossesBenefitsAndAdjustmentsTotal"
         | "netIncomeBeforeExtraItems"
         | "netIncomeBeforeTaxes"
-        | "netMargin"
         | "normalizedEBITDA"
         | "normalizedIncAvailToCom"
         | "operatingIncome"
-        | "operatingMargin"
         | "otherNet"
         | "provisionForIncomeTaxes"
         | "researchDevelopment"
@@ -295,7 +295,20 @@ fn income_statement_field(field: &str) -> Option<MsnScale> {
         | "total"
         | "totalOperatingExpense"
         | "totalRevenue"
-        | "unusualExpenseIncome" => MsnScale::AsSent,
+        | "unusualExpenseIncome" => (MsnScale::AsSent, StatementUnit::CurrencyAmount),
+        "basicEPSExcludingExtraordinaryItems"
+        | "basicEPSIncludingExtraordinaryItems"
+        | "basicNormalizedEPS"
+        | "dilutedEPSExcludingExtraOrdItems"
+        | "dilutedEPSIncludingExtraOrdItems"
+        | "dilutedNormalizedEPS"
+        | "dpsCommonStockPrimaryIssue" => (MsnScale::AsSent, StatementUnit::CurrencyPerShare),
+        "basicWeightedAverageShares" | "dilutedWeightedAverageShares" => {
+            (MsnScale::AsSent, StatementUnit::Count)
+        }
+        "effectiveTaxRate" | "grossMargin" | "netMargin" | "operatingMargin" => {
+            (MsnScale::AsSent, StatementUnit::Percent)
+        }
         _ => return None,
     })
 }
@@ -304,8 +317,8 @@ fn income_statement_field(field: &str) -> Option<MsnScale> {
 mod tests {
     use super::super::map::parse_financial_statements;
     use super::super::raw_types::RawFinancialStatement;
-    use super::{Statement, normalize_statement_value};
-    use crate::api::types::{FinancialStatements, StatementSection};
+    use super::normalize_statement_value;
+    use crate::api::types::{FinancialStatements, StatementKind, StatementSection, StatementUnit};
 
     const BBCA_BANK: &str = include_str!("../../../tests/fixtures/msn_financials_bbca.json");
     const TLKM_INDUSTRY: &str = include_str!("../../../tests/fixtures/msn_financials_tlkm.json");
@@ -536,9 +549,9 @@ mod tests {
     #[test]
     fn test_normalize_statement_value_drops_fields_without_a_declared_scale() {
         for statement in [
-            Statement::BalanceSheet,
-            Statement::CashFlow,
-            Statement::Income,
+            StatementKind::BalanceSheet,
+            StatementKind::CashFlow,
+            StatementKind::Income,
         ] {
             assert_eq!(
                 normalize_statement_value(statement, "fiscalYearEndMonth", 3.0),
@@ -547,12 +560,165 @@ mod tests {
             );
         }
         assert_eq!(
-            normalize_statement_value(Statement::Income, "minorityInterest", 116.7848),
+            normalize_statement_value(StatementKind::Income, "minorityInterest", 116.7848),
             None
         );
         assert_eq!(
-            normalize_statement_value(Statement::BalanceSheet, "minorityInterest", 1.0),
+            normalize_statement_value(StatementKind::BalanceSheet, "minorityInterest", 1.0),
             Some(1.0)
         );
+    }
+
+    fn kept_sections(statements: &FinancialStatements) -> Vec<(StatementKind, &StatementSection)> {
+        [
+            (StatementKind::BalanceSheet, &statements.balance_sheet),
+            (StatementKind::CashFlow, &statements.cash_flow),
+            (StatementKind::Income, &statements.income_statement),
+        ]
+        .into_iter()
+        .filter_map(|(kind, section)| Some((kind, section.as_ref()?)))
+        .collect()
+    }
+
+    #[test]
+    fn test_unit_of_covers_every_field_a_statement_keeps() {
+        for (symbol, fixture) in [("BBCA.JK", BBCA_BANK), ("TLKM.JK", TLKM_INDUSTRY)] {
+            let statements = parsed(symbol, fixture);
+            for (kind, section) in kept_sections(&statements) {
+                for field in section.values.keys() {
+                    assert!(
+                        kind.unit_of(field).is_some(),
+                        "{symbol} {kind:?}: {field} survives normalization but has no unit"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_unit_of_classifies_each_kind_of_field() {
+        for (kind, field, unit) in [
+            (
+                StatementKind::Income,
+                "totalRevenue",
+                StatementUnit::CurrencyAmount,
+            ),
+            (
+                StatementKind::Income,
+                "netInterestIncome",
+                StatementUnit::CurrencyAmount,
+            ),
+            (
+                StatementKind::CashFlow,
+                "capitalExpenditures",
+                StatementUnit::CurrencyAmount,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "minorityInterest",
+                StatementUnit::CurrencyAmount,
+            ),
+            (
+                StatementKind::Income,
+                "basicEPSExcludingExtraordinaryItems",
+                StatementUnit::CurrencyPerShare,
+            ),
+            (
+                StatementKind::Income,
+                "dpsCommonStockPrimaryIssue",
+                StatementUnit::CurrencyPerShare,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "tangibleBookValuePerShareCommonEq",
+                StatementUnit::CurrencyPerShare,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "fullTimeEmployees",
+                StatementUnit::Count,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "numberOfCommonShareholders",
+                StatementUnit::Count,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "totalCommonSharesOutstanding",
+                StatementUnit::Count,
+            ),
+            (
+                StatementKind::Income,
+                "dilutedWeightedAverageShares",
+                StatementUnit::Count,
+            ),
+            (StatementKind::Income, "netMargin", StatementUnit::Percent),
+            (
+                StatementKind::Income,
+                "effectiveTaxRate",
+                StatementUnit::Percent,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "currentRatio",
+                StatementUnit::Ratio,
+            ),
+            (
+                StatementKind::BalanceSheet,
+                "longTermDebtToEquity",
+                StatementUnit::Ratio,
+            ),
+        ] {
+            assert_eq!(kind.unit_of(field), Some(unit), "{kind:?} {field}");
+        }
+    }
+
+    #[test]
+    fn test_unit_of_withholds_fields_a_statement_never_keeps() {
+        assert_eq!(
+            StatementKind::Income.unit_of("minorityInterest"),
+            None,
+            "the income statement's minorityInterest is withheld, so it has no unit to render"
+        );
+        for kind in [
+            StatementKind::BalanceSheet,
+            StatementKind::CashFlow,
+            StatementKind::Income,
+        ] {
+            assert_eq!(kind.unit_of("fiscalYearEndMonth"), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn test_unit_of_agrees_with_the_values_msn_sends() {
+        for (symbol, fixture) in [("BBCA.JK", BBCA_BANK), ("TLKM.JK", TLKM_INDUSTRY)] {
+            let statements = parsed(symbol, fixture);
+            for (kind, section) in kept_sections(&statements) {
+                for (field, value) in &section.values {
+                    let unit = kind.unit_of(field).expect("every kept field has a unit");
+                    let plausible = match unit {
+                        StatementUnit::Count => value.fract() == 0.0 && *value >= 0.0,
+                        StatementUnit::Percent => value.abs() <= 100.0,
+                        StatementUnit::Ratio => value.abs() < 100.0,
+                        StatementUnit::CurrencyPerShare => value.abs() < 1_000_000.0,
+                        StatementUnit::CurrencyAmount => true,
+                    };
+                    assert!(
+                        plausible,
+                        "{symbol} {kind:?}: {field} = {value} cannot be a {unit:?}"
+                    );
+                }
+            }
+
+            let income = &statements.income_statement;
+            assert_close(
+                "basicEPSExcludingExtraordinaryItems",
+                value(income, "basicEPSExcludingExtraordinaryItems"),
+                value(income, "incomeAvailableToComExclExtraOrd")
+                    / value(income, "basicWeightedAverageShares"),
+                0.01,
+            );
+        }
     }
 }

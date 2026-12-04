@@ -3,12 +3,12 @@ use super::raw_types::{
     RawEarningsResponse, RawEquity, RawFinancialStatement, RawInsight, RawInsightItem,
     RawLocalizedAttribute, RawNewsFeed, RawScreenerResponse, RawSentiment, RawStatementSection,
 };
-use super::statement_scale::{Statement, normalize_statement_value};
+use super::statement_scale::normalize_statement_value;
 use super::symbols::{normalized_symbol, ticker_from_symbol};
 use crate::api::types::{
     CompanyProfile, EarningsData, EarningsReport, FinancialStatements, Fundamentals, InsightData,
     InstrumentInfo, NewsItem, NewsRelevance, Officer, Ohlc, Quote, SentimentData, SentimentPeriod,
-    StatementSection,
+    StatementKind, StatementSection,
 };
 use crate::api::{round_change, round_price};
 use crate::error::IdxError;
@@ -438,15 +438,15 @@ pub(super) fn parse_financial_statements(
         balance_sheet: item
             .balance_sheets
             .as_ref()
-            .map(|section| parse_statement_section(Statement::BalanceSheet, section)),
+            .map(|section| parse_statement_section(StatementKind::BalanceSheet, section)),
         cash_flow: item
             .cash_flow
             .as_ref()
-            .map(|section| parse_statement_section(Statement::CashFlow, section)),
+            .map(|section| parse_statement_section(StatementKind::CashFlow, section)),
         income_statement: item
             .income_statements
             .as_ref()
-            .map(|section| parse_statement_section(Statement::Income, section)),
+            .map(|section| parse_statement_section(StatementKind::Income, section)),
     })
 }
 
@@ -872,7 +872,7 @@ fn series_volume_at(series: &RawChartSeries, idx: usize) -> u64 {
 }
 
 fn parse_statement_section(
-    statement: Statement,
+    statement: StatementKind,
     section: &RawStatementSection,
 ) -> StatementSection {
     let values = section

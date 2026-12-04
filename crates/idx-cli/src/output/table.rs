@@ -12,7 +12,8 @@ use idx_core::analysis::report::TechnicalReport;
 use idx_core::analysis::signals::Signal;
 use idx_core::api::types::{
     BookLevel, CompanyProfile, EarningsData, EarningsReport, FinancialStatements, InsightData,
-    Intraday, NewsItem, Ohlc, OrderBook, Quote, SentimentData,
+    Intraday, NewsItem, Ohlc, OrderBook, Quote, SentimentData, StatementKind, StatementSection,
+    StatementUnit,
 };
 use idx_core::broker::types::{BrokerBoard, BrokerFlow, BrokerInvestor, BrokerKind, BrokerSummary};
 use idx_core::corporate::types::{ActionKind, CalendarRange, CorporateAction, DateRange};
@@ -1049,38 +1050,41 @@ pub fn print_profile(profile: &CompanyProfile) -> Result<(), IdxError> {
 }
 
 pub fn print_financials(fin: &FinancialStatements) -> Result<(), IdxError> {
-    let print_section = |label: &str, section: &idx_core::api::types::StatementSection| {
+    let print_section = |label: &str, kind: StatementKind, section: &StatementSection| {
         println!(
             "\n── {label} ({}) ──",
             terminal_safe(&format_table_date(&section.end_date))
         );
         let mut t = Table::new();
-        let value_header = format!("VALUE ({})", terminal_safe(&section.currency));
         t.load_preset(UTF8_FULL)
             .set_content_arrangement(ContentArrangement::Dynamic)
-            .set_header(vec!["LINE ITEM", value_header.as_str()]);
+            .set_header(vec!["LINE ITEM", "VALUE", "UNIT"]);
 
-        let mut entries: Vec<(String, &f64)> = section
+        let mut entries: Vec<(String, String, String)> = section
             .values
             .iter()
-            .map(|(key, value)| (humanize_metric_key(key), value))
+            .map(|(key, value)| {
+                let (value, unit) =
+                    format_statement_value(kind.unit_of(key), *value, &section.currency);
+                (humanize_metric_key(key), value, unit)
+            })
             .collect();
-        entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+        entries.sort_by(|(left, ..), (right, ..)| left.cmp(right));
 
-        for (label, value) in entries {
-            t.add_row(vec![cell(label), cell(format_idr(*value as i64))]);
+        for (label, value, unit) in entries {
+            t.add_row(vec![cell(label), cell(value), cell(unit)]);
         }
         println!("{t}");
     };
 
     if let Some(income) = &fin.income_statement {
-        print_section("Income Statement", income);
+        print_section("Income Statement", StatementKind::Income, income);
     }
     if let Some(balance) = &fin.balance_sheet {
-        print_section("Balance Sheet", balance);
+        print_section("Balance Sheet", StatementKind::BalanceSheet, balance);
     }
     if let Some(cf) = &fin.cash_flow {
-        print_section("Cash Flow", cf);
+        print_section("Cash Flow", StatementKind::CashFlow, cf);
     }
 
     if fin.income_statement.is_none() && fin.balance_sheet.is_none() && fin.cash_flow.is_none() {
@@ -1728,15 +1732,55 @@ fn format_rupiah(value: f64) -> String {
 /// Another currency's amount with up to six decimals, since a dollar
 /// dividend can be a fraction of a cent: `0.0012`, `1,250.5`.
 fn format_foreign_amount(value: f64) -> String {
-    let micros = (value.abs() * 1_000_000.0).round() as u64;
-    let (whole, frac) = (micros / 1_000_000, micros % 1_000_000);
-    let sign = if value < 0.0 && micros > 0 { "-" } else { "" };
+    format_decimal(value, 6)
+}
+
+fn format_decimal(value: f64, max_decimals: u32) -> String {
+    let scale = 10_u64.pow(max_decimals);
+    let scaled = (value.abs() * scale as f64).round() as u64;
+    let (whole, frac) = (scaled / scale, scaled % scale);
+    let sign = if value < 0.0 && scaled > 0 { "-" } else { "" };
     let whole = format_u64(whole);
     if frac == 0 {
         return format!("{sign}{whole}");
     }
-    let frac = format!("{frac:06}");
+    let frac = format!("{frac:0width$}", width = max_decimals as usize);
     format!("{sign}{whole}.{}", frac.trim_end_matches('0'))
+}
+
+const PER_SHARE_DECIMALS: u32 = 4;
+const PERCENT_DECIMALS: u32 = 2;
+const RATIO_DECIMALS: u32 = 4;
+const UNCLASSIFIED_DECIMALS: u32 = 4;
+
+fn format_statement_value(
+    unit: Option<StatementUnit>,
+    value: f64,
+    currency: &str,
+) -> (String, String) {
+    let currency = match currency.trim() {
+        "" => "currency",
+        code => code,
+    };
+    match unit {
+        Some(StatementUnit::CurrencyAmount) => {
+            (format_idr(value.round() as i64), currency.to_string())
+        }
+        Some(StatementUnit::CurrencyPerShare) => (
+            format_decimal(value, PER_SHARE_DECIMALS),
+            format!("{currency}/share"),
+        ),
+        Some(StatementUnit::Count) => (format_idr(value.round() as i64), "count".to_string()),
+        Some(StatementUnit::Percent) => (
+            format!("{}%", format_decimal(value, PERCENT_DECIMALS)),
+            "percent".to_string(),
+        ),
+        Some(StatementUnit::Ratio) => (format_decimal(value, RATIO_DECIMALS), "ratio".to_string()),
+        None => (
+            format_decimal(value, UNCLASSIFIED_DECIMALS),
+            "-".to_string(),
+        ),
+    }
 }
 
 /// What an action gives or asks, in one line.
@@ -2056,10 +2100,98 @@ pub fn print_shareholder_movements(
 mod tests {
     use super::{
         format_earnings_period, format_foreign_amount, format_idr, format_rupiah, format_signal,
-        format_table_date, format_u64, humanize_metric_key, stale_quote_notes,
+        format_statement_value, format_table_date, format_u64, humanize_metric_key,
+        stale_quote_notes,
     };
     use idx_core::analysis::signals::Signal;
-    use idx_core::api::types::Quote;
+    use idx_core::api::types::{Quote, StatementUnit};
+
+    fn statement_cell(unit: StatementUnit, value: f64, currency: &str) -> (String, String) {
+        format_statement_value(Some(unit), value, currency)
+    }
+
+    fn owned(value: &str, unit: &str) -> (String, String) {
+        (value.to_string(), unit.to_string())
+    }
+
+    #[test]
+    fn test_format_statement_value_amounts_are_whole_units_of_the_statement_currency() {
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyAmount, 28_081_819_000_000.0, "IDR"),
+            owned("28,081,819,000,000", "IDR")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyAmount, -435_213_000.6, "USD"),
+            owned("-435,213,001", "USD"),
+            "an amount rounds to the nearest whole unit rather than truncating"
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyAmount, 1.0, ""),
+            owned("1", "currency"),
+            "a statement without a currency code still says the row is money"
+        );
+    }
+
+    #[test]
+    fn test_format_statement_value_per_share_values_keep_their_decimals() {
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyPerShare, 119.4873, "IDR"),
+            owned("119.4873", "IDR/share")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyPerShare, 0.0072, "USD"),
+            owned("0.0072", "USD/share"),
+            "a dollar EPS below a cent must not round to 0"
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyPerShare, 2_293.235_6, "IDR"),
+            owned("2,293.2356", "IDR/share")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyPerShare, 35.0, "IDR"),
+            owned("35", "IDR/share")
+        );
+    }
+
+    #[test]
+    fn test_format_statement_value_counts_are_grouped_integers_without_currency() {
+        assert_eq!(
+            statement_cell(StatementUnit::Count, 27_682.0, "IDR"),
+            owned("27,682", "count")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::Count, 122_876_240_600.0, "USD"),
+            owned("122,876,240,600", "count")
+        );
+    }
+
+    #[test]
+    fn test_format_statement_value_percents_and_ratios_are_not_truncated() {
+        assert_eq!(
+            statement_cell(StatementUnit::Percent, 59.7104, "IDR"),
+            owned("59.71%", "percent")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::Percent, -3.5, "IDR"),
+            owned("-3.5%", "percent")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::Ratio, 0.002, "IDR"),
+            owned("0.002", "ratio")
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::Ratio, 3.7424, "USD"),
+            owned("3.7424", "ratio")
+        );
+    }
+
+    #[test]
+    fn test_format_statement_value_unclassified_field_claims_no_unit() {
+        assert_eq!(
+            format_statement_value(None, 12.34567, "IDR"),
+            owned("12.3457", "-")
+        );
+    }
 
     /// Rupiah to the sen; another currency keeps a fraction of a cent.
     #[test]

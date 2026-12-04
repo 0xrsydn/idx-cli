@@ -92,6 +92,15 @@ is withheld rather than guessed, so a field MSN adds later stays out of the
 output until someone classifies it. Statements cache under `financials-v2`, so
 entries written before normalization are never served.
 
+The same table declares each field's `StatementUnit` (currency amount,
+currency per share, count, percent, ratio), exposed as
+`StatementKind::unit_of(field)`. The `stocks financials` table formats each
+row by it, with the unit in its own column: amounts as whole units of the
+section's `currency`, per-share values and ratios to four decimals, counts as
+grouped integers, percents with `%`. JSON and MCP carry `values` alone; the
+unit is a property of the field name, not of the response, so it is not
+repeated there.
+
 ### Hybrid History Strategy
 When `history_provider = auto` (default):
 1. Use Yahoo for history because it provides full OHLCV candles.

@@ -239,6 +239,22 @@ pub struct StatementSection {
     pub end_date: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementKind {
+    BalanceSheet,
+    CashFlow,
+    Income,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementUnit {
+    CurrencyAmount,
+    CurrencyPerShare,
+    Count,
+    Percent,
+    Ratio,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EarningsReport {
     #[serde(default)]
