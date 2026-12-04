@@ -157,7 +157,7 @@ fn run_error_json(cmd: &mut Command, code: &str) {
     run_error_json_for(cmd, code, "");
 }
 
-fn run_error_json_for(cmd: &mut Command, code: &str, case: &str) {
+fn run_error_json_for(cmd: &mut Command, code: &str, case: &str) -> Value {
     let output = cmd.output().expect("run failing command");
     assert!(
         !output.status.success(),
@@ -170,6 +170,7 @@ fn run_error_json_for(cmd: &mut Command, code: &str, case: &str) {
     let error: Value = serde_json::from_slice(&output.stderr).expect("stderr contains JSON error");
     assert_eq!(error["error"], true, "{case}");
     assert_eq!(error["code"], code, "{case}");
+    error
 }
 
 fn spawn_single_response_server(content_type: &str, body: impl Into<Vec<u8>>) -> String {
@@ -3244,6 +3245,58 @@ fn movements_keep_the_pages_read_when_a_later_one_fails() {
         run(Some("2")),
         full,
         "the pages are cached as one answer, so a failing page 2 changes nothing"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn test_stockbit_login_takes_a_copied_curl_and_stores_only_the_two_tokens() {
+    let root = test_env_dir("stockbit-login-curl");
+    let session = root.join("config/idx/stockbit-session.json");
+    let curl = format!(
+        "curl 'https://exodus.api.stockbit.com/auth/v1/session' \\\n  \
+         -H 'accept: application/json' \\\n  \
+         -b '_ga=GA1.1.visitor; player-id=device-secret; \
+         sb_social_access_token={STOCKBIT_TOKEN_EXPIRED_IN_2001}; \
+         sb_social_refresh_token={FAKE_STOCKBIT_TOKEN}; isLoggedIn=true' \\\n  \
+         -H 'origin: https://stockbit.com'\n"
+    );
+    let status = run_success_json(
+        bin_with_root(&root)
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "stockbit", "login"])
+            .write_stdin(curl),
+    );
+    assert_eq!(status["logged_in"], true);
+    let stored: Value =
+        serde_json::from_str(&fs::read_to_string(&session).expect("session file")).unwrap();
+    assert_eq!(
+        stored,
+        serde_json::json!({
+            "access": STOCKBIT_TOKEN_EXPIRED_IN_2001,
+            "refresh": FAKE_STOCKBIT_TOKEN,
+        }),
+        "only the two tokens are stored, never the other cookies"
+    );
+
+    let cookie_only_store = "%7B%22state%22%3A%7B%22user%22%3A%7B%22id%22%3A1%2C%22username%22%3A%22someone%22%7D%7D%2C%22version%22%3A0%7D";
+    let err = run_error_json_for(
+        bin_with_root(&root)
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "stockbit", "login"])
+            .write_stdin(cookie_only_store),
+        "INVALIDINPUT",
+        "a cookie-only account's credentialStorage holds no tokens",
+    );
+    let message = err["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("exodus.api.stockbit.com") && !message.contains("someone"),
+        "{message}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&fs::read_to_string(&session).unwrap()).unwrap(),
+        stored,
+        "a refused paste leaves the stored session"
     );
     let _ = fs::remove_dir_all(root);
 }

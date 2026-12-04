@@ -34,6 +34,108 @@ one GET at a time at least 1 s apart. Nothing here ships yet unless marked.
 7. **Terms**: Stockbit's data is for personal, non-commercial use; the user
    docs (`web/src/content/docs/cli/stockbit.md`) say so for every feature.
 
+## Signing in: where the session lives (shipped)
+
+Read from Stockbit's web bundle (v3.58.0, 2026-12-04) and a real account's
+cookies; the token cookie names are reported, not yet seen by idx.
+
+Stockbit's web app keeps the user's session one of two ways, picked per
+browser by a Flipt flag (`web-v-social-auth-mode`, and
+`web-v-securities-auth-mode` for Sekuritas; variants `header`, `cookie-host`,
+`cookie-only`; cached in localStorage `sb_auth_flags`). A browser that has
+never signed in already gets `cookie-only`, so every sign-in method lands in
+it.
+
+| Mode | `credentialStorage` (stockbit.com, script-written) | Tokens |
+| --- | --- | --- |
+| `header` (older) | `{"state":{"access":{token,expired_at},"refresh":{...},"user":{...}},"version":0}` | in that cookie; the app sends `Authorization: Bearer` to `exodus.stockbit.com` |
+| `cookie-only` | `{"state":{"user":{id,username,country,watchlist_id,privilege:{code}}},"version":0}`, about 195 bytes | HttpOnly cookies the API host `https://exodus.api.stockbit.com` sets on `.api.stockbit.com`: `sb_social_access_token` (JWT, about 24 h) and `sb_social_refresh_token` (JWT, about 7 days) |
+
+In cookie-only mode a page script sees only `credentialStorage` (no tokens)
+and the flag `sb_is_social_logged_in=y`; `isLoggedIn=true` and `player-id`
+are HttpOnly on `.stockbit.com`. The app asks
+`GET https://exodus.api.stockbit.com/auth/v1/session` (credentialed; answers
+`data.access_token`, or 401 JSON signed out), refreshes with
+`POST https://exodus.api.stockbit.com/login/refresh` (cookies, no
+`Authorization`; answers `data.access` / `data.refresh` and rotates the
+cookies), and logs out with `POST .../logout` (cookies), which most likely
+revokes the session server-side. CORS allows those credentialed calls only
+from `https://stockbit.com`, so no other page can make them.
+
+**The names are in one place.** `api/stockbit/paste.rs` holds
+`ACCESS_COOKIE`, `REFRESH_COOKIE`, `STORE_COOKIE`, `SIGNED_IN_FLAG_COOKIE` and
+`API_HOST`; the browser capture, the paste parser and the sign-in page (its
+bookmarklet and steps are filled from them) all read those constants. The CLI
+help, the `COPY_STEPS` hint in `cli/stockbit.rs` and the user docs spell the
+names out and change with them. Matching is by exact name first. When neither
+exact name is present, idx accepts one renamed pair: exactly one JWT-valued
+cookie whose name ends in `refresh_token` (with the `access_token` cookie of
+the same prefix, if any). Two such prefixes (say a Sekuritas pair beside a
+renamed social pair) are ambiguous and match nothing, so idx never stores the
+securities tokens as the social session; a name that only contains the token
+name (`sb_social_refresh_token_old`, `x_sb_social_refresh_token` beside the
+real one) never wins over the exact name.
+
+How each way in finds the session, in both modes:
+
+- **Browser window** (`browser.rs`): `Storage.getCookies` returns every
+  cookie in idx's own profile, HttpOnly ones included. idx takes, in order:
+  the token cookies that are HttpOnly on the API host (`api.stockbit.com` or a
+  subdomain), then token cookies anywhere else on stockbit.com, then tokens in
+  `credentialStorage` (header mode). `verify` checks the pair with one
+  request; on success idx closes every Stockbit tab (so the app cannot refresh
+  or rewrite them) and deletes exactly the cookies it captured, by the name,
+  domain and path the browser reported, then reads the cookies again to
+  confirm they are gone. Device and flag cookies stay, so the next sign-in
+  needs no one-time code, and a later run never picks up a refresh token idx
+  has since rotated. The wait still ends only on a session `verify` accepts.
+- **Pasted** (`paste::parse_paste`: the page's box, the terminal, stdin):
+  `credentialStorage` JSON (raw or percent-encoded); a bare refresh JWT (the
+  `sb_social_refresh_token` cookie's value), with or without `Bearer`; a
+  `Cookie:` header line or `name=value; ...` list; a DevTools "Copy as cURL"
+  command in bash (`-H 'cookie: ...'`, `-b '...'`, `--cookie`, `$'...'`) or
+  cmd (`^"...^"` caret escapes) form; and "Copy as PowerShell"
+  (`System.Net.Cookie("name", "value", ...)` or a `"Cookie"="..."` header).
+  Only the two tokens are kept; every other cookie is dropped in the parser
+  and never logged or stored. An error names what was expected and never
+  echoes the paste: a cookie-only `credentialStorage` says the session is in
+  cookies on the API host. The terminal joins the lines of one paste (a burst,
+  or lines ending in `\`, `^` or a backtick).
+- **Sign-in page** (`loopback.rs`): the bookmarklet runs on stockbit.com and
+  cannot read HttpOnly cookies. With tokens in `credentialStorage` it sends
+  them in the fragment as before; for a signed-in cookie-only account (a
+  `user` in the store, or the flag cookie) it opens the page with
+  `#cookie-only`, which carries nothing, and the page shows the DevTools
+  steps: Network, a request to `exodus.api.stockbit.com`, Copy as cURL (or
+  that request's Cookies tab, the `sb_social_refresh_token` value). The page
+  keeps its same-origin POST check and never sends a session in a query.
+
+**One owner per session.** idx uses the tokens as before: the access token as
+`Authorization: Bearer` on `exodus.stockbit.com`, the refresh token spent on
+`POST https://exodus.stockbit.com/login/refresh` (bearer refresh), which
+rotates both. That the cookie-only JWTs work there is expected (they are the
+same kind of token) and unverified until a signed-in test. Because a refresh
+retires the presented token, the browser that held the copied session loses
+it at idx's first refresh, and logging out there likely revokes idx's
+session too. The page and the docs therefore say: sign in from a separate
+browser profile or a private window, and close it without logging out. In
+idx's own browser profile this is moot, since idx deletes the captured
+cookies.
+
+**Refusal or block.** A token is refused only by a 401 or a 403 with a JSON
+body, on data requests and on the refresh alike; an HTML 403 is CloudFront,
+`UPSTREAMBLOCKED`, which neither spends nor drops the stored refresh token
+(`exodus::refresh_outcome`). Before 2026-12-04 a refresh answered with an HTML
+403 read as `AUTHERROR` ("rejected the refresh token").
+
+**The long-term replacement.** Stockbit is rolling out an official "Stockbit
+MCP" sign-in: OAuth 2.1 with PKCE at `https://stockbit.com/oauth/authorize`,
+scopes `market:read`, `portfolio:read` and `trade:write`, for Sekuritas
+accounts. It needs a registered client, which idx does not have, so it is not
+usable yet; once Stockbit opens client registration (or a public client for
+local tools), idx should move to it and drop cookie capture. idx would ask
+for `market:read` only.
+
 ## Endpoint inventory
 
 All on `https://exodus.stockbit.com`, bearer access token, HTTP 200 on
@@ -291,6 +393,12 @@ Yahoo prices, forward 5/20/60-session returns against IHSG).
 4. Event study for the movement score; P2 by demand.
 
 ## Open questions
+
+- Cookie-only sessions, live: the token cookies' exact names, domain and
+  lifetimes; whether the access JWT is accepted as a bearer on
+  `exodus.stockbit.com`; and whether `POST exodus.stockbit.com/login/refresh`
+  rotates the cookie-only refresh JWT (else idx refreshes through
+  `exodus.api.stockbit.com/login/refresh` with the cookie).
 
 - The `regular` state in session 1 (assumed `STATE_NAME_SESSION_1`) and the
   pre-open (08:45-09:00); the closing auction is `STATE_NAME_PRE_CLOSING`.

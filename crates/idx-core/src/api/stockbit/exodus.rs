@@ -278,12 +278,17 @@ impl Exodus {
             .header("Authorization", format!("Bearer {refresh}"))
             .send("{}")
             .map_err(|e| IdxError::Http(format!("stockbit refresh: {e}")))?;
-        let reply = read_reply(response)?;
-        match reply.status {
-            200..=299 => Ok(reply.body),
-            401 | 403 => Err(super::auth::refresh_rejected()),
-            status => Err(IdxError::Http(format!("stockbit refresh: HTTP {status}"))),
-        }
+        refresh_outcome(read_reply(response)?)
+    }
+}
+
+fn refresh_outcome(reply: Reply) -> Result<String, IdxError> {
+    match reply.status {
+        200..=299 => Ok(reply.body),
+        _ if reply.rejected() => Err(super::auth::refresh_rejected()),
+        403 => Err(blocked()),
+        429 => Err(IdxError::RateLimited),
+        status => Err(IdxError::Http(format!("stockbit refresh: HTTP {status}"))),
     }
 }
 
@@ -750,6 +755,82 @@ mod tests {
             classify(reply(429, ""), "x"),
             Err(IdxError::RateLimited)
         ));
+    }
+
+    #[test]
+    fn test_refresh_outcome_spends_nothing_on_a_cdn_block() {
+        let reply = |status, body: &str| Reply {
+            status,
+            body: body.to_string(),
+        };
+        for refused in [
+            reply(401, &fixture("unauthorized.json")),
+            reply(403, &fixture("unauthorized.json")),
+        ] {
+            assert!(
+                matches!(refresh_outcome(refused), Err(IdxError::AuthError(_))),
+                "a 401 or a JSON 403 is Stockbit refusing the refresh token"
+            );
+        }
+        let blocked = refresh_outcome(reply(403, "<HTML>Request blocked.</HTML>"));
+        assert!(
+            matches!(blocked, Err(IdxError::UpstreamBlocked(_))),
+            "an HTML 403 is CloudFront, not a verdict on the token: {blocked:?}"
+        );
+        assert!(matches!(
+            refresh_outcome(reply(429, "")),
+            Err(IdxError::RateLimited)
+        ));
+        assert!(matches!(
+            refresh_outcome(reply(502, "")),
+            Err(IdxError::Http(_))
+        ));
+        assert_eq!(refresh_outcome(reply(200, "{}")).unwrap(), "{}");
+    }
+
+    #[test]
+    fn test_a_blocked_refresh_keeps_the_stored_session() {
+        use super::super::auth::Session;
+        use base64::Engine;
+        let dir = std::env::temp_dir().join(format!(
+            "idx-exodus-blocked-refresh-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        let enc = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+        let jwt = |exp: i64| {
+            format!(
+                "{}.{}.{}",
+                enc("{}"),
+                enc(&format!(r#"{{"exp":{exp}}}"#)),
+                enc("s")
+            )
+        };
+        let now = chrono::Utc::now().timestamp();
+        let session = Session {
+            access: jwt(now - 60),
+            refresh: jwt(now + 86_400),
+        };
+        let store = SessionStore::at(dir.clone(), Session::default());
+        store.save(&session).unwrap();
+        let blocked = |_: &str| {
+            refresh_outcome(Reply {
+                status: 403,
+                body: "<HTML>Request blocked.</HTML>".to_string(),
+            })
+        };
+        let err = store.access(&blocked, now).unwrap_err();
+        assert!(matches!(err, IdxError::UpstreamBlocked(_)), "{err}");
+        let err = store
+            .after_rejection(&session.access, &blocked)
+            .unwrap_err();
+        assert!(matches!(err, IdxError::UpstreamBlocked(_)), "{err}");
+        assert_eq!(
+            store.load(),
+            session,
+            "the refresh token is neither spent nor dropped"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

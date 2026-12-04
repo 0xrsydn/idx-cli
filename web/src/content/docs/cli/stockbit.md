@@ -88,9 +88,11 @@ idx stockbit logout
 **Logging in.** `idx stockbit login` opens Chrome (or Chromium, Edge, Brave,
 Helium) on Stockbit's own sign-in page, in a browser profile only idx uses. Sign in
 there as usual, including any one-time code: idx reads the
-session cookie over the DevTools protocol, checks it with one request, and
-closes the window. Your password never reaches idx. The profile sits beside
-`config.toml`; idx takes the session cookie out of it once the session is
+session cookies over the DevTools protocol, checks them with one request, and
+closes the window. That works whichever way your account keeps its session,
+including the HttpOnly cookies most accounts now use, which no web page can
+read. Your password never reaches idx. The profile sits beside
+`config.toml`; idx takes the session cookies out of it once the session is
 stored, so the profile keeps only Stockbit's device cookies. The profile
 stays with the browser that made it: idx opens the same one next time, unless
 `IDX_STOCKBIT_BROWSER` names another. Choose your browser that way on the
@@ -99,8 +101,8 @@ first sign-in if you have several.
 Use your Stockbit password in that window. Google can refuse to sign in there
 with "This browser or app may not be secure", most likely because idx starts
 the browser with remote debugging on. If you only sign in with Google, use the
-local page below: sign in from a private window, paste the cookie, then close
-that window.
+local page below: sign in from a private window, copy the session as the page
+shows, then close that window without logging out.
 
 Run `login` again while the session is still good and there is nothing to
 do: idx checks it with one request and exits without opening a browser. The
@@ -116,15 +118,37 @@ Over SSH, on a machine with no display, without such a browser, or with
 `--no-browser`, idx serves a small page on your own machine (127.0.0.1, port
 7878 when it is free) instead; it waits 15 minutes. With
 stockbit.com open and logged in, click the page's **Send my Stockbit
-session** bookmarklet: it reads Stockbit's `credentialStorage` cookie in your
-browser and hands it to the page, which checks it with one request and says
-"Connected". If bookmarklets are blocked, click **Paste from clipboard**
-after copying the cookie, or paste it into the box. While the page waits, the
-terminal takes the same value: paste the cookie there and press Enter.
-`--port` picks another port. Piping the value in still works
-(`pbpaste | idx stockbit login`), as does a refresh token on its own. On a
-server, set `IDX_STOCKBIT_REFRESH_TOKEN`. Set `IDX_STOCKBIT_BROWSER` to use a
-browser idx does not find on its own.
+session** bookmarklet. On an account that keeps its session in
+`credentialStorage`, the bookmarklet hands it to the page, which checks it
+with one request and says "Connected". Most accounts now keep it in HttpOnly
+cookies the bookmarklet cannot read; it then brings you back to the page,
+which asks you to copy the session by hand:
+
+1. On stockbit.com, signed in, open DevTools (<kbd>F12</kbd>) and go to
+   **Network**. Reload if the list is empty.
+2. Type `exodus.api` in the filter and right-click any request to
+   `exodus.api.stockbit.com`.
+3. **Copy**, then **Copy as cURL** (bash or cmd) or **Copy as PowerShell**,
+   and paste it into the page's box (or **Paste from clipboard**). Or open
+   that request's **Cookies** tab and copy the value of
+   `sb_social_refresh_token`.
+
+Older accounts: **Application**, **Cookies**, `https://stockbit.com`, the
+value of `credentialStorage`. Whatever you paste, idx keeps only the two
+session tokens and discards every other cookie; nothing else is logged or
+stored.
+
+**Use a separate window, and do not log out.** Stockbit replaces the refresh
+token each time it is used, so the browser you copied from loses the session
+the first time idx refreshes it, and logging out there would most likely end
+idx's session too. Sign in from a separate browser profile or a private
+window, and once idx says "Connected", close that window without logging out.
+
+While the page waits, the terminal takes the same value: paste it there and
+press Enter (a multi-line cURL is fine). `--port` picks another port. Piping
+the value in still works (`pbpaste | idx stockbit login`), as does the refresh
+token on its own. On a server, set `IDX_STOCKBIT_REFRESH_TOKEN`. Set
+`IDX_STOCKBIT_BROWSER` to use a browser idx does not find on its own.
 
 The session lands in `~/.config/idx/stockbit-session.json`, readable only by
 you. On macOS without `XDG_CONFIG_HOME` that is
@@ -132,6 +156,13 @@ you. On macOS without `XDG_CONFIG_HOME` that is
 one, so the CLI and an MCP client started from the Dock share it. Tokens never appear in output, logs or errors. The page takes only the
 session value, keeps it in memory, and closes when it is done (or after 15
 minutes). A session Stockbit refuses leaves a previously stored one in place.
+If Stockbit's CDN blocks the check (`UPSTREAMBLOCKED`), nothing is spent: try
+again later or from another network.
+
+Stockbit is rolling out an official sign-in for tools like idx ("Stockbit
+MCP", OAuth with your Sekuritas account). It needs a client Stockbit
+registers, so idx cannot use it yet; once it can, signing in will no longer
+involve cookies at all.
 
 ## Remote and headless
 
@@ -180,20 +211,22 @@ token; and it refuses a session sent from another website. Whoever has the
 full link while it waits can connect a Stockbit account to idx, their own
 included, so treat the link like a one-time code and keep the address inside
 your tailnet or behind an access check. You still need a browser signed in
-to stockbit.com that can run the bookmarklet or copy the cookie, which in
-practice means a laptop or desktop.
+to stockbit.com with DevTools, to run the bookmarklet or copy the session,
+which in practice means a laptop or desktop.
 
 ### Without publishing anything
 
 **Paste it in the terminal.** Run `idx stockbit login` on the server. It prints
-the page's URL and then waits; copy the `credentialStorage` value on the
-machine with the browser (DevTools, Application, Cookies), paste it in that
+the page's URL and then waits; on the machine with the browser, copy a request
+to `exodus.api.stockbit.com` as cURL (see the steps above), paste it in that
 terminal and press Enter. No tunnel, and it works in any remote terminal, SSH
-or not. The value shows in the terminal as you paste it.
+or not. The value shows in the terminal as you paste it; a very long single
+line can be cut by the terminal, in which case pipe it or paste only the
+`sb_social_refresh_token` value.
 
-**Pipe the cookie over SSH.** No tunnel, one command. Copy the
-`credentialStorage` value on the machine with the browser (DevTools,
-Application, Cookies), then:
+**Pipe the session over SSH.** No tunnel, one command. Copy the request as
+cURL (or the `sb_social_refresh_token` value) on the machine with the
+browser, then:
 
 ```bash
 pbpaste | ssh <host> "idx stockbit login"
@@ -210,7 +243,8 @@ idx stockbit login                    # on the server: over SSH, it serves the p
 ssh -L 7878:127.0.0.1:7878 <host>     # where the browser is, keep it open
 ```
 
-Then open the printed URL there and click the bookmarklet. Over SSH or on a
+Then open the printed URL there and click the bookmarklet (or paste the
+copied session into it). Over SSH or on a
 machine with no display, idx skips the browser and prints the forward itself.
 
 **Seed a token.** For anything unattended, keep the refresh token in a secret

@@ -11,22 +11,12 @@
 //!    writes the port it picked and the WebSocket path to
 //!    `<profile>/DevToolsActivePort`.
 //! 2. Connect to that endpoint over WebSocket and ask for the cookies.
-//! 3. Keep asking until the `credentialStorage` cookie holds tokens `verify`
-//!    accepts, take it out of the profile, then close the browser.
+//! 3. Keep asking until the session cookies hold tokens `verify` accepts,
+//!    take them out of the profile, then close the browser.
 //!
-//! What Stockbit's web app does with that cookie (read from its own bundle,
-//! 2026-10-29): it is the app's persisted credential store, written by
-//! script, host-only on `stockbit.com`, for 30 days, as percent-encoded
-//! `{"state":{"access","refresh","user"},"version":0}`. Every way in (password,
-//! Google or Apple, a new device's one-time code, account recovery) and the
-//! app's own `POST /login/refresh` end in that one store, so the cookie is
-//! the single place a finished sign-in shows up. A signed-out page writes the
-//! store too, without tokens, which is why a cookie counts only once
-//! `auth::session_from_paste` finds tokens in it.
-//!
-//! The password, the one-time code and any reCAPTCHA stay in the browser and
-//! on Stockbit's page: idx never sees them. The cookie travels in memory only,
-//! and only as far as `verify`, which stores the two tokens.
+//! Where Stockbit keeps the session depends on the account's auth mode; see
+//! "Signing in" in `docs/STOCKBIT.md`. The password, the one-time code and
+//! any reCAPTCHA stay in the browser: idx never sees them.
 //!
 //! A dedicated profile is required by the browser (Chrome 136 and later refuse
 //! remote debugging on the default profile) and wanted anyway: idx's session
@@ -42,10 +32,10 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde_json::{Value, json};
 
+use super::auth::Session;
+use super::paste::{STORE_COOKIE, pick_tokens, session_from_store};
 use crate::error::IdxError;
 
-/// The cookie Stockbit keeps its session in.
-const COOKIE: &str = "credentialStorage";
 /// The page the browser opens, which is Stockbit's own sign-in.
 const SIGN_IN_URL: &str = "https://stockbit.com/login";
 /// Profile directory idx keeps its own browser session in, beside
@@ -205,7 +195,7 @@ impl Window {
         mut self,
         timeout: Duration,
         cancel: &AtomicBool,
-        verify: &dyn Fn(&str) -> Result<(), IdxError>,
+        verify: &dyn Fn(&Session) -> Result<(), IdxError>,
     ) -> Result<(), IdxError> {
         let launched = &self.launched;
         let result = wait_for_session(&mut self.devtools, timeout, verify, &|| {
@@ -229,11 +219,11 @@ fn connect(profile: &Path, alive: &dyn Fn() -> bool) -> Result<DevTools, IdxErro
 fn wait_for_session(
     devtools: &mut DevTools,
     timeout: Duration,
-    verify: &dyn Fn(&str) -> Result<(), IdxError>,
+    verify: &dyn Fn(&Session) -> Result<(), IdxError>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(), IdxError> {
     let deadline = Instant::now() + timeout;
-    let mut rejected: Option<String> = None;
+    let mut rejected: Option<Session> = None;
     // Why Stockbit refused that cookie, so the error that ends the wait says
     // so: a polling frontend never saw the warning.
     let mut refusal: Option<String> = None;
@@ -244,17 +234,17 @@ fn wait_for_session(
     let mut saw_window = false;
     let mut misses = 0;
     loop {
-        match devtools.session_cookie() {
-            Ok(Some(cookie))
-                if rejected.as_deref() != Some(cookie.value.as_str())
+        match devtools.capture() {
+            Ok(Some(capture))
+                if rejected.as_ref() != Some(&capture.session)
                     && retry_at.is_none_or(|at| Instant::now() >= at) =>
             {
-                match verify(&cookie.value) {
+                match verify(&capture.session) {
                     Ok(()) => {
-                        if let Err(err) = devtools.forget_session(&cookie) {
+                        if let Err(err) = devtools.forget(&capture) {
                             crate::runtime::warn(format!(
-                                "could not remove the session cookie from idx's browser \
-                                 profile ({err}); deleting that profile folder removes it"
+                                "could not remove the session cookies from idx's browser \
+                                 profile ({err}); deleting that profile folder removes them"
                             ));
                         }
                         devtools.close();
@@ -279,7 +269,7 @@ fn wait_for_session(
                              again in that window"
                         ));
                         refusal = Some(err.to_string());
-                        rejected = Some(cookie.value);
+                        rejected = Some(capture.session);
                         retry_at = None;
                     }
                 }
@@ -493,30 +483,87 @@ fn parse_endpoint(raw: &str) -> Option<(u16, String)> {
     (port != 0 && path.starts_with('/')).then(|| (port, path.to_string()))
 }
 
-/// Stockbit's session cookie as the browser holds it: the value, and the
-/// domain and path that name it for deletion.
-struct SessionCookie {
-    value: String,
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CookieId {
+    name: String,
     domain: String,
     path: String,
 }
 
-/// The session cookie among DevTools' cookies, if the browser has one with
-/// tokens in it; the store a signed-out page writes does not count.
-fn session_cookie(cookies: &Value) -> Option<SessionCookie> {
-    cookies
+#[derive(Debug, Clone, PartialEq)]
+struct Capture {
+    session: Session,
+    cookies: Vec<CookieId>,
+}
+
+struct BrowserCookie {
+    id: CookieId,
+    value: String,
+    http_only: bool,
+}
+
+impl BrowserCookie {
+    fn from_devtools(cookie: &Value) -> Option<Self> {
+        Some(Self {
+            id: CookieId {
+                name: cookie["name"].as_str()?.to_string(),
+                domain: cookie["domain"].as_str()?.to_string(),
+                path: cookie["path"].as_str().unwrap_or("/").to_string(),
+            },
+            value: cookie["value"].as_str().unwrap_or_default().to_string(),
+            http_only: cookie["httpOnly"].as_bool().unwrap_or(false),
+        })
+    }
+
+    fn set_by_the_api_server(&self) -> bool {
+        self.http_only && is_api_host(&self.id.domain)
+    }
+}
+
+fn capture(cookies: &Value) -> Option<Capture> {
+    let stockbit: Vec<BrowserCookie> = cookies
         .as_array()?
         .iter()
-        .filter(|cookie| cookie["name"] == COOKIE)
-        .filter_map(|cookie| {
-            let domain = cookie["domain"].as_str()?;
-            is_stockbit(domain).then(|| SessionCookie {
-                value: cookie["value"].as_str().unwrap_or_default().to_string(),
-                domain: domain.to_string(),
-                path: cookie["path"].as_str().unwrap_or("/").to_string(),
+        .filter_map(BrowserCookie::from_devtools)
+        .filter(|cookie| is_stockbit(&cookie.id.domain))
+        .collect();
+    let (preferred, others): (Vec<&BrowserCookie>, Vec<&BrowserCookie>) = stockbit
+        .iter()
+        .partition(|cookie| cookie.set_by_the_api_server());
+    for tier in [preferred, others] {
+        let pairs: Vec<(&str, &str)> = tier
+            .iter()
+            .map(|cookie| (cookie.id.name.as_str(), cookie.value.as_str()))
+            .collect();
+        if let Some(pick) = pick_tokens(&pairs) {
+            return Some(Capture {
+                session: pick.session(&pairs),
+                cookies: pick.indices().map(|at| tier[at].id.clone()).collect(),
+            });
+        }
+    }
+    stockbit
+        .iter()
+        .filter(|cookie| cookie.id.name == STORE_COOKIE)
+        .find_map(|cookie| {
+            session_from_store(&cookie.value).map(|session| Capture {
+                session,
+                cookies: vec![cookie.id.clone()],
             })
         })
-        .find(|cookie| super::auth::session_from_paste(&cookie.value).is_some())
+}
+
+fn still_present<'a>(captured: &'a [CookieId], cookies: &Value) -> Vec<&'a CookieId> {
+    let present: Vec<CookieId> = cookies
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter_map(BrowserCookie::from_devtools)
+                .map(|cookie| cookie.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    captured.iter().filter(|id| present.contains(id)).collect()
 }
 
 /// `stockbit.com` or a subdomain, as a cookie's domain names it (host-only
@@ -524,6 +571,11 @@ fn session_cookie(cookies: &Value) -> Option<SessionCookie> {
 fn is_stockbit(domain: &str) -> bool {
     let host = domain.strip_prefix('.').unwrap_or(domain);
     host == "stockbit.com" || host.ends_with(".stockbit.com")
+}
+
+fn is_api_host(domain: &str) -> bool {
+    let host = domain.strip_prefix('.').unwrap_or(domain);
+    host == "api.stockbit.com" || host.ends_with(".api.stockbit.com")
 }
 
 /// A DevTools protocol connection: one WebSocket, one request at a time.
@@ -554,10 +606,13 @@ impl DevTools {
         Ok(Self { stream, next_id: 0 })
     }
 
-    /// The `credentialStorage` cookie the browser holds, if it has tokens.
-    fn session_cookie(&mut self) -> Result<Option<SessionCookie>, IdxError> {
-        let result = self.call("Storage.getCookies", json!({}))?;
-        Ok(session_cookie(&result["cookies"]))
+    fn cookies(&mut self) -> Result<Value, IdxError> {
+        let mut result = self.call("Storage.getCookies", json!({}))?;
+        Ok(result["cookies"].take())
+    }
+
+    fn capture(&mut self) -> Result<Option<Capture>, IdxError> {
+        Ok(capture(&self.cookies()?))
     }
 
     /// Asks the browser to quit; it usually closes the socket instead of
@@ -574,15 +629,15 @@ impl DevTools {
         Ok(!self.pages()?.is_empty())
     }
 
-    /// Removes the session cookie from the profile, keeping the rest, and
-    /// checks it is gone.
+    /// Removes the captured session cookies from the profile, keeping the
+    /// rest, and checks they are gone.
     ///
-    /// Stockbit's script holds the session in memory, writes it back to the
-    /// cookie, and syncs it across its tabs, so no Stockbit page may be open
-    /// when the cookie goes: idx opens a blank tab of its own, closes every
-    /// other one, and deletes from there. The cookie is named by the domain
-    /// and path the browser reported, since Stockbit sets it host-only.
-    fn forget_session(&mut self, cookie: &SessionCookie) -> Result<(), IdxError> {
+    /// Stockbit's script holds the session in memory and can write or
+    /// refresh it again, so no Stockbit page may be open when the cookies go:
+    /// idx opens a blank tab of its own, closes every other one, and deletes
+    /// from there, each cookie by the name, domain and path the browser
+    /// reported.
+    fn forget(&mut self, capture: &Capture) -> Result<(), IdxError> {
         let created = self.call("Target.createTarget", json!({ "url": "about:blank" }))?;
         let blank = created["targetId"]
             .as_str()
@@ -601,15 +656,20 @@ impl DevTools {
             .as_str()
             .ok_or_else(|| IdxError::Io("browser DevTools attached no session".to_string()))?
             .to_string();
-        self.call_in(
-            Some(&session),
-            "Network.deleteCookies",
-            json!({ "name": COOKIE, "domain": cookie.domain, "path": cookie.path }),
-        )?;
-        if self.session_cookie()?.is_some() {
-            return Err(IdxError::Io(
-                "the session cookie was still there after deleting it".to_string(),
-            ));
+        for cookie in &capture.cookies {
+            self.call_in(
+                Some(&session),
+                "Network.deleteCookies",
+                json!({ "name": cookie.name, "domain": cookie.domain, "path": cookie.path }),
+            )?;
+        }
+        let left = still_present(&capture.cookies, &self.cookies()?);
+        if !left.is_empty() {
+            let names: Vec<&str> = left.iter().map(|id| id.name.as_str()).collect();
+            return Err(IdxError::Io(format!(
+                "the session cookies ({}) were still there after deleting them",
+                names.join(", ")
+            )));
         }
         Ok(())
     }
@@ -822,6 +882,7 @@ mod tests {
     use std::io::Cursor;
     use std::net::TcpListener;
 
+    use super::super::paste::{ACCESS_COOKIE, REFRESH_COOKIE};
     use super::*;
 
     /// A masked client frame round-trips through the reader.
@@ -865,34 +926,147 @@ mod tests {
         .to_string()
     }
 
-    /// Only Stockbit's own cookie counts, and only once it holds tokens.
+    const COOKIE_ONLY_STORE: &str =
+        "%7B%22state%22%3A%7B%22user%22%3A%7B%22id%22%3A1%7D%7D%2C%22version%22%3A0%7D";
+
+    fn jwt(tag: &str) -> String {
+        let enc = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+        format!(
+            "{}.{}.{}",
+            enc(r#"{"alg":"none"}"#),
+            enc(&format!(r#"{{"exp":1800000000,"tag":"{tag}"}}"#)),
+            enc("sig")
+        )
+    }
+
+    fn cookie(name: &str, domain: &str, value: &str, http_only: bool) -> Value {
+        json!({ "name": name, "domain": domain, "path": "/", "value": value, "httpOnly": http_only })
+    }
+
+    fn store_cookie(value: &str) -> Value {
+        cookie(STORE_COOKIE, "stockbit.com", value, false)
+    }
+
+    fn api_cookie(name: &str, value: &str) -> Value {
+        cookie(name, ".api.stockbit.com", value, true)
+    }
+
+    fn id(name: &str, domain: &str) -> CookieId {
+        CookieId {
+            name: name.to_string(),
+            domain: domain.to_string(),
+            path: "/".to_string(),
+        }
+    }
+
+    fn cookie_only_profile() -> Vec<Value> {
+        vec![
+            store_cookie(COOKIE_ONLY_STORE),
+            cookie("isLoggedIn", ".stockbit.com", "true", true),
+            cookie("player-id", ".stockbit.com", "device-1", true),
+            cookie("sb_is_social_logged_in", ".stockbit.com", "y", false),
+            api_cookie(ACCESS_COOKIE, &jwt("access")),
+            api_cookie(REFRESH_COOKIE, &jwt("refresh")),
+            api_cookie("other_refresh_token_backup", &jwt("decoy")),
+        ]
+    }
+
     #[test]
-    fn only_a_stockbit_cookie_with_tokens_counts() {
+    fn test_capture_takes_the_httponly_api_host_pair_of_a_cookie_only_account() {
+        let found = capture(&Value::Array(cookie_only_profile())).expect("a session");
+        assert_eq!(
+            found.session,
+            Session {
+                access: jwt("access"),
+                refresh: jwt("refresh"),
+            }
+        );
+        assert_eq!(
+            found.cookies,
+            [
+                id(ACCESS_COOKIE, ".api.stockbit.com"),
+                id(REFRESH_COOKIE, ".api.stockbit.com")
+            ],
+            "exactly the two token cookies are taken, never the device or flag cookies"
+        );
+    }
+
+    #[test]
+    fn test_capture_prefers_api_host_cookies_over_lookalikes_and_the_store() {
+        let mut cookies = vec![
+            store_cookie(&session_value()),
+            cookie(REFRESH_COOKIE, "stockbit.com", &jwt("script-set"), false),
+            cookie(
+                REFRESH_COOKIE,
+                ".api.stockbit.example",
+                &jwt("elsewhere"),
+                true,
+            ),
+            cookie(REFRESH_COOKIE, "notstockbit.com", &jwt("elsewhere"), true),
+        ];
+        cookies.extend(cookie_only_profile());
+        let found = capture(&Value::Array(cookies.clone())).unwrap();
+        assert_eq!(
+            found.session.refresh,
+            jwt("refresh"),
+            "HttpOnly on the API host wins"
+        );
+
+        cookies.retain(|cookie| cookie["domain"] != ".api.stockbit.com");
+        let found = capture(&Value::Array(cookies.clone())).unwrap();
+        assert_eq!(
+            (found.session.refresh, found.cookies),
+            (jwt("script-set"), vec![id(REFRESH_COOKIE, "stockbit.com")]),
+            "a token cookie elsewhere on stockbit.com still beats the store"
+        );
+    }
+
+    #[test]
+    fn test_capture_falls_back_to_credential_storage_with_tokens() {
         let session = session_value();
         let cookies = json!([
-            {"name": COOKIE, "domain": ".stockbit.example", "path": "/", "value": session},
-            {"name": COOKIE, "domain": "notstockbit.com", "path": "/", "value": session},
+            {"name": STORE_COOKIE, "domain": ".stockbit.example", "path": "/", "value": session},
+            {"name": STORE_COOKIE, "domain": "notstockbit.com", "path": "/", "value": session},
             {"name": "other", "domain": "stockbit.com", "path": "/", "value": session},
-            {"name": COOKIE, "domain": "stockbit.com", "path": "/", "value": SIGNED_OUT},
-            {"name": COOKIE, "domain": "stockbit.com", "path": "/", "value": session},
+            {"name": STORE_COOKIE, "domain": "stockbit.com", "path": "/", "value": SIGNED_OUT},
+            {"name": STORE_COOKIE, "domain": "stockbit.com", "path": "/", "value": session},
         ]);
-        let found = session_cookie(&cookies).expect("the session cookie");
-        assert_eq!(found.value, session);
+        let found = capture(&cookies).expect("the header-mode session");
+        assert_eq!(Some(found.session), session_from_store(&session));
         assert_eq!(
-            found.domain, "stockbit.com",
+            found.cookies,
+            [id(STORE_COOKIE, "stockbit.com")],
             "host-only, as Stockbit sets it"
         );
-        assert_eq!(found.path, "/");
 
-        for value in [SIGNED_OUT, ""] {
-            let lone = json!([{"name": COOKIE, "domain": "stockbit.com", "value": value}]);
-            assert!(
-                session_cookie(&lone).is_none(),
-                "{value:?} is not a session"
-            );
+        for value in [SIGNED_OUT, COOKIE_ONLY_STORE, ""] {
+            let lone = json!([{"name": STORE_COOKIE, "domain": "stockbit.com", "value": value}]);
+            assert!(capture(&lone).is_none(), "{value:?} is not a session");
         }
-        assert!(session_cookie(&json!([])).is_none());
+        let mut cookie_only = cookie_only_profile();
+        cookie_only.retain(|cookie| cookie["domain"] != ".api.stockbit.com");
+        assert!(
+            capture(&Value::Array(cookie_only)).is_none(),
+            "a cookie-only account's store and flags are not a session"
+        );
+        assert!(capture(&json!([])).is_none());
         assert!(is_stockbit(".stockbit.com") && is_stockbit("exodus.stockbit.com"));
+        assert!(is_api_host(".api.stockbit.com") && is_api_host("exodus.api.stockbit.com"));
+        assert!(!is_api_host("stockbit.com") && !is_api_host(".notapi.stockbit.com"));
+    }
+
+    #[test]
+    fn test_still_present_names_exactly_the_captured_cookies_left() {
+        let captured = [
+            id(ACCESS_COOKIE, ".api.stockbit.com"),
+            id(REFRESH_COOKIE, ".api.stockbit.com"),
+        ];
+        let after = json!([
+            api_cookie(REFRESH_COOKIE, &jwt("refresh")),
+            cookie(ACCESS_COOKIE, "stockbit.com", &jwt("access"), false),
+        ]);
+        assert_eq!(still_present(&captured, &after), [&captured[1]]);
+        assert!(still_present(&captured, &json!([])).is_empty());
     }
 
     /// The browser must not share the user's profile, and must pick its port.
@@ -922,14 +1096,17 @@ mod tests {
         wait_for_session(
             &mut devtools,
             Duration::from_secs(5),
-            &|pasted| {
-                seen.borrow_mut().push(pasted.to_string());
+            &|session| {
+                seen.borrow_mut().push(session.clone());
                 Ok(())
             },
             &|| true,
         )
         .unwrap();
-        assert_eq!(seen.borrow().as_slice(), [session_value()]);
+        assert_eq!(
+            seen.borrow().as_slice(),
+            [session_from_store(&session_value()).unwrap()]
+        );
 
         let log = browser.finish();
         let at = |name: &str| log.methods.iter().position(|method| method == name);
@@ -939,10 +1116,67 @@ mod tests {
             log.methods
         );
         assert_eq!(log.closed, ["T1"], "the sign-in tab, not idx's blank one");
-        assert!(!log.cookie_left, "the session cookie is out of the profile");
+        assert!(
+            log.cookies_left.is_empty(),
+            "the session cookie is out of the profile"
+        );
         assert_eq!(
             log.methods.last().map(String::as_str),
             Some("Browser.close")
+        );
+        let _ = std::fs::remove_dir_all(&profile);
+    }
+
+    #[test]
+    fn test_a_cookie_only_sign_in_takes_the_token_cookies_and_leaves_the_rest() {
+        let profile = temp_dir("cookie-only");
+        let browser = FakeBrowser::start(Fake {
+            cookies: cookie_only_profile(),
+            ..Fake::default()
+        });
+        write_endpoint(&profile, browser.port);
+        let mut devtools = connect(&profile, &|| true).unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        wait_for_session(
+            &mut devtools,
+            Duration::from_secs(5),
+            &|session| {
+                seen.borrow_mut().push(session.clone());
+                Ok(())
+            },
+            &|| true,
+        )
+        .unwrap();
+        assert_eq!(
+            seen.borrow().as_slice(),
+            [Session {
+                access: jwt("access"),
+                refresh: jwt("refresh"),
+            }]
+        );
+        let log = browser.finish();
+        assert_eq!(
+            log.deleted,
+            [
+                id(ACCESS_COOKIE, ".api.stockbit.com"),
+                id(REFRESH_COOKIE, ".api.stockbit.com")
+            ]
+        );
+        let left: Vec<&str> = log
+            .cookies_left
+            .iter()
+            .filter_map(|cookie| cookie["name"].as_str())
+            .collect();
+        assert_eq!(
+            left,
+            [
+                STORE_COOKIE,
+                "isLoggedIn",
+                "player-id",
+                "sb_is_social_logged_in",
+                "other_refresh_token_backup"
+            ],
+            "the device and flag cookies stay, so a later sign-in needs no new one-time code"
         );
         let _ = std::fs::remove_dir_all(&profile);
     }
@@ -957,11 +1191,11 @@ mod tests {
         });
         write_endpoint(&profile, browser.port);
         let mut devtools = connect(&profile, &|| true).unwrap();
-        let cookie = devtools.session_cookie().unwrap().expect("a session");
-        let err = devtools.forget_session(&cookie).unwrap_err();
+        let captured = devtools.capture().unwrap().expect("a session");
+        let err = devtools.forget(&captured).unwrap_err();
         assert!(err.to_string().contains("still there"), "{err}");
         devtools.close();
-        assert!(browser.finish().cookie_left);
+        assert!(!browser.finish().cookies_left.is_empty());
         let _ = std::fs::remove_dir_all(&profile);
     }
 
@@ -970,7 +1204,7 @@ mod tests {
     fn a_signed_out_page_is_not_a_session() {
         let profile = temp_dir("signed-out");
         let browser = FakeBrowser::start(Fake {
-            cookie: Some(SIGNED_OUT.to_string()),
+            cookies: vec![store_cookie(SIGNED_OUT), store_cookie(COOKIE_ONLY_STORE)],
             ..Fake::default()
         });
         write_endpoint(&profile, browser.port);
@@ -1082,7 +1316,7 @@ mod tests {
     fn closing_the_window_ends_the_wait() {
         let profile = temp_dir("closed");
         let browser = FakeBrowser::start(Fake {
-            cookie: None,
+            cookies: Vec::new(),
             pages_for: 1,
             ..Fake::default()
         });
@@ -1108,7 +1342,7 @@ mod tests {
     fn a_browser_that_quits_ends_the_wait() {
         let profile = temp_dir("quit");
         let browser = FakeBrowser::start(Fake {
-            cookie: None,
+            cookies: Vec::new(),
             ..Fake::default()
         });
         write_endpoint(&profile, browser.port);
@@ -1181,7 +1415,7 @@ mod tests {
     fn cancelling_closes_the_browser() {
         let profile = temp_dir("cancel");
         let server = FakeBrowser::start(Fake {
-            cookie: None,
+            cookies: Vec::new(),
             ..Fake::default()
         });
         let path = fake_executable(
@@ -1293,8 +1527,7 @@ mod tests {
 
     /// How a stand-in browser behaves.
     struct Fake {
-        /// The session cookie's value, if it holds one.
-        cookie: Option<String>,
+        cookies: Vec<Value>,
         /// `Target.getTargets` reports pages for this many calls, then none.
         pages_for: usize,
         /// The cookie survives `Network.deleteCookies`.
@@ -1304,7 +1537,7 @@ mod tests {
     impl Default for Fake {
         fn default() -> Self {
             Self {
-                cookie: Some(session_value()),
+                cookies: vec![store_cookie(&session_value())],
                 pages_for: usize::MAX,
                 sticky: false,
             }
@@ -1316,7 +1549,8 @@ mod tests {
         methods: Vec<String>,
         /// Tabs closed with `Target.closeTarget`.
         closed: Vec<String>,
-        cookie_left: bool,
+        deleted: Vec<CookieId>,
+        cookies_left: Vec<Value>,
     }
 
     /// A stand-in for a browser's DevTools endpoint: one WebSocket, scripted
@@ -1342,10 +1576,8 @@ mod tests {
         }
     }
 
-    /// Stockbit's cookie lives host-only on `stockbit.com`, and, as in
-    /// Chromium, a delete must name that exact domain and path.
+    /// As in Chromium, a delete must name a cookie's exact domain and path.
     fn serve(listener: TcpListener, fake: Fake) -> Log {
-        const DOMAIN: &str = "stockbit.com";
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -1355,12 +1587,13 @@ mod tests {
         stream
             .write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
             .unwrap();
-        let mut cookie = fake.cookie.clone();
+        let mut cookies = fake.cookies.clone();
         let mut pages = vec!["T1".to_string()];
         let mut log = Log {
             methods: Vec::new(),
             closed: Vec::new(),
-            cookie_left: false,
+            deleted: Vec::new(),
+            cookies_left: Vec::new(),
         };
         let mut target_calls = 0;
         while let Ok(payload) = read_message(&mut stream) {
@@ -1374,15 +1607,7 @@ mod tests {
                 break;
             }
             let result = match method.as_str() {
-                "Storage.getCookies" => {
-                    let cookies: Vec<Value> = cookie
-                        .iter()
-                        .map(|value| {
-                            json!({ "name": COOKIE, "domain": DOMAIN, "path": "/", "value": value })
-                        })
-                        .collect();
-                    json!({ "cookies": cookies })
-                }
+                "Storage.getCookies" => json!({ "cookies": cookies }),
                 "Target.getTargets" => {
                     target_calls += 1;
                     let infos: Vec<Value> = if target_calls <= fake.pages_for {
@@ -1408,12 +1633,18 @@ mod tests {
                 "Target.attachToTarget" => json!({ "sessionId": "S1" }),
                 "Network.deleteCookies" => {
                     assert_eq!(request["sessionId"], "S1", "deleted from a tab");
-                    if !fake.sticky
-                        && params["name"] == COOKIE
-                        && params["domain"] == DOMAIN
-                        && params["path"] == "/"
-                    {
-                        cookie = None;
+                    let named = |cookie: &Value| {
+                        ["name", "domain", "path"]
+                            .iter()
+                            .all(|key| cookie[key] == params[key])
+                    };
+                    log.deleted.push(CookieId {
+                        name: params["name"].as_str().unwrap_or_default().to_string(),
+                        domain: params["domain"].as_str().unwrap_or_default().to_string(),
+                        path: params["path"].as_str().unwrap_or_default().to_string(),
+                    });
+                    if !fake.sticky {
+                        cookies.retain(|cookie| !named(cookie));
                     }
                     json!({})
                 }
@@ -1427,7 +1658,7 @@ mod tests {
                 break;
             }
         }
-        log.cookie_left = cookie.is_some();
+        log.cookies_left = cookies;
         log
     }
 

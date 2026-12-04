@@ -5,8 +5,8 @@
 //! Two ways a session reaches idx, both ending in `accept`:
 //! - **Browser** (`browser.rs`): idx opens a Chromium-family browser on
 //!   Stockbit's own sign-in page, in a profile of its own, and reads the
-//!   session cookie over DevTools. Nothing to copy; the default on a desktop.
-//! - **Page** (`loopback.rs`): a page on 127.0.0.1 that takes the cookie from
+//!   session cookies over DevTools. Nothing to copy; the default on a desktop.
+//! - **Page** (`loopback.rs`): a page on 127.0.0.1 that takes the session from
 //!   the user's own browser (bookmarklet, clipboard or paste). For a shell
 //!   over SSH, a machine with no display, or no supported browser. A
 //!   frontend with a terminal can feed pasted values into the same wait
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::auth::SessionStatus;
+use super::auth::{Session, SessionStatus};
 use super::{browser, loopback};
 use crate::error::IdxError;
 
@@ -251,17 +251,21 @@ impl SignIn {
         pastes: Option<&Receiver<String>>,
     ) -> Result<SessionStatus, IdxError> {
         match self.waiting {
-            Waiting::Browser(window) => window.wait(self.timeout, cancel, &accept)?,
+            Waiting::Browser(window) => window.wait(self.timeout, cancel, &accept_session)?,
             Waiting::Page(page) => page.wait_with(self.timeout, pastes, accept)?,
         }
         super::session_status()
     }
 }
 
-/// Checks a session value (the `credentialStorage` cookie or a refresh
-/// token) and stores it: the step every way in ends with.
+/// Checks a pasted session value (see `paste::parse_paste`) and stores it:
+/// the step every way in ends with.
 pub fn accept(value: &str) -> Result<(), IdxError> {
     super::login(value).map(|_| ())
+}
+
+pub fn accept_session(session: &Session) -> Result<(), IdxError> {
+    super::login_session(session).map(|_| ())
 }
 
 /// Why a browser opened here would not reach the user, if it would not.

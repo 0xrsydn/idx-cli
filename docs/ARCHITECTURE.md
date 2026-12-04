@@ -287,8 +287,8 @@ bars are served.
   pages recorded 2026-10-22 after the close, cut to the fields read.
 
 ### Stockbit session (opt-in login)
-- `idx stockbit login` stores the user's session from a pasted
-  `credentialStorage` cookie (or a bare refresh token) in
+- `idx stockbit login` stores the user's session (two tokens, from idx's
+  browser window or a paste) in
   `stockbit-session.json`, written atomically with mode 0600, in
   `auth::session_dir()`: the config directory, or on macOS the other default
   location when the session or profile is there, because a shell with
@@ -298,18 +298,18 @@ bars are served.
   `IDX_STOCKBIT_REFRESH_TOKEN` / `IDX_STOCKBIT_ACCESS_TOKEN` fill fields the
   file lacks. Stockbit publishes no OAuth client a third party can register,
   and its sign-in is a first-party flow guarded by reCAPTCHA, so idx cannot
-  ask for a token itself; every way in ends with the cookie's two tokens.
-- What the cookie is (read from Stockbit's web bundle, 2026-10-29): the web
-  app's persisted credential store, written by script, host-only on
-  `stockbit.com`, for 30 days, as percent-encoded
-  `{"state":{"access","refresh","user"},"version":0}`. Every sign-in
-  (password, Google or Apple, a new device's one-time code, recovery) and the
-  app's own `POST /login/refresh` go through one `setCredentials`, so the
-  cookie always holds the newest pair. A signed-out page writes the store
-  without tokens, so a cookie counts only when `auth::session_from_paste`
-  finds tokens in it. The app refreshes by itself when it loads with a stale
-  access token, which is why idx never leaves a session in a browser it does
-  not own.
+  ask for a token itself; every way in ends with the session's two tokens.
+- Where Stockbit keeps them depends on the account's auth mode (see
+  "Signing in" in `docs/STOCKBIT.md`): in `header` mode the web app's
+  persisted store, the script-written `credentialStorage` cookie on
+  `stockbit.com` (percent-encoded `{"state":{"access","refresh","user"},
+  "version":0}`); in `cookie-only` mode, the default since 2026-12, that store
+  keeps only the user and the tokens are HttpOnly cookies on
+  `.api.stockbit.com` (`sb_social_access_token`, `sb_social_refresh_token`).
+  The names live in `api/stockbit/paste.rs`. A signed-out or cookie-only store
+  holds no tokens, so it never counts as a session. The app refreshes by
+  itself when it loads with a stale access token, which is why idx never
+  leaves a session in a browser it does not own.
 - `api/stockbit/signin.rs` is the one sign-in flow; `idx stockbit login` waits
   on it in the foreground, and idx-mcp's `stockbit_login` runs it on a thread
   (`start_background`) that `stockbit_status` reports on (`sign_in`: waiting,
@@ -336,11 +336,14 @@ bars are served.
   it; `IDX_STOCKBIT_BROWSER` overrides that (and is the only browser the mock
   provider will start). The
   browser writes the port and WebSocket path to `<profile>/DevToolsActivePort`;
-  idx connects and polls `Storage.getCookies`. On a session `accept` takes, it
-  opens a blank tab, closes every other one (no Stockbit script may write the
-  cookie back), deletes `credentialStorage` by the domain and path the browser
-  reported, reads the cookies again to confirm it is gone, and asks the
-  browser to close. Stockbit's device cookies stay, so a later
+  idx connects and polls `Storage.getCookies`, which includes HttpOnly
+  cookies: the HttpOnly token cookies on the API host first, then token
+  cookies elsewhere on stockbit.com, then tokens in `credentialStorage`. On a
+  session `accept_session` takes, it opens a blank tab, closes every other one
+  (no Stockbit script may refresh or write the session back), deletes exactly
+  the cookies it captured by the domain and path the browser reported, reads
+  the cookies again to confirm they are gone, and asks the browser to close.
+  Stockbit's device cookies stay, so a later
   sign-in needs no new one-time code. The window waits 15 minutes; closing it
   or the browser exiting ends the wait at once. The password, one-time codes
   and reCAPTCHA stay in the browser. Google refused its own sign-in in this
@@ -350,9 +353,14 @@ bars are served.
 - The page way (`api/stockbit/loopback.rs`), for `--no-browser`, SSH, no
   display or no browser. Stockbit has no OAuth redirect that could hand idx a
   session and a browser will not give one site another site's cookie, so idx
-  serves a page with a bookmarklet that reads the cookie on stockbit.com in
-  the user's own browser and opens the page with it in the URL fragment
-  (never sent to a server), or a clipboard button, or a paste box.
+  serves a page with a bookmarklet that reads `credentialStorage` on
+  stockbit.com in the user's own browser and opens the page with it in the
+  URL fragment (never sent to a server), or a clipboard button, or a paste
+  box. A bookmarklet cannot read HttpOnly cookies, so for a cookie-only
+  account it opens the page with `#cookie-only` and the page shows how to
+  copy the session from DevTools (a request to `exodus.api.stockbit.com`
+  copied as cURL, or the refresh cookie's value); `paste::parse_paste` keeps
+  only the two tokens of whatever is pasted.
   `signin::PageSettings` (env, then `config.toml`) says where: it listens on
   `stockbit.login_listen` (127.0.0.1:7878 by default, moving to a free port
   only when nothing pins the address) and hands out links under
@@ -377,7 +385,9 @@ bars are served.
   lines with `-o json`), so stdout holds only the result.
 - `api/stockbit/auth.rs` reads expiries from the JWTs (`exp`, unverified)
   and refreshes an access token within an hour of expiry with
-  `POST /login/refresh` (bearer = refresh token), which rotates both tokens.
+  `POST /login/refresh` (bearer = refresh token), which rotates both tokens;
+  a 401 or JSON 403 there is a refused refresh token, an HTML 403 is a CDN
+  block (`UPSTREAMBLOCKED`) that spends and drops nothing.
   Because a refresh token is spent once, refreshes run under an exclusive
   lock on `stockbit-session.lock` and re-read the file first, so concurrent
   idx processes never spend the same token. A data request answered 401 (or

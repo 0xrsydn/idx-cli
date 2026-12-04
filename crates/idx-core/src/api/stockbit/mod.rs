@@ -22,6 +22,7 @@ pub mod exodus;
 pub mod loopback;
 pub mod movement;
 mod parse;
+pub mod paste;
 pub mod signin;
 
 use std::fs::{File, OpenOptions};
@@ -269,26 +270,23 @@ pub(crate) fn fundamentals_unsupported(symbol: &str) -> IdxError {
     ))
 }
 
-/// Stores a pasted session (stockbit.com's `credentialStorage` cookie or a
-/// refresh token) and checks it with one request, which refreshes it when the
-/// access token is missing or stale. A session Stockbit refuses is removed.
+/// Stores a pasted session (see `paste::parse_paste`) and checks it with one
+/// request, which refreshes it when the access token is missing or stale. A
+/// session Stockbit refuses is removed.
 ///
 /// A check that fails another way (network, rate limit) puts the previous
 /// session back too, unless Stockbit already rotated the pasted one: the
 /// refresh spent the pasted token, so the stored pair is then the only
 /// working copy, and a refresh Stockbit answered is proof enough.
 pub fn login(pasted: &str) -> Result<auth::SessionStatus, IdxError> {
-    let session = auth::session_from_paste(pasted).ok_or_else(|| {
-        IdxError::InvalidInput(
-            "not a Stockbit session: paste the value of stockbit.com's `credentialStorage` \
-             cookie, or a refresh token"
-                .to_string(),
-        )
-    })?;
+    login_session(&paste::parse_paste(pasted)?)
+}
+
+pub fn login_session(session: &auth::Session) -> Result<auth::SessionStatus, IdxError> {
     let store = SessionStore::open()?;
     // A refused paste must not lose a session that already worked.
     let previous = std::fs::read(store.path()).ok();
-    store.save(&session)?;
+    store.save(session)?;
     let saved = std::fs::read(store.path()).ok();
     #[cfg(feature = "testing")]
     let check = !crate::api::mock::enabled();

@@ -291,8 +291,9 @@ to sign in again."
 for it. With method auto (the default), idx-mcp opens a browser window on Stockbit's own \
 sign-in page when its machine has a display and is not reached over SSH (`method: \
 \"browser\"` in the answer): the user signs in there and the window closes by itself. \
-Otherwise it serves a sign-in page (`method: \"page\"`) that takes stockbit.com's session \
-cookie from the user's own browser, and answers its `url`: the operator's public address when \
+Otherwise it serves a sign-in page (`method: \"page\"`) that takes the Stockbit session from \
+the user's own browser (a bookmarklet, or a request or cookie the user copies from DevTools into \
+that page), and answers its `url`: the operator's public address when \
 one is configured, else 127.0.0.1 with an `ssh -L` `forward` for a browser on another machine. \
 The page waits `expires_in_secs` (15 minutes). Never ask the user for their password, and never type it. Then poll \
 stockbit_status until `sign_in.state` is signed_in or failed. A session that already works \
@@ -873,15 +874,17 @@ fn start_login(method: Option<LoginMethod>) -> Result<Value, IdxError> {
         }
         (_, signin::Started::Page { forward: None, .. }) => {
             "Give the user the URL as it is: it opens from their own browser. In a browser \
-             signed in to stockbit.com, they follow the page's two steps; never ask for their \
-             password or the cookie. Then poll stockbit_status until sign_in.state is signed_in \
-             or failed; the page closes when expires_in_secs runs out."
+             signed in to stockbit.com, they follow the page's steps and paste anything it asks \
+             for into the page, never into this chat; never ask for their password, the cookie \
+             or a copied request. Then poll stockbit_status until sign_in.state is signed_in or \
+             failed; the page closes when expires_in_secs runs out."
         }
         _ => {
             "Give the user the URL, and `forward` when their browser is on another machine: the \
              page is on idx-mcp's machine, so they run that command first. In a browser signed \
-             in to stockbit.com, they follow the page's two steps; never ask for their password \
-             or the cookie. Then poll stockbit_status until sign_in.state is signed_in or \
+             in to stockbit.com, they follow the page's steps and paste anything it asks for \
+             into the page, never into this chat; never ask for their password, the cookie or a \
+             copied request. Then poll stockbit_status until sign_in.state is signed_in or \
              failed; the page closes when expires_in_secs runs out."
         }
     };

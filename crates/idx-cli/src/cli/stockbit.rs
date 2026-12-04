@@ -1,4 +1,6 @@
 use std::io::{IsTerminal, Read};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
 
 use clap::{Args, Subcommand};
 
@@ -16,7 +18,7 @@ quotes and Stockbit daily history. Opt-in and personal: idx uses your account's 
 stored in the config directory with owner-only permissions, and never logs them. Stockbit \
 rotates the refresh token on every refresh, so one session has one owner: `login` signs in \
 through a browser profile only idx uses. Stockbit's terms allow personal, non-commercial use.",
-    after_help = "Examples:\n  idx stockbit login                 # sign in through a browser\n  idx stockbit login --no-browser    # local page: bookmarklet or paste\n  pbpaste | idx stockbit login       # the credentialStorage cookie on stdin\n  idx stockbit status\n  idx stockbit logout"
+    after_help = "Examples:\n  idx stockbit login                 # sign in through a browser\n  idx stockbit login --no-browser    # local page: bookmarklet or paste\n  pbpaste | idx stockbit login       # a copied request or session cookie on stdin\n  idx stockbit status\n  idx stockbit logout"
 )]
 pub struct StockbitCmd {
     #[command(subcommand)]
@@ -29,18 +31,22 @@ pub enum StockbitSubcommand {
         about = "Sign in through your browser, or from stdin",
         long_about = "In a terminal, idx opens Chrome (or Chromium, Edge, Brave, Helium) on \
 Stockbit's sign-in page with a profile only idx uses. Sign in there: idx reads the session \
-cookie over the DevTools protocol, checks it with one request, takes it out of that profile, \
-and closes the window. Your password, one-time codes and any reCAPTCHA stay in the browser. \
-A stored session that still works means nothing to do: idx exits at once. Over SSH, without \
-a display, without such a browser, or with --no-browser, idx serves a local page on \
-127.0.0.1 instead, with a bookmarklet that reads the cookie in your own browser and a \
-clipboard button. While the page waits you can also paste the cookie in the terminal, \
-which needs no port forward when your browser is on another machine. To reach the page from \
+cookies over the DevTools protocol, checks them with one request, takes them out of that \
+profile, and closes the window. Your password, one-time codes and any reCAPTCHA stay in the \
+browser. A stored session that still works means nothing to do: idx exits at once. Over SSH, \
+without a display, without such a browser, or with --no-browser, idx serves a local page on \
+127.0.0.1 instead: a bookmarklet sends the session from your own browser, or, for an account \
+that keeps it in cookies a page cannot read, the page shows how to copy it from DevTools \
+(Network, a request to exodus.api.stockbit.com, Copy as cURL). While the page waits you can \
+also paste that in the terminal, which needs no port forward when your browser is on another \
+machine. Sign in from a separate browser profile or a private window and close it without \
+logging out: idx's first refresh retires the session that browser holds. To reach the page from \
 another device, put it behind your own HTTPS address (Tailscale Serve, a Cloudflare Tunnel, a \
 reverse proxy) and set IDX_STOCKBIT_LOGIN_URL (or `stockbit.login_url`) to that address; \
 IDX_STOCKBIT_LOGIN_LISTEN (or `stockbit.login_listen`) changes where the page listens, \
-127.0.0.1:7878 by default. With stdin piped, it reads the value of stockbit.com's \
-`credentialStorage` cookie (DevTools, Application, Cookies) or a refresh token from stdin. \
+127.0.0.1:7878 by default. With stdin piped, it reads a request to exodus.api.stockbit.com \
+copied as cURL or PowerShell, its Cookie header, the `sb_social_refresh_token` cookie's value, \
+stockbit.com's `credentialStorage` cookie, or a refresh token, and keeps only the two tokens. \
 Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks the browser."
     )]
     Login {
@@ -151,22 +157,75 @@ const TERMINAL_LINE_LIMIT: usize = 4095;
 /// Lines typed or pasted in the terminal while the page waits, so a user
 /// whose browser cannot reach the page (a remote shell with no port forward)
 /// still signs in from the same command. The thread ends with the process.
-fn terminal_pastes() -> std::sync::mpsc::Receiver<String> {
+fn terminal_pastes() -> Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        for line in std::io::stdin().lines() {
-            let Ok(line) = line else { break };
-            if line.len() >= TERMINAL_LINE_LIMIT {
-                runtime::warn(
-                    "the terminal cut that paste short; pipe it instead \
-                     (`pbpaste | ssh <host> idx stockbit login`) or paste only the refresh token",
-                );
-            } else if !line.trim().is_empty() && tx.send(line).is_err() {
+        let lines = terminal_lines();
+        while let Some(paste) = next_paste(&lines) {
+            if paste.cut {
+                warn_cut();
+            } else if !paste.text.trim().is_empty() && tx.send(paste.text).is_err() {
                 break;
             }
         }
     });
     rx
+}
+
+const PASTE_BURST: Duration = Duration::from_millis(200);
+
+struct Paste {
+    text: String,
+    cut: bool,
+}
+
+fn terminal_lines() -> Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+fn next_paste(lines: &Receiver<String>) -> Option<Paste> {
+    let mut line = lines.recv().ok()?;
+    let mut paste = Paste {
+        text: String::new(),
+        cut: false,
+    };
+    loop {
+        paste.cut |= line.len() >= TERMINAL_LINE_LIMIT;
+        paste.text.push_str(&line);
+        paste.text.push('\n');
+        let next = match continues_on_next_line(&line) {
+            true => lines.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            false => lines.recv_timeout(PASTE_BURST),
+        };
+        match next {
+            Ok(more) => line = more,
+            Err(_) => return Some(paste),
+        }
+    }
+}
+
+fn warn_cut() {
+    runtime::warn(
+        "the terminal cut that paste short; pipe it instead (`pbpaste | ssh <host> idx stockbit \
+         login`) or paste only the sb_social_refresh_token cookie's value",
+    );
+}
+
+const COPY_STEPS: &str = "on stockbit.com, open DevTools > Network, right-click a request to \
+exodus.api.stockbit.com and Copy as cURL (older accounts: Application > Cookies > the value of \
+`credentialStorage`)";
+
+fn continues_on_next_line(line: &str) -> bool {
+    matches!(line.trim_end().chars().last(), Some('\\' | '^' | '`'))
 }
 
 /// Where to sign in. These lines are the instructions, so they print even
@@ -204,34 +263,31 @@ fn describe(started: &signin::Started, format: &OutputFormat) {
                      machine, do one of these:\n  \
                      1. Forward the page: run this where the browser is, keep it open, then \
                      open the URL above there:\n       {forward}\n  \
-                     2. Paste the session here: on stockbit.com, open DevTools > Application > \
-                     Cookies, copy the value of `credentialStorage`, then paste it in this \
-                     terminal and press Enter."
+                     2. Paste the session here: {COPY_STEPS}, then paste it in this terminal \
+                     and press Enter."
                 ));
             } else {
-                say(
-                    "Or paste the value of stockbit.com's `credentialStorage` cookie in this \
-                     terminal and press Enter."
-                        .to_string(),
-                );
+                say(format!(
+                    "Or paste the session in this terminal and press Enter: {COPY_STEPS}."
+                ));
             }
         }
         signin::Started::Existing => {}
     }
 }
 
-/// The pasted session: one line from a terminal, else all of stdin.
+/// The pasted session: one paste from a terminal, else all of stdin.
 fn read_paste() -> Result<String, IdxError> {
     let stdin = std::io::stdin();
     let mut raw = String::new();
     if stdin.is_terminal() {
-        eprintln!(
-            "Paste the value of stockbit.com's `credentialStorage` cookie (DevTools > \
-             Application > Cookies) or a refresh token, then press Enter:"
-        );
-        stdin
-            .read_line(&mut raw)
-            .map_err(|e| IdxError::Io(e.to_string()))?;
+        eprintln!("Paste the Stockbit session ({COPY_STEPS}), then press Enter:");
+        if let Some(paste) = next_paste(&terminal_lines()) {
+            if paste.cut {
+                warn_cut();
+            }
+            raw = paste.text;
+        }
     } else {
         stdin
             .lock()
@@ -241,8 +297,8 @@ fn read_paste() -> Result<String, IdxError> {
     if raw.trim().is_empty() {
         return Err(IdxError::InvalidInput(
             "nothing on stdin: run `idx stockbit login` in a terminal to sign in through a \
-             browser, pipe the credentialStorage cookie (`pbpaste | ssh <host> idx stockbit \
-             login`), or set IDX_STOCKBIT_REFRESH_TOKEN"
+             browser, pipe a copied request or session cookie (`pbpaste | ssh <host> idx \
+             stockbit login`), or set IDX_STOCKBIT_REFRESH_TOKEN"
                 .to_string(),
         ));
     }
@@ -277,5 +333,35 @@ fn token_line(token: &TokenInfo) -> String {
         ),
         (true, Some(at), _) => format!("expired {} UTC", at.format("%Y-%m-%d %H:%M")),
         (true, None, _) => "present (expiry unknown)".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_next_paste_joins_one_paste_and_splits_two() {
+        let (tx, lines) = std::sync::mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            for line in ["curl 'https://exodus.api.stockbit.com/' \\", "  -b 'a=b' ^"] {
+                tx.send(line.to_string()).unwrap();
+                std::thread::sleep(PASTE_BURST * 3);
+            }
+            tx.send("  -H 'x: y'".to_string()).unwrap();
+            tx.send("$session.Cookies.Add(1)".to_string()).unwrap();
+            std::thread::sleep(PASTE_BURST * 3);
+            tx.send("second".to_string()).unwrap();
+        });
+        let first = next_paste(&lines).unwrap();
+        assert_eq!(
+            first.text,
+            "curl 'https://exodus.api.stockbit.com/' \\\n  -b 'a=b' ^\n  -H 'x: y'\n$session.Cookies.Add(1)\n",
+            "a continued line waits for the next, and a burst is one paste"
+        );
+        assert!(!first.cut);
+        assert_eq!(next_paste(&lines).unwrap().text, "second\n");
+        sender.join().unwrap();
+        assert!(next_paste(&lines).is_none());
     }
 }

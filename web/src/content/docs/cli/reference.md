@@ -1816,7 +1816,7 @@ Options:
 Examples:
   idx stockbit login                 # sign in through a browser
   idx stockbit login --no-browser    # local page: bookmarklet or paste
-  pbpaste | idx stockbit login       # the credentialStorage cookie on stdin
+  pbpaste | idx stockbit login       # a copied request or session cookie on stdin
   idx stockbit status
   idx stockbit logout
 ```
@@ -1824,7 +1824,7 @@ Examples:
 ### `idx stockbit login`
 
 ```text
-In a terminal, idx opens Chrome (or Chromium, Edge, Brave, Helium) on Stockbit's sign-in page with a profile only idx uses. Sign in there: idx reads the session cookie over the DevTools protocol, checks it with one request, takes it out of that profile, and closes the window. Your password, one-time codes and any reCAPTCHA stay in the browser. A stored session that still works means nothing to do: idx exits at once. Over SSH, without a display, without such a browser, or with --no-browser, idx serves a local page on 127.0.0.1 instead, with a bookmarklet that reads the cookie in your own browser and a clipboard button. While the page waits you can also paste the cookie in the terminal, which needs no port forward when your browser is on another machine. To reach the page from another device, put it behind your own HTTPS address (Tailscale Serve, a Cloudflare Tunnel, a reverse proxy) and set IDX_STOCKBIT_LOGIN_URL (or `stockbit.login_url`) to that address; IDX_STOCKBIT_LOGIN_LISTEN (or `stockbit.login_listen`) changes where the page listens, 127.0.0.1:7878 by default. With stdin piped, it reads the value of stockbit.com's `credentialStorage` cookie (DevTools, Application, Cookies) or a refresh token from stdin. Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks the browser.
+In a terminal, idx opens Chrome (or Chromium, Edge, Brave, Helium) on Stockbit's sign-in page with a profile only idx uses. Sign in there: idx reads the session cookies over the DevTools protocol, checks them with one request, takes them out of that profile, and closes the window. Your password, one-time codes and any reCAPTCHA stay in the browser. A stored session that still works means nothing to do: idx exits at once. Over SSH, without a display, without such a browser, or with --no-browser, idx serves a local page on 127.0.0.1 instead: a bookmarklet sends the session from your own browser, or, for an account that keeps it in cookies a page cannot read, the page shows how to copy it from DevTools (Network, a request to exodus.api.stockbit.com, Copy as cURL). While the page waits you can also paste that in the terminal, which needs no port forward when your browser is on another machine. Sign in from a separate browser profile or a private window and close it without logging out: idx's first refresh retires the session that browser holds. To reach the page from another device, put it behind your own HTTPS address (Tailscale Serve, a Cloudflare Tunnel, a reverse proxy) and set IDX_STOCKBIT_LOGIN_URL (or `stockbit.login_url`) to that address; IDX_STOCKBIT_LOGIN_LISTEN (or `stockbit.login_listen`) changes where the page listens, 127.0.0.1:7878 by default. With stdin piped, it reads a request to exodus.api.stockbit.com copied as cURL or PowerShell, its Cookie header, the `sb_social_refresh_token` cookie's value, stockbit.com's `credentialStorage` cookie, or a refresh token, and keeps only the two tokens. Servers can set IDX_STOCKBIT_REFRESH_TOKEN instead; IDX_STOCKBIT_BROWSER picks the browser.
 
 Usage: idx stockbit login [OPTIONS]
 

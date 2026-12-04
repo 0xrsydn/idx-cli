@@ -435,7 +435,7 @@ pub fn token_expiry(token: &str) -> Option<i64> {
 }
 
 /// Three dot-separated base64url parts with a JSON header (`eyJ`).
-fn looks_like_jwt(value: &str) -> bool {
+pub(super) fn looks_like_jwt(value: &str) -> bool {
     let mut parts = value.split('.');
     matches!(parts.next(), Some(h) if h.starts_with("eyJ"))
         && parts.next().is_some_and(|p| !p.is_empty())
@@ -445,7 +445,7 @@ fn looks_like_jwt(value: &str) -> bool {
 
 /// The JWT under key `slot` anywhere in `value`: a bare string or an object
 /// with `token`. Stockbit's envelopes have moved between versions.
-fn find_token(value: &Value, slot: &str) -> Option<String> {
+pub(super) fn find_token(value: &Value, slot: &str) -> Option<String> {
     match value {
         Value::Object(map) => {
             let direct = map.get(slot).and_then(|hit| {
@@ -475,32 +475,12 @@ pub fn parse_refresh(body: &str, previous: &Session) -> Result<Session, IdxError
     })
 }
 
-/// A session from what a user pastes: the `credentialStorage` cookie of
-/// stockbit.com (percent-encoded JSON), that JSON decoded, or a bare refresh
-/// token.
 pub fn session_from_paste(raw: &str) -> Option<Session> {
-    let raw = raw.trim();
-    let decoded = percent_decode(raw);
-    for candidate in [decoded.as_str(), raw] {
-        if let Ok(value) = serde_json::from_str::<Value>(candidate) {
-            let session = Session {
-                access: find_token(&value, "access").unwrap_or_default(),
-                refresh: find_token(&value, "refresh").unwrap_or_default(),
-            };
-            if !session.is_empty() {
-                return Some(session);
-            }
-        }
-    }
-    let token = normalize_token(raw);
-    looks_like_jwt(&token).then(|| Session {
-        access: String::new(),
-        refresh: token,
-    })
+    super::paste::parse_paste(raw).ok()
 }
 
 /// `%XX` escapes decoded; anything else kept as is.
-fn percent_decode(s: &str) -> String {
+pub(super) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

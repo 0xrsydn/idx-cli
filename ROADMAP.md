@@ -26,9 +26,12 @@ history lives in git.
   recorded on 2026-11-03), and when `has_foreign_bs` turns on with the day's
   foreign figures; an
   opt-in daily refresh so a session outlives the refresh token's week, once
-  it is known whether Stockbit caps a session's total life; and the sign-in
-  response (`/login/v6/*`, read over DevTools' `Fetch`) as a second signal
-  beside the `credentialStorage` cookie, should Stockbit rename or move it.
+  it is known whether Stockbit caps a session's total life; confirming live
+  the cookie-only token cookies (`sb_social_access_token`,
+  `sb_social_refresh_token`) and that their JWTs work on `exodus.stockbit.com`;
+  and moving to Stockbit's official OAuth 2.1 + PKCE sign-in
+  (`stockbit.com/oauth/authorize`, `market:read`) once a client can register
+  (`docs/STOCKBIT.md`, "Signing in").
 - Google sign-in in idx's browser window: Google refused it on 2026-10-31,
   most likely over `--remote-debugging-port`. First confirm by trying Google
   in a plain window on a throwaway profile; if that works, sign in with no

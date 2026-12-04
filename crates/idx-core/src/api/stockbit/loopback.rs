@@ -3,9 +3,10 @@ use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use super::paste::{API_HOST, REFRESH_COOKIE, SIGNED_IN_FLAG_COOKIE, STORE_COOKIE};
 use crate::error::IdxError;
 
-const MAX_BODY: usize = 16 * 1024;
+const MAX_BODY: usize = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CONNECTIONS: usize = 16;
 const SECRET_BYTES: usize = 16;
@@ -220,6 +221,10 @@ impl Site {
 
 fn page_html(timeout: Duration) -> String {
     PAGE.replace("__MINUTES__", &timeout.as_secs().div_ceil(60).to_string())
+        .replace("__STORE_COOKIE__", STORE_COOKIE)
+        .replace("__REFRESH_COOKIE__", REFRESH_COOKIE)
+        .replace("__SIGNED_IN_FLAG_COOKIE__", SIGNED_IN_FLAG_COOKIE)
+        .replace("__API_HOST__", API_HOST)
 }
 
 pub fn ssh_forward(port: u16) -> String {
@@ -480,6 +485,11 @@ summary svg{width:16px;height:16px;flex:0 0 auto;color:var(--muted);transition:t
 .manual-body{padding:0 18px 18px;border-top:1px solid var(--line)}
 .mini{margin:15px 0;padding-left:19px;color:var(--muted);font-size:13.5px;line-height:1.75}
 .mini li::marker{color:var(--line-strong)}
+.tip{margin:14px 0 0;color:var(--muted);font-size:13.5px}
+.tip+.mini{margin-top:8px}
+.notice{margin:0 0 14px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:11px;
+background:var(--panel-2);font-size:14px}
+.notice[hidden]{display:none}
 textarea{width:100%;min-height:84px;border:1px solid var(--line-strong);border-radius:10px;
 background:var(--panel);color:var(--ink);padding:11px 12px;resize:vertical;
 font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -534,7 +544,7 @@ color:var(--muted);font-size:13px;line-height:1.65}
 <span class="num" aria-hidden="true">1</span>
 <div>
 <h2>Sign in to Stockbit</h2>
-<p>Open stockbit.com in this browser and sign in. If the tab is already signed in, go to the next step.</p>
+<p>Open stockbit.com in this browser and sign in. Use a separate browser profile or a private window if you can: once idx has the session, that window is done with it. If the tab is already signed in, go to the next step.</p>
 <a class="btn ghost" href="https://stockbit.com/symbol/BBCA" target="_blank" rel="noreferrer">Open stockbit.com</a>
 </div>
 </li>
@@ -542,22 +552,26 @@ color:var(--muted);font-size:13px;line-height:1.65}
 <span class="num" aria-hidden="true">2</span>
 <div>
 <h2>Send the session to idx</h2>
-<p>While the Stockbit tab is open, click this button. It reads the session cookie in your own browser.</p>
+<p>While the Stockbit tab is open, click this button. It reads the session in your own browser, or, when this account keeps it where a page cannot read it, brings you back here to copy it by hand.</p>
 <a class="btn" id="bookmarklet" href="javascript:void(0)">Send my Stockbit session</a>
 <p class="hint">If the browser blocks it, drag the button to your bookmarks bar, open stockbit.com, then click it there.</p>
 </div>
 </li>
 </ol>
 
+<p id="cookie-only" class="notice" role="status" hidden>This Stockbit account keeps its session in cookies only DevTools can read. Copy it as below and paste it here.</p>
 <details class="manual" id="manual">
-<summary><span>Or paste the cookie by hand</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<summary><span>Or copy the session by hand</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
 <div class="manual-body">
+<p class="tip">Most accounts keep the session in cookies on <code>__API_HOST__</code>:</p>
 <ol class="mini">
-<li>On stockbit.com, open DevTools with <kbd>F12</kbd>.</li>
-<li>Go to <em>Application</em>, then <em>Cookies</em>, then <code>https://stockbit.com</code>.</li>
-<li>Copy the value of <code>credentialStorage</code> and paste it below.</li>
+<li>On stockbit.com, signed in, open DevTools with <kbd>F12</kbd> and go to <em>Network</em>. Reload the page if the list is empty.</li>
+<li>Type <code>exodus.api</code> in the filter box and right-click any request to <code>__API_HOST__</code>.</li>
+<li>Choose <em>Copy</em>, then <em>Copy as cURL</em> (bash or cmd) or <em>Copy as PowerShell</em>, and paste it below. Or open that request's <em>Cookies</em> tab and copy the value of <code>__REFRESH_COOKIE__</code>.</li>
 </ol>
-<textarea id="paste" placeholder="credentialStorage value" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+<p class="tip">Older accounts keep it in <em>Application</em>, <em>Cookies</em>, <code>https://stockbit.com</code>: copy the value of <code>__STORE_COOKIE__</code>.</p>
+<p class="tip">idx keeps only the two session tokens from what you paste and discards every other cookie.</p>
+<textarea id="paste" placeholder="Copied cURL, cookie value, or __STORE_COOKIE__ value" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
 <div class="row">
 <button class="btn" id="send">Connect</button>
 <button class="btn ghost" id="clip">Paste from clipboard</button>
@@ -571,21 +585,22 @@ color:var(--muted);font-size:13px;line-height:1.65}
 <section id="done" class="done" hidden aria-live="polite">
 <span class="check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6.5-10.5 11L4 12"/></svg></span>
 <h2>Connected</h2>
-<p id="done-msg">You can close this tab and go back to idx.</p>
+<p id="done-msg">Close the Stockbit window you signed in with now, without logging out: logging out there would end idx's session too. Then go back to idx.</p>
 </section>
 
 <footer class="foot">
-<p>idx keeps only the two tokens Stockbit issues, in a file only you can read. Stockbit replaces the refresh token each time it is used, so a browser that shares this session signs out once idx refreshes it.</p>
+<p>idx keeps only the two tokens Stockbit issues, in a file only you can read. Stockbit replaces the refresh token each time it is used, so the browser you copied it from loses this session once idx refreshes it: sign in from a separate profile or a private window, and close it without logging out.</p>
 <p>This page stops listening __MINUTES__ minutes after idx opened it.</p>
 </footer>
 </main>
 <script>
 const target = location.origin + location.pathname;
-document.getElementById('bookmarklet').href = `javascript:(()=>{const m=document.cookie.match(/(?:^|;\\s*)credentialStorage=([^;]*)/);if(!m){alert('No Stockbit session in this browser: log in to stockbit.com first.');return}window.open(${JSON.stringify(target)}+'#t='+encodeURIComponent(m[1]))})()`;
+document.getElementById('bookmarklet').href = `javascript:(()=>{const c=document.cookie,m=c.match(/(?:^|;\\s*)__STORE_COOKIE__=([^;]*)/),v=m?m[1]:'';let s='';try{s=decodeURIComponent(v)}catch(e){}if(/"(access|refresh)"/.test(s)){window.open(${JSON.stringify(target)}+'#t='+encodeURIComponent(v));return}if(/"user"/.test(s)||/(?:^|;\\s*)__SIGNED_IN_FLAG_COOKIE__=y/.test(c)){window.open(${JSON.stringify(target)}+'#cookie-only');return}alert('No Stockbit session in this browser: log in to stockbit.com first.')})()`;
 const app = document.getElementById('app');
 const done = document.getElementById('done');
 const statusEl = document.getElementById('status');
 const manual = document.getElementById('manual');
+const cookieOnly = document.getElementById('cookie-only');
 const paste = document.getElementById('paste');
 const head = document.querySelector('.head');
 const buttons = [document.getElementById('send'), document.getElementById('clip')];
@@ -609,7 +624,7 @@ function askForPaste(message) {
 async function send(value) {
   const text = (value || '').trim();
   if (busy) { return false; }
-  if (!text) { askForPaste('Paste the credentialStorage value first.'); return false; }
+  if (!text) { askForPaste('Paste the copied request or cookie first.'); return false; }
   setBusy(true);
   setStatus('Checking the session with Stockbit\u2026', 'pending');
   try {
@@ -649,7 +664,11 @@ paste.addEventListener('keydown', (event) => {
     send(paste.value);
   }
 });
-if (location.hash.startsWith('#t=')) {
+if (location.hash === '#cookie-only') {
+  history.replaceState(null, '', location.pathname);
+  cookieOnly.hidden = false;
+  askForPaste('');
+} else if (location.hash.startsWith('#t=')) {
   const value = decodeURIComponent(location.hash.slice(3));
   history.replaceState(null, '', location.pathname);
   send(value).then((ok) => {
@@ -795,6 +814,27 @@ mod tests {
         assert!(page.contains("https://stockbit.com/symbol/BBCA"));
         assert!(page.contains("Send my Stockbit session"));
         assert!(page.contains("Paste from clipboard"));
+        assert!(!page.contains("__"), "every placeholder is filled");
+    }
+
+    #[test]
+    fn test_page_html_sends_a_cookie_only_account_to_the_copy_steps() {
+        let page = page_html(Duration::from_secs(900));
+        assert!(
+            page.contains("+'#cookie-only'") && page.contains("location.hash === '#cookie-only'"),
+            "a store without tokens brings the user back to copy the session by hand"
+        );
+        for named in [
+            API_HOST,
+            REFRESH_COOKIE,
+            STORE_COOKIE,
+            SIGNED_IN_FLAG_COOKIE,
+        ] {
+            assert!(page.contains(named), "the page names {named}");
+        }
+        for step in ["Copy as cURL", "Copy as PowerShell", "without logging out"] {
+            assert!(page.contains(step), "{step}");
+        }
     }
 
     /// A value pasted in the terminal goes through the same check as the
