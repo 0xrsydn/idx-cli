@@ -190,13 +190,12 @@ Bring the local ownership database up to the published KSEI snapshot. It reads a
 
 ## `screen_stocks`
 
-Run a stock screen. `top-performers`/`worst-performers` rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every stock listed in the region by market cap or volume; `large-cap` compares market caps in the region's currency only and leaves out, with a warning, stocks whose market cap MSN states in another (rows elsewhere name it in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures (compare_stocks has them, for IDX tickers). An empty `data` means no stock matched. Rows carry `as_of` and, for the IDX region, `behind_session` as in get_quotes; behind rows rank after current ones. Other regions return the exchange's own symbols (not IDX tickers) with prices to four decimals in the row's `currency` (absent for IDR, whose prices are whole rupiah), and a `us` screen of every listed stock ranks its 5000 largest, the most MSN returns.
+Run a stock screen over IDX-listed stocks. `top-performers`/`worst-performers` rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every IDX-listed stock by market cap or volume; `large-cap` leaves out, with a warning, stocks whose market cap MSN states in a currency other than rupiah (named in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures (compare_stocks has them). An empty `data` means no stock matched. Rows carry `as_of` and `behind_session` as in get_quotes; behind rows rank after current ones.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `filter` | `top-performers` / `worst-performers` / `high-dividend` / `low-pe` / `52w-high` / `52w-low` / `high-volume` / `large-cap` | no | Screen to run (default "top-performers"). |
 | `limit` | integer | no | Maximum results (default 50, at most 200). |
-| `region` | `id` / `us` / `sg` / `hk` / `jp` | no | Market region (default "id"). |
 
 ## `search_investors`
 

@@ -196,10 +196,8 @@ idx stocks screen --filter high-dividend --limit 20
 | `low-pe` | MSN's low P/E list in MSN's order, without P/E figures; it can be empty |
 
 A screen nothing matches prints `No stocks matched this screen.` (`[]` in
-JSON). IDX rows MSN has not updated since an earlier session rank after
-current ones. `--region us|sg|hk|jp` screens those exchanges and returns
-their own symbols; a `us` screen of every listed stock ranks its 5000
-largest, the most MSN returns.
+JSON). Rows MSN has not updated since an earlier session rank after current
+ones. Screens cover IDX-listed stocks only.
 
 Screen results pipe straight into `compare`:
 

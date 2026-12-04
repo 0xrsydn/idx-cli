@@ -250,14 +250,9 @@ impl Market<'_> {
         policy: CachePolicy,
     ) -> Result<Fetched<Vec<Quote>>, IdxError> {
         let idx = self.idx;
-        let ScreenQuery {
-            filter,
-            region,
-            limit,
-        } = *query;
+        let ScreenQuery { filter, limit } = *query;
         let scope = ScreenerScope {
             universe: filter.universe(),
-            region,
             limit: (!filter.needs_full_list()).then_some(limit),
             with_dividend_yield: filter == ScreenFilter::HighDividend,
         };
@@ -267,8 +262,8 @@ impl Market<'_> {
             ScreenerUniverse::EveryListedStock => "every-listed-stock",
         };
         let key = match scope.limit {
-            Some(limit) => format!("{universe}:{region}:{limit}"),
-            None => format!("{universe}:{region}:all"),
+            Some(limit) => format!("{universe}:{limit}"),
+            None => format!("{universe}:all"),
         };
         let screener = idx.provider.screener_provider("screen")?;
         let mut fetched = cached_fetch(
@@ -285,15 +280,13 @@ impl Market<'_> {
             || screener.screener(&scope),
             Ok,
         )?;
-        if region == ScreenRegion::Id {
-            let session = latest_session(Utc::now());
-            for quote in &mut fetched.data {
-                mark_behind_session(quote, session);
-            }
+        let session = latest_session(Utc::now());
+        for quote in &mut fetched.data {
+            mark_behind_session(quote, session);
         }
         fetched.data.retain(|quote| filter.admits(quote));
         if filter == ScreenFilter::LargeCap
-            && let Some(notice) = keep_market_caps_in_currency(&mut fetched.data, region.currency())
+            && let Some(notice) = keep_market_caps_in_currency(&mut fetched.data, "IDR")
         {
             crate::runtime::warn(notice);
         }
@@ -341,7 +334,6 @@ fn mark_behind_session(quote: &mut Quote, session: NaiveDate) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenQuery {
     pub filter: ScreenFilter,
-    pub region: ScreenRegion,
     pub limit: usize,
 }
 
@@ -438,72 +430,6 @@ impl FromStr for ScreenFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScreenRegion {
-    Id,
-    Us,
-    Sg,
-    Hk,
-    Jp,
-}
-
-impl ScreenRegion {
-    pub const ALL: [Self; 5] = [Self::Id, Self::Us, Self::Sg, Self::Hk, Self::Jp];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Id => "id",
-            Self::Us => "us",
-            Self::Sg => "sg",
-            Self::Hk => "hk",
-            Self::Jp => "jp",
-        }
-    }
-
-    pub fn currency(self) -> &'static str {
-        match self {
-            Self::Id => "IDR",
-            Self::Us => "USD",
-            Self::Sg => "SGD",
-            Self::Hk => "HKD",
-            Self::Jp => "JPY",
-        }
-    }
-
-    pub(crate) fn msn_key(self) -> &'static str {
-        match self {
-            Self::Id => "st_reg_id",
-            Self::Us => "st_reg_us",
-            Self::Sg => "st_reg_sg",
-            Self::Hk => "st_reg_hk",
-            Self::Jp => "st_reg_jp",
-        }
-    }
-}
-
-impl fmt::Display for ScreenRegion {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for ScreenRegion {
-    type Err = IdxError;
-
-    fn from_str(value: &str) -> Result<Self, IdxError> {
-        Self::ALL
-            .into_iter()
-            .find(|region| region.as_str() == value)
-            .ok_or_else(|| {
-                let names: Vec<_> = Self::ALL.iter().map(|r| r.as_str()).collect();
-                IdxError::InvalidInput(format!(
-                    "invalid screener region '{value}' (expected one of: {})",
-                    names.join(", ")
-                ))
-            })
-    }
-}
-
 fn keep_market_caps_in_currency(quotes: &mut Vec<Quote>, currency: &str) -> Option<String> {
     let screened = quotes.len();
     let mut left_out = std::collections::BTreeSet::new();
@@ -581,8 +507,8 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
 #[cfg(test)]
 mod tests {
     use super::{
-        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, ScreenRegion,
-        latest_session, mark_behind_session, rank_screener_quotes, sort_screener_quotes,
+        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, latest_session,
+        mark_behind_session, rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::{Price, Quote};
     use crate::error::IdxError;
@@ -869,21 +795,9 @@ mod tests {
     }
 
     #[test]
-    fn invalid_screener_region_returns_error() {
-        let err = "eu"
-            .parse::<ScreenRegion>()
-            .expect_err("invalid region should fail");
-        assert!(matches!(err, IdxError::InvalidInput(_)));
-        assert!(err.to_string().contains("invalid screener region"));
-    }
-
-    #[test]
     fn screen_names_round_trip() {
         for filter in ScreenFilter::ALL {
             assert_eq!(filter.as_str().parse::<ScreenFilter>().unwrap(), filter);
-        }
-        for region in ScreenRegion::ALL {
-            assert_eq!(region.as_str().parse::<ScreenRegion>().unwrap(), region);
         }
     }
 }

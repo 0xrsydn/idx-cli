@@ -18,7 +18,7 @@ use idx_core::error::IdxError;
 use idx_core::financial::{EarningsFilter, StatementFilter};
 use idx_core::flow::types::FlowRange;
 use idx_core::investor::{HolderSource, Investor, OwnershipStatus};
-use idx_core::market::{ScreenFilter, ScreenQuery, ScreenRegion};
+use idx_core::market::{ScreenFilter, ScreenQuery};
 use idx_core::movements::types::MovementQuery;
 use idx_core::ownership::types::ChangeRow;
 use idx_core::{CachePolicy, Fetched, Idx, runtime};
@@ -321,33 +321,24 @@ carries `partial: true`."
     #[tool(
         title = "Stock screener",
         annotations(read_only_hint = true, open_world_hint = true),
-        description = "Run a stock screen. `top-performers`/`worst-performers` rank MSN's \
-performer lists by day change. `large-cap` and `high-volume` rank every stock listed in the \
-region by market cap or volume; `large-cap` compares market caps in the region's currency only \
-and leaves out, with a warning, stocks whose market cap MSN states in another (rows elsewhere \
-name it in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or \
+        description = "Run a stock screen over IDX-listed stocks. `top-performers`/`worst-performers` \
+rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every IDX-listed \
+stock by market cap or volume; `large-cap` leaves out, with a warning, stocks whose market cap \
+MSN states in a currency other than rupiah (named in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or \
 bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's \
 high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only \
 this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures \
-(compare_stocks has them, for IDX tickers). An empty `data` means no stock matched. Rows carry \
-`as_of` and, for the IDX region, `behind_session` as in get_quotes; behind rows rank after \
-current ones. Other regions return the exchange's own symbols (not IDX tickers) with prices \
-to four decimals in the row's `currency` (absent for IDR, whose prices are whole rupiah), and \
-a `us` screen of every listed stock ranks its 5000 largest, the most MSN returns."
+(compare_stocks has them). An empty `data` means no stock matched. Rows carry \
+`as_of` and `behind_session` as in get_quotes; behind rows rank after current ones."
     )]
     async fn screen_stocks(&self, params: Parameters<ScreenParams>) -> ToolResult {
-        let ScreenParams {
-            filter,
-            region,
-            limit,
-        } = params.0;
+        let ScreenParams { filter, limit } = params.0;
         self.live(move |idx| {
             let query = ScreenQuery {
                 filter: filter
                     .as_deref()
                     .unwrap_or("top-performers")
                     .parse::<ScreenFilter>()?,
-                region: region.as_deref().unwrap_or("id").parse::<ScreenRegion>()?,
                 limit: bounded_limit("limit", limit, SCREEN_LIMIT, MAX_SCREEN_LIMIT)?,
             };
             idx.market().screen(&query, CachePolicy::Default)

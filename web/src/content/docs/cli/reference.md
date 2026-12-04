@@ -902,9 +902,8 @@ Usage: idx stocks screen [OPTIONS]
 Options:
       --filter <FILTER>      Screen to run (see Filters below) [default: top-performers]
   -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
-      --no-color             Disable colored output
-      --region <REGION>      Market: id, us, sg, hk or jp [default: id]
       --limit <LIMIT>        Most rows to return [default: 50]
+      --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
       --provider <PROVIDER>  Market data provider [default: general.provider, else msn] [possible values: yahoo, msn, stockbit]
@@ -921,16 +920,11 @@ Filters:
   low-pe                            MSN's low P/E list in MSN's order, without P/E figures;
                                     it can be empty
 
-large-cap compares market caps in the region's currency and leaves out, with a
-warning, stocks whose market cap MSN states in another.
-
-IDX rows behind the latest session rank after current ones. Regions other than id
-return each exchange's own symbols, priced in their currency (JSON `currency`).
-A us screen of every listed stock ranks the 5000 largest, the most MSN returns.
+large-cap leaves out, with a warning, stocks whose market cap MSN states in a
+currency other than rupiah. Rows behind the latest session rank after current ones.
 
 Examples:
   idx stocks screen --filter large-cap --limit 10
-  idx stocks screen --filter top-performers --region us
   idx stocks screen --filter high-dividend | jq -r '.[].symbol' | idx stocks compare -
 ```
 

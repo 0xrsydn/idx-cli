@@ -67,7 +67,7 @@ let quotes: Vec<Fetched<Quote>> = idx.market().quotes(&["BBCA", "BBRI"], policy)
 let source = idx.market().history_source(None);   // which provider serves history
 let candles: Fetched<Vec<Ohlc>> =
     idx.market().history("BBCA", &Period::ThreeMonths, &Interval::Day, source, policy)?;
-let screen: Fetched<Vec<Quote>> = idx.market().screen(&ScreenQuery { filter, region, limit }, policy)?;
+let screen: Fetched<Vec<Quote>> = idx.market().screen(&ScreenQuery { filter, limit }, policy)?;
 
 // financial
 let report: Fetched<FinancialStatements> =
@@ -107,7 +107,7 @@ Key decisions:
 - **Mock provider behind a `testing` feature.** Done: `MockProvider` and the
   embedded MSN fixtures compile only with idx-core's `testing` feature, which
   idx-cli enables as a dev-dependency.
-- **Typed inputs.** Screener filters, regions, statement and earnings filters
+- **Typed inputs.** Screener filters, statement and earnings filters
   become enums with `FromStr`, so validation is identical across frontends.
 
 ## What Moves Out of `crates/idx-cli/src/cli/`
@@ -117,7 +117,7 @@ Key decisions:
 | `fetch_with_cache`, `cache_bucket`, offline/stale handling (`cli/stocks.rs`) | `idx-core` cache layer, behind `CachePolicy` |
 | `build_technical_report`, `fetch_fundamental_analysis_report` | `analysis` |
 | `filter_financial_statements`, `filter_earnings_report` | `financial` |
-| `screener_filter_key`, `screener_region_key`, `sort_screener_quotes`, full-list fetch | `market::screen` |
+| `screener_filter_key`, `sort_screener_quotes`, full-list fetch | `market::screen` |
 | ownership command orchestration (`cli/ownership.rs`) | `investor` |
 | `IdxConfig.output`, `no_color` | stay in `idx-cli` |
 
@@ -221,7 +221,7 @@ keeps the tool list short for agents:
 | --- | --- | --- |
 | `get_quotes` | `symbols[]` | `market().quotes` |
 | `get_price_history` | `symbol`, `period`, `interval` | `market().history` |
-| `screen_stocks` | `filter`, `region`, `limit` | `market().screen` |
+| `screen_stocks` | `filter`, `limit` | `market().screen` |
 | `get_company` | `symbol`, `sections[]` (profile, financials, earnings, sentiment, insights, news) | `financial()` |
 | `analyze_stock` | `symbol`, `kinds[]` (technical, growth, valuation, risk) | `analysis()` |
 | `compare_stocks` | `symbols[]` | `analysis()` |

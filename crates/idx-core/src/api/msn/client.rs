@@ -318,7 +318,7 @@ impl MsnClient {
             "{MSN_ASSETS_BASE_URL}Finance/Screener?apikey={MSN_PUBLIC_FRONTEND_API_KEY}&wrapodata=false"
         );
         let region = ScreenerFilter {
-            key: scope.region.msn_key().to_string(),
+            key: "st_reg_id".to_string(),
             key_group: "st_reg_".to_string(),
             is_range: false,
         };
@@ -355,17 +355,10 @@ impl MsnClient {
         if scope.limit.is_some() {
             return self.post_screener(&url, &req);
         }
-        let capped = match scope.universe {
-            ScreenerUniverse::List(_) => CappedList::Reject,
-            ScreenerUniverse::EveryListedStock => CappedList::KeepLargestByMarketCap,
-        };
-        fetch_complete_screener(
-            |limit| {
-                req.limit = limit;
-                self.post_screener(&url, &req)
-            },
-            capped,
-        )
+        fetch_complete_screener(|limit| {
+            req.limit = limit;
+            self.post_screener(&url, &req)
+        })
     }
 
     pub(super) fn fetch_chart(
@@ -387,15 +380,8 @@ impl MsnClient {
 const MSN_SCREENER_FIRST_BATCH: usize = 500;
 const MSN_SCREENER_MOST_ROWS_PER_REQUEST: usize = 5000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CappedList {
-    Reject,
-    KeepLargestByMarketCap,
-}
-
 fn fetch_complete_screener(
     mut fetch: impl FnMut(usize) -> Result<RawScreenerResponse, IdxError>,
-    capped: CappedList,
 ) -> Result<RawScreenerResponse, IdxError> {
     let total_count = |response: &RawScreenerResponse| {
         response
@@ -409,18 +395,7 @@ fn fetch_complete_screener(
     if rows(&response) < reachable {
         response = fetch(reachable)?;
     }
-    let count = total_count(&response)?;
-    let returned = rows(&response);
-    if returned >= count {
-        return Ok(response);
-    }
-    if capped == CappedList::KeepLargestByMarketCap
-        && returned >= count.min(MSN_SCREENER_MOST_ROWS_PER_REQUEST)
-    {
-        crate::runtime::warn(format!(
-            "MSN returns at most {MSN_SCREENER_MOST_ROWS_PER_REQUEST} of this region's {count} \
-             stocks; the screen ranks the {returned} largest by market cap"
-        ));
+    if rows(&response) >= total_count(&response)? {
         return Ok(response);
     }
     Err(IdxError::ParseError(
@@ -447,7 +422,7 @@ fn msn_chart_type(period: &Period, interval: &Interval) -> Result<&'static str, 
 
 #[cfg(test)]
 mod tests {
-    use super::{CappedList, fetch_complete_screener, msn_chart_type};
+    use super::{fetch_complete_screener, msn_chart_type};
     use crate::api::msn::raw_types::RawScreenerResponse;
     use crate::api::types::{Interval, Period};
     use crate::error::IdxError;
@@ -465,11 +440,9 @@ mod tests {
 
     #[test]
     fn full_screener_includes_candidates_beyond_initial_batch() {
-        let response = fetch_complete_screener(
-            |limit| Ok(screener_response(Some(600), limit.min(600))),
-            CappedList::Reject,
-        )
-        .expect("complete list");
+        let response =
+            fetch_complete_screener(|limit| Ok(screener_response(Some(600), limit.min(600))))
+                .expect("complete list");
         let symbols: Vec<_> = response
             .quote
             .unwrap()
@@ -486,43 +459,31 @@ mod tests {
 
     #[test]
     fn full_screener_rejects_a_truncated_total_response() {
-        for capped in [CappedList::Reject, CappedList::KeepLargestByMarketCap] {
-            let err = fetch_complete_screener(|_| Ok(screener_response(Some(600), 500)), capped)
-                .expect_err("truncated list must not be ranked as complete");
-            assert!(matches!(err, IdxError::ParseError(_)), "{capped:?}");
-        }
+        let err = fetch_complete_screener(|_| Ok(screener_response(Some(600), 500)))
+            .expect_err("truncated list must not be ranked as complete");
+        assert!(matches!(err, IdxError::ParseError(_)));
     }
 
     #[test]
-    fn full_universe_beyond_one_msn_request_keeps_the_largest_rows() {
+    fn a_list_beyond_one_msn_request_is_rejected_not_ranked_in_part() {
         let mut requested = Vec::new();
         let msn_caps_rows_per_request = |limit: usize| {
             requested.push(limit);
             Ok(screener_response(Some(6237), limit.min(5000)))
         };
-        let response = fetch_complete_screener(
-            msn_caps_rows_per_request,
-            CappedList::KeepLargestByMarketCap,
-        )
-        .expect("a market-cap ordered universe is usable when capped");
-        assert_eq!(response.quote.unwrap().len(), 5000);
+        let err = fetch_complete_screener(msn_caps_rows_per_request)
+            .expect_err("a capped list is not the list");
+        assert!(matches!(err, IdxError::ParseError(_)));
         assert_eq!(
             requested,
             [500, 5000],
             "never ask MSN for more rows than one request returns"
         );
-
-        let err = fetch_complete_screener(
-            |limit| Ok(screener_response(Some(6237), limit.min(5000))),
-            CappedList::Reject,
-        )
-        .expect_err("a capped list is not the list");
-        assert!(matches!(err, IdxError::ParseError(_)));
     }
 
     #[test]
     fn full_screener_requires_a_total_count() {
-        let err = fetch_complete_screener(|_| Ok(screener_response(None, 500)), CappedList::Reject)
+        let err = fetch_complete_screener(|_| Ok(screener_response(None, 500)))
             .expect_err("unknown completeness must not be treated as a full list");
         assert!(matches!(err, IdxError::ParseError(_)));
     }

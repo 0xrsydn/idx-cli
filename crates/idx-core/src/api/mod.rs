@@ -13,7 +13,6 @@ use chrono::FixedOffset;
 use crate::broker::types::BrokerQuery;
 use crate::config::{HistoryProviderKind, ProviderKind};
 use crate::error::IdxError;
-use crate::market::ScreenRegion;
 use types::{
     Bar, CompanyProfile, EarningsReport, FinancialStatements, Fundamentals, InsightData, Interval,
     Intraday, NewsItem, OrderBook, Period, Quote, SentimentData,
@@ -161,7 +160,6 @@ pub enum ScreenerUniverse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenerScope {
     pub universe: ScreenerUniverse,
-    pub region: ScreenRegion,
     pub limit: Option<usize>,
     pub with_dividend_yield: bool,
 }

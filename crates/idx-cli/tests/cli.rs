@@ -3295,12 +3295,12 @@ fn msn_screen_rejects_invalid_filter() {
 }
 
 #[test]
-fn msn_screen_rejects_invalid_region_in_json_mode() {
+fn msn_screen_covers_idx_only_and_takes_no_region() {
     run_error_json(
-        test_bin("msn-screen-invalid-region-json")
+        test_bin("msn-screen-no-region-json")
             .env("IDX_PROVIDER", "msn")
             .env("IDX_USE_MOCK_PROVIDER", "1")
-            .args(["-o", "json", "stocks", "screen", "--region", "eu"]),
+            .args(["-o", "json", "stocks", "screen", "--region", "us"]),
         "INVALIDINPUT",
     );
 }
@@ -3485,105 +3485,6 @@ fn msn_screen_ranks_complete_candidates_and_caches_before_limit() {
 }
 
 #[test]
-fn msn_screen_outside_idx_returns_the_exchange_symbols() {
-    let root = test_env_dir("screen-regional-symbols");
-    let fixture = fixture_path("msn_screener_us_topperfs.json");
-    for region in ["us", "sg", "hk", "jp"] {
-        let mut cmd = screener_fixture_command(&root, &fixture, "top-performers", 4);
-        cmd.args(["--region", region]);
-        let rows = run_success_json(&mut cmd);
-        let mut symbols = screener_symbols(&rows);
-        symbols.sort_unstable();
-        assert_eq!(
-            symbols,
-            ["AXTI", "MGRT", "OBX", "SNDK"],
-            "{region}: a non-IDX screen must not relabel its rows as IDX tickers"
-        );
-    }
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn msn_screen_outside_idx_keeps_sub_dollar_prices_and_names_the_currency() {
-    let root = test_env_dir("screen-sg-decimals");
-    let fixture = fixture_path("msn_screener_sg_topperfs.json");
-    let mut cmd = screener_fixture_command(&root, &fixture, "top-performers", 4);
-    cmd.args(["--region", "sg"]);
-    let rows = run_success_json(&mut cmd);
-    let medi = rows
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["symbol"] == "Z4D")
-        .expect("Z4D row");
-    assert_eq!(medi["price"], serde_json::json!(0.043), "{medi}");
-    assert_eq!(medi["prev_close"], serde_json::json!(0.041), "{medi}");
-    assert_eq!(medi["change"], serde_json::json!(0.002), "{medi}");
-    assert_eq!(medi["currency"], "SGD", "{medi}");
-
-    let mut table = bin_with_root(&root);
-    table
-        .env("IDX_PROVIDER", "msn")
-        .env("IDX_USE_MOCK_PROVIDER", "1")
-        .env("IDX_MOCK_MSN_SCREENER_FIXTURE", &fixture)
-        .args([
-            "-o", "table", "stocks", "screen", "--region", "sg", "--limit", "4",
-        ]);
-    let table = run_success_stdout(&mut table);
-    assert!(table.contains("0.043"), "{table}");
-    assert!(table.contains("+0.002"), "{table}");
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn msn_large_cap_ranks_only_market_caps_in_the_region_currency() {
-    let root = test_env_dir("screen-us-large-cap-currency");
-    let fixture = fixture_path("msn_screener_us_universe.json");
-    let mut cmd = screener_fixture_command(&root, &fixture, "large-cap", 50);
-    cmd.args(["--region", "us"]);
-    let output = cmd.output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        screener_symbols(&rows),
-        ["AAPL", "NVDA", "GOOGL", "MSFT", "LTM", "SID", "SUZ"],
-        "LATAM's 13.6T peso market cap must not outrank Apple's dollars"
-    );
-    assert_eq!(rows[4]["market_cap"], 13_338_732_880_u64);
-    assert!(
-        rows.as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row.get("market_cap_currency").is_none()),
-        "{rows}"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("leaves out 3 of 10") && stderr.contains("(CAD, CLP, GBP)"),
-        "{stderr}"
-    );
-
-    let mut table = bin_with_root(&root);
-    table
-        .env("IDX_PROVIDER", "msn")
-        .env("IDX_USE_MOCK_PROVIDER", "1")
-        .env("IDX_MOCK_MSN_SCREENER_FIXTURE", &fixture)
-        .args([
-            "-o",
-            "table",
-            "stocks",
-            "screen",
-            "--filter",
-            "high-volume",
-            "--region",
-            "us",
-        ]);
-    let table = run_success_stdout(&mut table);
-    assert!(table.contains("13,654,250,000,000 CLP"), "{table}");
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn yahoo_history_outside_idx_keeps_the_cents() {
     let history_fixture = fixture_path("chart_d05_si_5d.json");
     let output = test_bin("yahoo-history-sgd")
@@ -3755,13 +3656,6 @@ fn msn_screen_flags_idx_rows_behind_the_session() {
     let mut offline = screener_fixture_command(&root, &fixture, "top-performers", 3);
     offline.env("IDX_MOCK_ERROR", "1").arg("--offline");
     assert_eq!(behind(&run_success_json(&mut offline)), [true; 3]);
-    let mut us = screener_fixture_command(&root, &fixture, "top-performers", 3);
-    us.args(["--region", "us"]);
-    assert_eq!(
-        behind(&run_success_json(&mut us)),
-        [false; 3],
-        "idx's session rule says nothing about other exchanges"
-    );
     fs::remove_dir_all(root).unwrap();
 }
 

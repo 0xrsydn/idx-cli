@@ -6,7 +6,7 @@ use idx_core::api::types::{Interval, Period};
 use idx_core::broker::types::{BrokerBoard, BrokerInvestor};
 use idx_core::corporate::types::ActionKind;
 use idx_core::flow::types::FlowSource;
-use idx_core::market::{ScreenFilter, ScreenRegion};
+use idx_core::market::ScreenFilter;
 use idx_core::movements::types::{ActionFilter, MAX_PAGES};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
@@ -79,15 +79,12 @@ pub struct LoginParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ScreenParams {
     /// Screen to run (default "top-performers").
     #[serde(default)]
     #[schemars(schema_with = "filter_schema")]
     pub filter: Option<String>,
-    /// Market region (default "id").
-    #[serde(default)]
-    #[schemars(schema_with = "region_schema")]
-    pub region: Option<String>,
     /// Maximum results (default 50, at most 200).
     #[serde(default)]
     pub limit: Option<usize>,
@@ -352,10 +349,6 @@ fn interval_schema(_: &mut SchemaGenerator) -> Schema {
 
 fn filter_schema(_: &mut SchemaGenerator) -> Schema {
     string_enum(ScreenFilter::ALL.map(ScreenFilter::as_str).to_vec())
-}
-
-fn region_schema(_: &mut SchemaGenerator) -> Schema {
-    string_enum(ScreenRegion::ALL.map(ScreenRegion::as_str).to_vec())
 }
 
 fn investor_schema(_: &mut SchemaGenerator) -> Schema {

@@ -219,54 +219,10 @@ fn screen_symbols(screen: &Value) -> Vec<String> {
 }
 
 #[test]
-fn screen_stocks_outside_idx_returns_the_exchange_symbols() {
-    for region in ["us", "sg", "hk", "jp"] {
-        let screen = screen_with_fixture(
-            "msn_screener_us_topperfs.json",
-            json!({"filter": "top-performers", "region": region, "limit": 3}),
-        );
-        assert_fetched(&screen);
-        let symbols = screen_symbols(&screen);
-        assert_eq!(symbols.len(), 3, "{region}");
-        assert!(
-            symbols.iter().all(|symbol| !symbol.ends_with(".JK")),
-            "{region}: {symbols:?}"
-        );
-    }
-}
-
-#[test]
-fn screen_stocks_outside_idx_keeps_sub_dollar_prices() {
-    let screen = screen_with_fixture(
-        "msn_screener_sg_topperfs.json",
-        json!({"filter": "top-performers", "region": "sg", "limit": 4}),
-    );
-    let rows = screen["data"].as_array().unwrap();
-    assert_eq!(rows.len(), 4);
-    for row in rows {
-        assert!(row["price"].as_f64().unwrap() > 0.0, "{row}");
-        assert_eq!(row["currency"], "SGD", "{row}");
-    }
-    let medi = rows.iter().find(|row| row["symbol"] == "Z4D").unwrap();
-    assert_eq!(medi["price"], json!(0.043), "{medi}");
-}
-
-#[test]
-fn screen_stocks_large_cap_compares_market_caps_in_one_currency() {
-    let screen = screen_with_fixture(
-        "msn_screener_us_universe.json",
-        json!({"filter": "large-cap", "region": "us", "limit": 3}),
-    );
-    assert_eq!(screen_symbols(&screen), ["AAPL", "NVDA", "GOOGL"]);
-    let warnings = screen["warnings"].to_string();
-    assert!(warnings.contains("leaves out 3 of 10"), "{screen}");
-}
-
-#[test]
 fn screen_stocks_idx_rows_keep_integer_prices_and_no_currency() {
     let screen = screen_with_fixture(
         "msn_screener_id_universe.json",
-        json!({"filter": "large-cap", "region": "id", "limit": 3}),
+        json!({"filter": "large-cap", "limit": 3}),
     );
     for row in screen["data"].as_array().unwrap() {
         assert!(row["price"].is_i64(), "{row}");
@@ -275,20 +231,33 @@ fn screen_stocks_idx_rows_keep_integer_prices_and_no_currency() {
 }
 
 #[test]
+fn screen_stocks_refuses_a_region_rather_than_answering_with_idx_stocks() {
+    let mut client = Client::start_with_env(&[], false, &[("IDX_PROVIDER", "msn")]);
+    let result = client.request(
+        "tools/call",
+        json!({"name": "screen_stocks", "arguments": {"filter": "large-cap", "region": "us"}}),
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("unknown field `region`")),
+        "an agent asking for US stocks must learn screens are IDX-only: {result}"
+    );
+}
+
+#[test]
 fn screen_stocks_large_cap_ranks_the_whole_market() {
     let screen = screen_with_fixture(
         "msn_screener_id_universe.json",
-        json!({"filter": "large-cap", "region": "id", "limit": 3}),
+        json!({"filter": "large-cap", "limit": 3}),
     );
     assert_eq!(screen_symbols(&screen), ["BBCA.JK", "BBRI.JK", "BREN.JK"]);
 }
 
 #[test]
 fn screen_stocks_with_no_matching_stocks_returns_no_rows() {
-    let screen = screen_with_fixture(
-        "msn_screener_id_lowpe.json",
-        json!({"filter": "low-pe", "region": "id"}),
-    );
+    let screen = screen_with_fixture("msn_screener_id_lowpe.json", json!({"filter": "low-pe"}));
     assert_fetched(&screen);
     assert_eq!(screen["data"], json!([]));
 }
@@ -297,7 +266,7 @@ fn screen_stocks_with_no_matching_stocks_returns_no_rows() {
 fn screen_stocks_52w_high_returns_only_stocks_near_the_high() {
     let screen = screen_with_fixture(
         "msn_screener_id_universe.json",
-        json!({"filter": "52w-high", "region": "id", "limit": 50}),
+        json!({"filter": "52w-high", "limit": 50}),
     );
     let rows = screen["data"].as_array().unwrap();
     assert_eq!(rows.len(), 6);
@@ -310,7 +279,7 @@ fn screen_stocks_52w_high_returns_only_stocks_near_the_high() {
 fn screen_stocks_high_dividend_carries_the_yield() {
     let screen = screen_with_fixture(
         "msn_screener_id_highdividend.json",
-        json!({"filter": "high-dividend", "region": "id", "limit": 2}),
+        json!({"filter": "high-dividend", "limit": 2}),
     );
     assert_eq!(screen["data"][0]["symbol"], "PSAB.JK");
     assert_eq!(screen["data"][0]["dividend_yield_pct"], 36.6282);

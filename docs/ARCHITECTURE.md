@@ -117,37 +117,37 @@ WIB as the fallback.
   `behind_session` when `as_of` is before the latest weekday whose session has
   ended (16:15 WIB). It is computed on return, not cached; MSN can lag the close
   by hours, and on an exchange holiday every quote reads as behind. Only `.JK`
-  quotes, `--region id` screens and `stocks intraday` are marked; other exchanges keep other hours.
+  quotes, screens and `stocks intraday` are marked; other exchanges keep other hours.
   Table output notes behind quotes, and calls those over seven days old not
   current.
 - Quote and candle prices are `Price` values in the quote's `currency`. IDR
   prices round to whole rupiah, as before; other currencies keep up to four
   decimals (Yahoo's `priceHint` when it sends one, which also strips the
   single-precision noise of its candles), so an SGX penny stock reads `0.043`,
-  not `0`. `currency` comes from MSN's `currency` (else the screened region's)
-  or Yahoo's `meta.currency`, and is left out of JSON for IDR so IDX output is
+  not `0`. `currency` comes from MSN's `currency` (else IDR) or Yahoo's
+  `meta.currency`, and is left out of JSON for IDR so IDX output is
   unchanged.
 - `change`, `change_pct`, and `volume` are nullable when the provider omits them;
   JSON consumers must not assume these fields are always numeric.
 - Listed MSN instruments without a price return `NOMARKETDATA`; unknown symbols
   still return `SYMBOLNOTFOUND`. Empty sentiment responses represent no votes.
-- Screens draw from one of two MSN universes. Performer, dividend and P/E
+- Screens cover IDX only (`st_reg_id`); the other exchanges MSN can screen were
+  dropped because idx-cli takes IDX tickers. Screens draw from one of two MSN
+  universes. Performer, dividend and P/E
   screens query an MSN list (`st_list_*`, ordered by one-year return).
-  High-volume, large-cap and 52-week screens query the region with no list
+  High-volume, large-cap and 52-week screens query IDX with no list
   filter and no order key, which is every listed stock (887 on IDX) in MSN's
   default order, roughly market cap descending; MSN has no list key for the
   first two (`st_list_largecap`, `st_list_highvol` and `st_list_mostactive`
   return no rows), and its `st_list_52wkhi`/`st_list_52wklow` lists hold
   stocks far from either end of their range while missing ones at it.
-- MSN states each row's market cap currency (`marketCapCurrency`), which can
-  differ from the region's: a December 2026 survey found 251 of the 5000 us
-  rows in another currency (196 CAD, 18 CHF, LATAM's `LTM` in CLP at 13.6T,
-  ...), 70 of 579 on sg (IDR depositary receipts at 753T), 30 of 2796 on hk, 2
-  of 3970 on jp and none on IDX, plus 23 rows stating none (`""`). MSN sends no
-  exchange rate (its `marketCapSort` is always 0), so rows name it in
-  `market_cap_currency` when it differs from `currency`, `large-cap` ranks only
-  market caps in the region's currency and warns how many it left out, and a
-  market cap MSN states in no currency (`""`) is withheld as `null`. Screens
+- MSN states each row's market cap currency (`marketCapCurrency`). A December
+  2026 survey found every IDX row in IDR, but other exchanges mixed currencies
+  and some rows stated none (`""`). MSN sends no exchange rate (its
+  `marketCapSort` is always 0), so rows name it in `market_cap_currency` when it
+  differs from `currency`, `large-cap` ranks only rupiah market caps and warns
+  how many it left out, and a market cap MSN states in no currency is withheld
+  as `null`. Screens
   cache under `screen-v2`, so rows parsed before this are never served.
 - 52-week screens keep rows with `week52_position` at least
   `AT_52W_HIGH_MIN_POSITION` (0.95) or at most `AT_52W_LOW_MAX_POSITION` (0.05).
@@ -160,12 +160,11 @@ WIB as the fallback.
   `--limit`. MSN ignores `pageIndex`, so the provider uses the response's
   `count` to request the full list when the initial batch is incomplete, and
   rejects a still-truncated list. One request returns at most 5000 rows (5500
-  returns none): a region larger than that (6237 US stocks) keeps the 5000
-  largest of the market-cap ordered universe, with a warning.
-- Ranking puts IDX rows that are `behind_session` after current ones instead
+  returns none), well above IDX's listings.
+- Ranking puts rows that are `behind_session` after current ones instead
   of dropping them: after 16:15 WIB, until MSN catches up, every row can be
   behind, and a dropped row would vanish from the screen.
-- Screen caches are keyed by universe, region and limit (`all` for a full
+- Screen caches are keyed by universe and limit (`all` for a full
   list), so the high-volume and large-cap screens share one fetch.
 
 ### Broker Summaries

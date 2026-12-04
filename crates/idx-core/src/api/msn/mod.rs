@@ -125,6 +125,6 @@ impl NewsProvider for MsnProvider {
 impl ScreenerProvider for MsnProvider {
     fn screener(&self, scope: &ScreenerScope) -> Result<Vec<Quote>, IdxError> {
         let raw = self.client.fetch_screener(scope)?;
-        parse_screener_results(&raw, scope.region)
+        parse_screener_results(&raw)
     }
 }
