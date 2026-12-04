@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8f8a97fd38c89934bedc664cc02fa9a4e1a99e2aeed2bd79d9c1dc44b7e07591 # shrinks to (columns, mut rows) = ({"HOLDINGS_SCRIPLESS": "I", "DATE": "A", "SHARE_CODE": "B", "INVESTOR_CLASSIFICATION": "E", "NATIONALITY": "G", "DOMICILE": "H", "PERCENTAGE": "L", "TOTAL_HOLDING_SHARES": "K", "HOLDINGS_SCRIP": "J", "INVESTOR_NAME": "D", "ISSUER_NAME": "C", "LOCAL_FOREIGN": "F"}, [SheetRow { number: 1, cells: {"E": "INVESTOR_CLASSIFICATION", "D": "INVESTOR_NAME", "G": "NATIONALITY", "K": "TOTAL_HOLDING_SHARES", "J": "HOLDINGS_SCRIP", "C": "ISSUER_NAME", "F": "LOCAL_FOREIGN", "H": "DOMICILE", "L": "PERCENTAGE", "I": "HOLDINGS_SCRIPLESS", "A": "DATE", "B": "SHARE_CODE"} }]), holders = [Holder { ticker: "BBCA", issuer: "BANK CENTRAL ASIA Tbk", investor: "PT DWIMURIA INVESTAMA ANDALAN", classification: ("CORPORATE", Some("CORPORATE")), locality: ("L         ", Some(Local)), nationality: "INDONESIAN", domicile: "INDONESIA", scripless: None, scrip: None, total: 0, percentage_bps: 10000, noise: 1, date: 2000-01-01, date_as_text: false, controller: "CONTROLLER" }], blank_after = [false, false, false, false, false, false]

@@ -450,13 +450,13 @@ fn parse_shares(raw: &str, line: usize, required: bool) -> Result<i64, IdxError>
 /// `54.94` (percent) -> 5494 basis points. Excel stores values such as
 /// `1.1499999999999999`, so round to the nearest basis point.
 fn parse_percentage_bps(raw: &str, line: usize) -> Result<i64, IdxError> {
-    let value = parse_number(raw, line, "PERCENTAGE")?;
-    if !(0.0..=100.0).contains(&value) {
+    let basis_points = (parse_number(raw, line, "PERCENTAGE")? * 100.0).round();
+    if !(0.0..=10_000.0).contains(&basis_points) {
         return Err(IdxError::ParseError(format!(
             "ownership XLSX row {line}: PERCENTAGE '{raw}' is out of range"
         )));
     }
-    Ok((value * 100.0).round() as i64)
+    Ok(basis_points as i64)
 }
 
 /// DATE is an Excel serial day number (`46265` = 2026-08-31); accept the
@@ -643,7 +643,14 @@ mod tests {
     fn rounds_float_noise_in_percentages() {
         assert_eq!(parse_percentage_bps("1.1499999999999999", 1).unwrap(), 115);
         assert_eq!(parse_percentage_bps("41.1", 1).unwrap(), 4110);
+        assert_eq!(
+            parse_percentage_bps("100.00000000000001", 1).unwrap(),
+            10_000,
+            "Excel's float noise on a sole holder's 100% must not reject the row"
+        );
         assert!(parse_percentage_bps("100.5", 1).is_err());
+        assert!(parse_percentage_bps("-0.5", 1).is_err());
+        assert!(parse_percentage_bps("NaN", 1).is_err());
     }
 
     #[test]
