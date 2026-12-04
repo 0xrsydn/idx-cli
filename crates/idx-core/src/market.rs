@@ -341,7 +341,7 @@ pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
     day
 }
 
-fn on_idx_clock(resolved: &str) -> bool {
+pub(crate) fn on_idx_clock(resolved: &str) -> bool {
     resolved.ends_with(".JK") || crate::api::is_index_symbol(resolved)
 }
 
@@ -353,9 +353,13 @@ fn mark_partial(mut bars: Vec<Ohlc>, interval: &Interval, session: NaiveDate) ->
 }
 
 fn mark_behind_session(quote: &mut Quote, session: NaiveDate) {
-    quote.behind_session = quote
-        .as_of
-        .is_some_and(|as_of| as_of.with_timezone(&idx_offset()).date_naive() < session);
+    quote.behind_session = quote.as_of.is_some_and(|as_of| {
+        is_behind_session(as_of.with_timezone(&idx_offset()).date_naive(), session)
+    });
+}
+
+pub(crate) fn is_behind_session(last_trade: NaiveDate, session: NaiveDate) -> bool {
+    last_trade < session
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

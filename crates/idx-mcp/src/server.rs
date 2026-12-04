@@ -614,7 +614,8 @@ that fail are listed under `errors`; the call fails only if every section fails.
         description = "Analyze one IDX ticker: technical signals (trend, RSI, MACD, \
 moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators \
 run over traded sessions only: its `as_of` and `current_price` are the last trade, so a \
-suspended stock reads as of the day it stopped trading. Analyses that fail are listed under \
+suspended stock reads as of the day it stopped trading, with `behind_session` true when that \
+day is before the latest IDX session. Analyses that fail are listed under \
 `errors`; the call fails only if every analysis fails."
     )]
     async fn analyze_stock(&self, params: Parameters<AnalyzeParams>) -> ToolResult {

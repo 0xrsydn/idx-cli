@@ -568,6 +568,7 @@ fn technical_reports_the_last_traded_session_of_a_suspended_stock() {
             .args(["-o", "json", "stocks", "technical", "TRUK"]),
     );
     assert_eq!(report["as_of"], "2026-10-21");
+    assert_eq!(report["behind_session"], true);
     assert_eq!(report["current_price"], 6025);
     assert_eq!(report["volume"]["current"], 621_800);
 

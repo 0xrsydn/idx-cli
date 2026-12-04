@@ -12,6 +12,8 @@ use crate::error::IdxError;
 pub struct TechnicalReport {
     pub symbol: String,
     pub as_of: NaiveDate,
+    #[serde(default)]
+    pub behind_session: bool,
     pub current_price: Price,
     pub sma20: Option<f64>,
     pub sma50: Option<f64>,
@@ -66,6 +68,7 @@ pub fn build_technical_report(symbol: &str, history: &[Ohlc]) -> Result<Technica
     Ok(TechnicalReport {
         symbol: symbol.to_string(),
         as_of: latest.date,
+        behind_session: false,
         current_price: latest.close,
         sma20,
         sma50,

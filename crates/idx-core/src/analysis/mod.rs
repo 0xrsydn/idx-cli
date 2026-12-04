@@ -4,6 +4,7 @@ pub mod report;
 pub mod signals;
 pub mod technical;
 
+use chrono::Utc;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -13,7 +14,7 @@ use crate::broker::types::{BrokerBoard, BrokerInvestor, BrokerRange};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::HistoryProviderKind;
 use crate::error::IdxError;
-use crate::market::HistorySource;
+use crate::market::{HistorySource, is_behind_session, latest_session, on_idx_clock};
 use bandar::{BandarReport, analyze_bandar, check_top};
 use fundamental::{
     FundamentalReport, GrowthReport, RiskReport, ValuationReport, analyze_fundamental,
@@ -129,7 +130,7 @@ impl Analysis<'_> {
     ) -> Result<Fetched<TechnicalReport>, IdxError> {
         let idx = self.idx;
         let resolved = idx.resolve(symbol)?;
-        idx.market().with_history_fallback(source, |source| {
+        let mut report = idx.market().with_history_fallback(source, |source| {
             let provider = history_provider(source.provider, idx.config.verbose);
             let bucket = format!("{}-technical-v2", source.provider.as_str());
             cached_fetch(
@@ -146,7 +147,12 @@ impl Analysis<'_> {
                 || provider.history(&resolved, &Period::OneYear, &Interval::Day),
                 |history| build_technical_report(&resolved, &history),
             )
-        })
+        })?;
+        if on_idx_clock(&resolved) {
+            report.data.behind_session =
+                is_behind_session(report.data.as_of, latest_session(Utc::now()));
+        }
+        Ok(report)
     }
 
     pub fn growth(

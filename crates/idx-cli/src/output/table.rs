@@ -561,6 +561,13 @@ pub fn print_technical(report: &TechnicalReport, no_color: bool) -> Result<(), I
     ]);
 
     println!("{table}");
+    if report.behind_session {
+        println!(
+            "Note: {} last traded on {}, before the latest IDX session; this report ends there.",
+            terminal_safe(&report.symbol),
+            report.as_of
+        );
+    }
     Ok(())
 }
 
