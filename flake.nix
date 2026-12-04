@@ -161,6 +161,15 @@
             ./scripts/changelog-test.sh
           ];
         };
+        releaseSrc = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./.github/workflows/release.yml
+            ./scripts/changelog.sh
+            ./scripts/release.sh
+            ./scripts/release-test.sh
+          ];
+        };
         publisherTestSrc = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -328,6 +337,19 @@
             bash scripts/changelog-test.sh
             touch "$out"
           '';
+          # scripts/release.sh reads, bumps and verifies versions as a release
+          # expects, against a scratch checkout and a fake gh.
+          release = pkgs.runCommand "idx-release" {
+            nativeBuildInputs = with pkgs; [
+              bash coreutils diffutils findutils gawk git gnugrep gnused jq rustToolchain
+            ];
+          } ''
+            cp -r ${releaseSrc}/. .
+            chmod -R u+w .
+            export HOME="$TMPDIR"
+            bash scripts/release-test.sh
+            touch "$out"
+          '';
           install-script-sh = installerCheck "sh";
           install-script-dash = installerCheck "dash";
           shellcheck = pkgs.runCommand "idx-shellcheck" {
@@ -337,6 +359,7 @@
             shellcheck ${installerSrc}/scripts/install-sh-test.sh
             shellcheck ${./scripts/live-smoke.sh}
             shellcheck ${changelogSrc}/scripts/changelog.sh ${changelogSrc}/scripts/changelog-test.sh
+            shellcheck ${releaseSrc}/scripts/release.sh ${releaseSrc}/scripts/release-test.sh
             shellcheck ${./tests/agents/agent-smoke.sh}
             shellcheck ${./web/scripts/gen-cli-reference.sh} ${./web/scripts/gen-mcp-tools.sh}
             touch "$out"

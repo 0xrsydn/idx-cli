@@ -1,4 +1,4 @@
 interface:
   display_name: "IDX Release"
-  short_description: "Publish and repair idx-cli app releases"
-  default_prompt: "Use $idx-release to prepare, publish, or repair an idx-cli versioned app release."
+  short_description: "Prepare and verify idx-cli app releases"
+  default_prompt: "Use $idx-release to pick the next idx-cli version, prepare the release with scripts/release.sh, or verify a published release."
