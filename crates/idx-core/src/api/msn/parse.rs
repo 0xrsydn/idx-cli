@@ -1,16 +1,20 @@
+#[cfg(any(test, feature = "testing"))]
 use super::map::{parse_fundamentals, parse_history, parse_quote};
+#[cfg(any(test, feature = "testing"))]
 use super::raw_types::{KeyRatios, MsnQuote, RawChartResponse};
+#[cfg(any(test, feature = "testing"))]
 use crate::api::types::{Fundamentals, Ohlc, Quote};
+#[cfg(any(test, feature = "testing"))]
 use crate::error::IdxError;
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn parse_quote_from_str(symbol: &str, raw: &str) -> Result<Quote, IdxError> {
     let quotes: Vec<MsnQuote> =
         serde_json::from_str(raw).map_err(|e| IdxError::ParseError(e.to_string()))?;
     parse_quote(symbol, &quotes)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn parse_fundamentals_from_str(
     raw: &str,
     quote_raw: Option<&str>,
@@ -25,15 +29,13 @@ pub(crate) fn parse_fundamentals_from_str(
     parse_fundamentals(&ratios, quote.as_ref())
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn parse_history_from_str(symbol: &str, raw: &str) -> Result<Vec<Ohlc>, IdxError> {
     let charts: Vec<RawChartResponse> =
         serde_json::from_str(raw).map_err(|e| IdxError::ParseError(e.to_string()))?;
     parse_history(symbol, &charts)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-#[allow(dead_code)]
 #[cfg(test)]
 mod tests {
     use super::{parse_fundamentals_from_str, parse_history_from_str, parse_quote_from_str};

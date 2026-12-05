@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -28,8 +26,6 @@ pub(super) struct QuoteSummaryResult {
     pub(super) default_key_statistics: Option<DefaultKeyStatistics>,
     #[serde(default)]
     pub(super) financial_data: Option<FinancialData>,
-    #[serde(default)]
-    pub(super) asset_profile: Option<AssetProfile>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,7 +50,6 @@ pub(super) struct ChartResult {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 pub(super) struct ChartMeta {
     pub(super) symbol: Option<String>,
     pub(super) regular_market_price: Option<f64>,
@@ -62,8 +57,6 @@ pub(super) struct ChartMeta {
     pub(super) chart_previous_close: Option<f64>,
     pub(super) regular_market_change_percent: Option<f64>,
     pub(super) regular_market_volume: Option<u64>,
-    pub(super) regular_market_day_high: Option<f64>,
-    pub(super) regular_market_day_low: Option<f64>,
     pub(super) market_cap: Option<u64>,
     pub(super) fifty_two_week_high: Option<f64>,
     pub(super) fifty_two_week_low: Option<f64>,
@@ -97,7 +90,6 @@ pub struct SummaryDetail {
     #[serde(rename = "forwardPE")]
     pub forward_pe: Option<FloatValue>,
     pub price_to_book: Option<FloatValue>,
-    pub dividend_yield: Option<FloatValue>,
     pub market_cap: Option<FloatValue>,
 }
 
@@ -133,14 +125,6 @@ pub struct FinancialData {
     pub enterprise_value: Option<IntValue>,
     pub ebitda: Option<IntValue>,
     pub market_cap: Option<UIntValue>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AssetProfile {
-    pub sector: Option<String>,
-    pub industry: Option<String>,
-    pub long_business_summary: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

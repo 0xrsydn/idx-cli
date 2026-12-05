@@ -59,6 +59,12 @@ Docs:
    per-file counts down (doc comments clap or schemars render are exempt);
    `/delete-comment` runs the cleanup.
 
+## Enforced
+
+| Rule | What fails when it breaks |
+| --- | --- |
+| No `dead_code` suppression. Delete an unread field, or gate a test-only or feature-only item with `cfg`. | `comments::no_dead_code_allow`, and clippy `-D warnings` |
+
 ## Verify
 ```bash
 nix flake check -L                       # canonical gate (fmt, clippy, tests, package)

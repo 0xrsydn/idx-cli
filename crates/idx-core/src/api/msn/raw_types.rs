@@ -5,7 +5,6 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MsnQuote {
@@ -35,8 +34,6 @@ pub(crate) struct MsnQuote {
     #[serde(default)]
     pub(crate) market_cap: Option<f64>,
     #[serde(default)]
-    pub(crate) return_ytd: Option<f64>,
-    #[serde(default)]
     pub(crate) time_last_traded: Option<String>,
     #[serde(default)]
     pub(crate) currency: Option<String>,
@@ -47,9 +44,6 @@ pub(crate) struct MsnQuote {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct KeyRatios {
-    #[allow(dead_code)]
-    #[serde(default)]
-    pub(crate) industry_metrics: Vec<IndustryMetric>,
     #[serde(default)]
     pub(crate) company_metrics: Vec<IndustryMetric>,
 }
@@ -133,7 +127,6 @@ pub(super) struct RawOfficer {
     pub(super) total_pay: Option<i64>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawCompany {
@@ -145,7 +138,6 @@ pub(super) struct RawCompany {
     pub(super) website: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawCompanyAddress {
@@ -155,7 +147,6 @@ pub(super) struct RawCompanyAddress {
     pub(super) phone: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawLocalizedAttribute {
@@ -184,15 +175,11 @@ pub(super) struct RawInstrumentInfo {
     pub(super) symbol: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct RawStatementSection {
     #[serde(flatten)]
     pub(super) data: HashMap<String, serde_json::Value>,
     pub(super) currency: Option<String>,
-    pub(super) source: Option<String>,
-    #[serde(rename = "sourceDate")]
-    pub(super) source_date: Option<String>,
     #[serde(rename = "reportDate")]
     pub(super) report_date: Option<String>,
     #[serde(rename = "endDate")]
@@ -262,12 +249,10 @@ pub(super) struct RawEarningsData {
     pub(super) ciq_fiscal_period_type: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawSentiment {
     pub(super) symbol: Option<String>,
-    pub(super) display_name: Option<String>,
     pub(super) sentiment_statistics: Option<Vec<RawSentimentStat>>,
 }
 
@@ -300,7 +285,6 @@ pub(super) struct RawInsightItem {
     pub(super) time_last_updated: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawInsightDetails {
@@ -373,7 +357,6 @@ pub(super) struct ScreenerOrder {
     pub(super) dir: String,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawScreenerResponse {
@@ -406,18 +389,13 @@ pub(super) struct RawScreenerCompanyMetrics {
     pub(super) trailing_annual_dividend_yield: Option<f64>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawChartResponse {
-    #[serde(rename = "_p")]
-    pub(super) id: Option<String>,
-    pub(super) chart_type: Option<String>,
     pub(super) symbol: Option<String>,
     pub(super) series: Option<RawChartSeries>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RawChartSeries {
@@ -433,8 +411,6 @@ pub(super) struct RawChartSeries {
     pub(super) prices_low: Vec<Option<f64>>,
     #[serde(default)]
     pub(super) volumes: Vec<Option<f64>>,
-    pub(super) start_time: Option<String>,
-    pub(super) end_time: Option<String>,
 }
 
 fn de_opt_f64_lenient<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
