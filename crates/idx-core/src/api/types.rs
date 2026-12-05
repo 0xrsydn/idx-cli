@@ -288,7 +288,6 @@ pub struct SentimentData {
     pub statistics: Vec<SentimentPeriod>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SentimentPeriod {
     pub time_range: String,
@@ -297,7 +296,6 @@ pub struct SentimentPeriod {
     pub neutral: i32,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InsightData {
     pub id: String,
@@ -309,7 +307,6 @@ pub struct InsightData {
     pub last_updated: String,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewsItem {
     pub id: String,

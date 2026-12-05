@@ -121,32 +121,26 @@ pub trait FundamentalsProvider {
 pub trait MarketDataProvider: QuoteProvider + FundamentalsProvider {}
 impl<T> MarketDataProvider for T where T: QuoteProvider + FundamentalsProvider {}
 
-#[allow(dead_code)]
 pub trait ProfileProvider {
     fn profile(&self, symbol: &str) -> Result<CompanyProfile, IdxError>;
 }
 
-#[allow(dead_code)]
 pub trait EarningsProvider {
     fn earnings(&self, symbol: &str) -> Result<EarningsReport, IdxError>;
 }
 
-#[allow(dead_code)]
 pub trait FinancialsProvider {
     fn financials(&self, symbol: &str) -> Result<FinancialStatements, IdxError>;
 }
 
-#[allow(dead_code)]
 pub trait SentimentProvider {
     fn sentiment(&self, symbol: &str) -> Result<SentimentData, IdxError>;
 }
 
-#[allow(dead_code)]
 pub trait InsightsProvider {
     fn insights(&self, symbol: &str) -> Result<InsightData, IdxError>;
 }
 
-#[allow(dead_code)]
 pub trait NewsProvider {
     fn news(&self, symbol: &str, limit: usize) -> Result<Vec<NewsItem>, IdxError>;
 }
@@ -164,7 +158,6 @@ pub struct ScreenerScope {
     pub with_dividend_yield: bool,
 }
 
-#[allow(dead_code)]
 pub trait ScreenerProvider {
     /// `limit: None` requests the complete candidate list for client-side ranking.
     fn screener(&self, scope: &ScreenerScope) -> Result<Vec<Quote>, IdxError>;

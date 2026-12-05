@@ -66,7 +66,7 @@ impl YahooClient {
     fn quote_summary_url(symbol: &str, crumb: &str) -> String {
         let symbol = Self::yahoo_symbol(symbol);
         format!(
-            "{BASE_URL}/v10/finance/quoteSummary/{symbol}?modules=summaryDetail,defaultKeyStatistics,financialData,assetProfile,incomeStatementHistory&crumb={crumb}"
+            "{BASE_URL}/v10/finance/quoteSummary/{symbol}?modules=summaryDetail,defaultKeyStatistics,financialData,incomeStatementHistory&crumb={crumb}"
         )
     }
 
