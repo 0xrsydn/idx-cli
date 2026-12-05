@@ -654,6 +654,7 @@ fn msn_financials_offline_ignores_statements_cached_before_scale_normalization()
             "fetched_at": "2026-12-01T00:00:00Z",
             "ttl_secs": 3600,
             "schema_version": 1,
+            "idx_version": env!("CARGO_PKG_VERSION"),
             "data": {
                 "instrument": {"id": "bn91jc", "symbol": "BBCA.JK", "name": "Bank Central Asia Tbk PT"},
                 "balance_sheet": {
@@ -4603,6 +4604,7 @@ fn bandar_never_reads_a_broker_summary_cached_in_the_old_shape() {
         "fetched_at": chrono::Utc::now().to_rfc3339(),
         "ttl_secs": 7 * 24 * 3600,
         "schema_version": 1,
+        "idx_version": env!("CARGO_PKG_VERSION"),
         "data": {
             "symbol": "BBCA.JK", "from": "2026-10-16", "to": "2026-10-16",
             "investor": "all", "board": "all",
