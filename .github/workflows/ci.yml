@@ -16,6 +16,9 @@ jobs:
   # The same complete offline gate is used locally and in CI.
   nix:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
 
     steps:
       - name: Checkout
