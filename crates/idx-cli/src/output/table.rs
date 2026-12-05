@@ -126,7 +126,15 @@ fn stale_quote_notes(quotes: &[Quote], now: chrono::DateTime<chrono::Utc>) -> Ve
     quotes
         .iter()
         .filter_map(|q| {
-            let as_of = q.as_of?;
+            let Some(as_of) = q.as_of else {
+                return q.behind_session.then(|| {
+                    format!(
+                        "Note: {} has no last trade in the latest IDX session; \
+                         this price may be out of date.",
+                        q.symbol
+                    )
+                });
+            };
             if now.signed_duration_since(as_of) > chrono::Duration::days(7) {
                 Some(format!(
                     "Note: {} last traded on {}; this price is not current.",
@@ -2257,6 +2265,7 @@ mod tests {
             bid: None,
             offer: None,
             market_status: None,
+            halt: None,
             session_note: None,
             dividend_yield_pct: None,
             currency: None,
@@ -2289,9 +2298,20 @@ mod tests {
         behind.behind_session = true;
         let mut suspended = quote_as_of("WIKA.JK", "2025-02-17T16:14:58+07:00");
         suspended.behind_session = true;
+        let halted = Quote {
+            as_of: None,
+            behind_session: true,
+            ..quote_as_of("MABA.JK", "2026-10-16T16:15:00+07:00")
+        };
+        let trading = Quote {
+            as_of: None,
+            ..quote_as_of("BBRI.JK", "2026-10-16T16:15:00+07:00")
+        };
         let quotes = [
             behind,
             suspended,
+            halted,
+            trading,
             quote_as_of("BBRI.JK", "2026-10-16T16:15:00+07:00"),
         ];
         assert_eq!(
@@ -2300,7 +2320,10 @@ mod tests {
                 "Note: BBCA.JK last traded on 2026-10-15, before the latest IDX session; \
                  this price may be out of date.",
                 "Note: WIKA.JK last traded on 2025-02-17; this price is not current.",
-            ]
+                "Note: MABA.JK has no last trade in the latest IDX session; \
+                 this price may be out of date.",
+            ],
+            "a quote behind the session with no `as_of` (issue #107) is noted like any other"
         );
     }
 

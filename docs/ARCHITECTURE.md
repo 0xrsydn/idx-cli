@@ -125,11 +125,19 @@ bars are served.
 ### Quote and Screener Data
 - Quotes expose nullable `as_of` last-trade timestamps in WIB, and
   `behind_session` when `as_of` is before the latest weekday whose session has
-  ended (16:15 WIB). It is computed on return, not cached; MSN can lag the close
+  ended (16:15 WIB), when `halt` is set, or when an intraday chart has no
+  trades and no last-trade time.
+  It is computed on return, not cached; MSN can lag the close
   by hours, and on an exchange holiday every quote reads as behind. Only `.JK`
   quotes, screens and `stocks intraday` are marked; other exchanges keep other hours.
   Table output notes behind quotes, and calls those over seven days old not
   current.
+- `halt` (`suspended` or `delisted`) is set by both Stockbit parsers from
+  Stockbit's listing status, so `behind_session` never depends on the wording
+  of `session_note`, which is for people. A trading listing with no `as_of` is
+  not behind. The `market::tests` on the MABA, MYRX and BBCA pages, led by
+  `a_suspended_or_delisted_page_with_no_last_trade_time_is_behind_the_session`,
+  fail when this rule breaks.
 - Quote and candle prices are `Price` values in the quote's `currency`. IDR
   prices round to whole rupiah, as before; other currencies keep up to four
   decimals (Yahoo's `priceHint` when it sends one, which also strips the
