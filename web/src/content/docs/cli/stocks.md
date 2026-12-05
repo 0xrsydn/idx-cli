@@ -16,7 +16,9 @@ idx stocks history BBCA --period 1y --interval 1wk
 `quote` takes several tickers, separated by spaces or commas, or `-` to read
 them from stdin. When a quote's last trade is from before the latest IDX
 session, the table says so under it, and JSON sets `behind_session`: the
-provider may still show the previous close. `history` takes `--period` (`1d`
+provider may still show the previous close. A Stockbit quote that names the
+listing as suspended or delisted and has no last-trade time also sets
+`behind_session`; the table prints that `session_note`. `history` takes `--period` (`1d`
 to `5y`) and `--interval` (`1d`, `1wk`, `1mo`). A bar is dated by the start
 of its day, week (Monday) or month. The bar whose session, week or month has
 not closed yet still holds the latest trades; the table marks its date
@@ -34,7 +36,9 @@ idx -o json stocks intraday BBCA | jq '.points[-1]'
 login: the quote, the best bid and offer while the market is open, a
 sparkline and the last five minutes. JSON gives every minute in `points`. It
 is delayed at least 10 minutes. A chart from before the latest session is
-noted under the header and sets `quote.behind_session`, as with quotes. See [Stockbit](/cli/stockbit/) for what it
+noted under the header and sets `quote.behind_session`, as with quotes. An
+empty chart with no last-trade time, including a suspended or delisted
+listing, sets `quote.behind_session` too, and the table prints `session_note`. See [Stockbit](/cli/stockbit/) for what it
 covers and the terms it comes with.
 
 ## Order book (Stockbit login)

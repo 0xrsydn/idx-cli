@@ -142,7 +142,7 @@ impl Market<'_> {
         )?;
         // Stockbit's page keeps the last session's chart up after the close,
         // so a cached or lagging day reads as current unless it is marked.
-        mark_behind_session(&mut day.data.quote, latest_session(Utc::now()));
+        mark_intraday_session(&mut day.data, latest_session(Utc::now()));
         Ok(day)
     }
 
@@ -352,10 +352,27 @@ fn mark_partial(mut bars: Vec<Ohlc>, interval: &Interval, session: NaiveDate) ->
     bars
 }
 
+fn listing_is_halted(note: Option<&str>) -> bool {
+    let Some(note) = note else {
+        return false;
+    };
+    let note = note.to_ascii_lowercase();
+    note.starts_with("stockbit lists the stock as ")
+        && (note.ends_with("suspended") || note.ends_with("delisted"))
+}
+
 fn mark_behind_session(quote: &mut Quote, session: NaiveDate) {
-    quote.behind_session = quote.as_of.is_some_and(|as_of| {
+    let last_trade_is_behind = quote.as_of.is_some_and(|as_of| {
         is_behind_session(as_of.with_timezone(&idx_offset()).date_naive(), session)
     });
+    quote.behind_session = last_trade_is_behind || listing_is_halted(quote.session_note.as_deref());
+}
+
+fn mark_intraday_session(day: &mut Intraday, session: NaiveDate) {
+    mark_behind_session(&mut day.quote, session);
+    if day.points.is_empty() && day.quote.as_of.is_none() {
+        day.quote.behind_session = true;
+    }
 }
 
 pub(crate) fn is_behind_session(last_trade: NaiveDate, session: NaiveDate) -> bool {
@@ -539,7 +556,7 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
 mod tests {
     use super::{
         AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, latest_session,
-        mark_behind_session, rank_screener_quotes, sort_screener_quotes,
+        mark_behind_session, mark_intraday_session, rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::{Price, Quote};
     use crate::error::IdxError;
@@ -664,6 +681,66 @@ mod tests {
                 "as_of {as_of:?} (issue #50: at 16:53 WIB on the 16th, MSN still served the 15th)"
             );
         }
+    }
+
+    #[test]
+    fn a_suspended_or_delisted_page_with_no_last_trade_time_is_behind_the_session() {
+        let session = latest_session(wib("2026-12-04T17:00:00"));
+        for (file, symbol) in [
+            ("stockbit_symbol_maba.html", "MABA.JK"),
+            ("stockbit_symbol_myrx.html", "MYRX.JK"),
+        ] {
+            let html = match file {
+                "stockbit_symbol_maba.html" => {
+                    include_str!("../tests/fixtures/stockbit_symbol_maba.html")
+                }
+                "stockbit_symbol_myrx.html" => {
+                    include_str!("../tests/fixtures/stockbit_symbol_myrx.html")
+                }
+                _ => unreachable!(),
+            };
+            let day = crate::api::stockbit::parse_symbol_page(symbol, html).unwrap();
+            assert!(day.points.is_empty(), "{file}");
+            assert!(day.quote.as_of.is_none(), "{file}");
+            let mut quote = day.quote;
+            mark_behind_session(&mut quote, session);
+            assert!(
+                quote.behind_session,
+                "{symbol} is halted and has no last-trade time, so the price is not the latest session (issue #107)"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_chart_with_no_timestamp_is_behind_even_without_a_halt_note() {
+        let mut day = crate::api::stockbit::parse_symbol_page(
+            "MABA.JK",
+            include_str!("../tests/fixtures/stockbit_symbol_maba.html"),
+        )
+        .unwrap();
+        day.quote.session_note = None;
+        mark_intraday_session(&mut day, latest_session(wib("2026-12-04T17:00:00")));
+        assert!(
+            day.quote.behind_session,
+            "an intraday with no trades and no last-trade time is not the latest session (issue #107)"
+        );
+    }
+
+    #[test]
+    fn a_chart_of_an_untraded_session_is_not_behind_just_because_the_timestamp_is_missing() {
+        let page = include_str!("../tests/fixtures/stockbit_symbol_bbca.html")
+            .replace(r#""volume":"286928500""#, r#""volume":"0""#);
+        let mut day = crate::api::stockbit::parse_symbol_page("BBCA.JK", &page).unwrap();
+        assert!(!day.points.is_empty());
+        assert_eq!(
+            day.quote.session_note.as_deref(),
+            Some("no trades this session")
+        );
+        mark_intraday_session(&mut day, latest_session(wib("2026-10-22T17:00:00")));
+        assert!(
+            !day.quote.behind_session,
+            "no trades yet this session still quotes the latest close"
+        );
     }
 
     #[test]

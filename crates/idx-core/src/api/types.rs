@@ -47,11 +47,11 @@ pub struct Quote {
     /// Suspended stocks can carry a last trade months in the past.
     #[serde(default)]
     pub as_of: Option<DateTime<FixedOffset>>,
-    /// True when `as_of` is before the latest IDX session that has ended: the
-    /// provider has not caught up yet (MSN can lag hours after the close), the
-    /// stock did not trade, or the day was an exchange holiday. False when
-    /// `as_of` is unknown and for non-IDX symbols and regions. Set when the
-    /// quote is returned, not when it is cached.
+    /// True when this price is not the latest IDX session's: `as_of` is
+    /// before that session, the listing is suspended or delisted, or an
+    /// intraday chart has no trades and no last-trade time. False when
+    /// `as_of` is unknown on a trading listing, and for non-IDX symbols.
+    /// Set when the quote is returned, not when it is cached.
     #[serde(default)]
     pub behind_session: bool,
     /// Best bid. Stockbit only, and only while its

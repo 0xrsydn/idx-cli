@@ -59,6 +59,12 @@ Docs:
    per-file counts down (doc comments clap or schemars render are exempt);
    `/delete-comment` runs the cleanup.
 
+## Enforced
+
+| Rule | What fails when it breaks |
+| --- | --- |
+| A suspended or delisted IDX listing, and an intraday chart with no trades and no last-trade time, is `behind_session`. A trading listing with no timestamp is not. | `market::tests::a_suspended_or_delisted_page_with_no_last_trade_time_is_behind_the_session` |
+
 ## Verify
 ```bash
 nix flake check -L                       # canonical gate (fmt, clippy, tests, package)

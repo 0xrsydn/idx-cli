@@ -125,7 +125,9 @@ bars are served.
 ### Quote and Screener Data
 - Quotes expose nullable `as_of` last-trade timestamps in WIB, and
   `behind_session` when `as_of` is before the latest weekday whose session has
-  ended (16:15 WIB). It is computed on return, not cached; MSN can lag the close
+  ended (16:15 WIB), when the provider says the listing is suspended or
+  delisted, or when an intraday chart has no trades and no last-trade time.
+  It is computed on return, not cached; MSN can lag the close
   by hours, and on an exchange holiday every quote reads as behind. Only `.JK`
   quotes, screens and `stocks intraday` are marked; other exchanges keep other hours.
   Table output notes behind quotes, and calls those over seven days old not
