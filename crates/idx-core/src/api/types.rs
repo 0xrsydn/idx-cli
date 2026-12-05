@@ -48,10 +48,10 @@ pub struct Quote {
     #[serde(default)]
     pub as_of: Option<DateTime<FixedOffset>>,
     /// True when this price is not the latest IDX session's: `as_of` is
-    /// before that session, the listing is suspended or delisted, or an
-    /// intraday chart has no trades and no last-trade time. False when
-    /// `as_of` is unknown on a trading listing, and for non-IDX symbols.
-    /// Set when the quote is returned, not when it is cached.
+    /// before that session, `halt` is set, or an intraday chart has no
+    /// trades and no last-trade time. False when `as_of` is unknown on a
+    /// trading listing, and for non-IDX symbols. Set when the quote is
+    /// returned, not when it is cached.
     #[serde(default)]
     pub behind_session: bool,
     /// Best bid. Stockbit only, and only while its
@@ -68,6 +68,8 @@ pub struct Quote {
     /// two words. Absent for other providers, or when the state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halt: Option<Halt>,
     /// What the provider says about this symbol's session: suspended,
     /// delisted, or no trades. Never inferred.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +89,13 @@ impl Quote {
             .or(self.currency.as_deref())
             .unwrap_or("IDR")
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Halt {
+    Suspended,
+    Delisted,
 }
 
 /// One price of today's session, minute by minute (Stockbit's chart).
@@ -152,6 +161,8 @@ pub struct OrderBook {
     /// Stockbit's session state, verbatim (e.g. `STATE_NAME_SESSION_2`,
     /// `STATE_NAME_BREAK`, `STATE_NAME_MARKET_CLOSED`).
     pub market_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halt: Option<Halt>,
     /// Stockbit's listing status when it is not active (e.g. suspended).
     pub session_note: Option<String>,
 }

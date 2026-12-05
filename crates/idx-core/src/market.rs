@@ -352,20 +352,11 @@ fn mark_partial(mut bars: Vec<Ohlc>, interval: &Interval, session: NaiveDate) ->
     bars
 }
 
-fn listing_is_halted(note: Option<&str>) -> bool {
-    let Some(note) = note else {
-        return false;
-    };
-    let note = note.to_ascii_lowercase();
-    note.starts_with("stockbit lists the stock as ")
-        && (note.ends_with("suspended") || note.ends_with("delisted"))
-}
-
 fn mark_behind_session(quote: &mut Quote, session: NaiveDate) {
     let last_trade_is_behind = quote.as_of.is_some_and(|as_of| {
         is_behind_session(as_of.with_timezone(&idx_offset()).date_naive(), session)
     });
-    quote.behind_session = last_trade_is_behind || listing_is_halted(quote.session_note.as_deref());
+    quote.behind_session = last_trade_is_behind || quote.halt.is_some();
 }
 
 fn mark_intraday_session(day: &mut Intraday, session: NaiveDate) {
@@ -591,6 +582,7 @@ mod tests {
             bid: None,
             offer: None,
             market_status: None,
+            halt: None,
             session_note: None,
             dividend_yield_pct: None,
             currency: None,
@@ -686,22 +678,19 @@ mod tests {
     #[test]
     fn a_suspended_or_delisted_page_with_no_last_trade_time_is_behind_the_session() {
         let session = latest_session(wib("2026-12-04T17:00:00"));
-        for (file, symbol) in [
-            ("stockbit_symbol_maba.html", "MABA.JK"),
-            ("stockbit_symbol_myrx.html", "MYRX.JK"),
+        for (symbol, html) in [
+            (
+                "MABA.JK",
+                include_str!("../tests/fixtures/stockbit_symbol_maba.html"),
+            ),
+            (
+                "MYRX.JK",
+                include_str!("../tests/fixtures/stockbit_symbol_myrx.html"),
+            ),
         ] {
-            let html = match file {
-                "stockbit_symbol_maba.html" => {
-                    include_str!("../tests/fixtures/stockbit_symbol_maba.html")
-                }
-                "stockbit_symbol_myrx.html" => {
-                    include_str!("../tests/fixtures/stockbit_symbol_myrx.html")
-                }
-                _ => unreachable!(),
-            };
             let day = crate::api::stockbit::parse_symbol_page(symbol, html).unwrap();
-            assert!(day.points.is_empty(), "{file}");
-            assert!(day.quote.as_of.is_none(), "{file}");
+            assert!(day.points.is_empty(), "{symbol}");
+            assert!(day.quote.as_of.is_none(), "{symbol}");
             let mut quote = day.quote;
             mark_behind_session(&mut quote, session);
             assert!(
@@ -712,12 +701,13 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_chart_with_no_timestamp_is_behind_even_without_a_halt_note() {
+    fn an_empty_chart_with_no_timestamp_is_behind_even_without_a_halt() {
         let mut day = crate::api::stockbit::parse_symbol_page(
             "MABA.JK",
             include_str!("../tests/fixtures/stockbit_symbol_maba.html"),
         )
         .unwrap();
+        day.quote.halt = None;
         day.quote.session_note = None;
         mark_intraday_session(&mut day, latest_session(wib("2026-12-04T17:00:00")));
         assert!(

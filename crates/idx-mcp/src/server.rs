@@ -186,11 +186,10 @@ impl IdxServer {
         description = "Latest quotes (price, change, volume, 52-week range, market cap) \
 for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true \
 when that is before the latest IDX session, so the price is not that session's close: the \
-provider lags, the stock did not trade, or the day was an exchange holiday. A Stockbit \
-quote with no last-trade time is also behind when `session_note` says the listing is \
-suspended or delisted. When the server \
+provider lags, the stock did not trade, or the day was an exchange holiday. When the server \
 runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the \
-regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open) and \
+regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
+`halt` (`suspended` or `delisted`, which also sets `behind_session`) and \
 `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 \
 minutes. Tickers that fail are listed under `failures`; the call fails only if every \
 ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or \
@@ -216,12 +215,12 @@ AUTHERROR)."
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Today's session of one IDX stock or index from Stockbit's public page \
 (no login), whichever provider the server uses: `quote` (price, change, volume, \
-`market_status`, `bid`/`offer` only while the market is open, `session_note`) and \
+`market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and \
 `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no \
 per-minute volume. Empty `points` means the stock did not trade this session (see \
 `session_note`), not an error. `quote.behind_session` is true when the chart is from \
-before the latest IDX session (a holiday, or Stockbit lagging), when the listing is \
-suspended or delisted, or when `points` is empty and there is no last-trade time. \
+before the latest IDX session (a holiday, or Stockbit lagging), when `quote.halt` says the \
+listing is suspended or delisted, or when `points` is empty and there is no last-trade time. \
 UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once."
     )]
     async fn get_intraday(&self, params: Parameters<IntradayParams>) -> ToolResult {
