@@ -177,10 +177,9 @@ cat >>"$agent_guidance" <<EOF
 $guidance_start
 # idx-cli inside the orb
 
-- The idx-cli Nix dev shell is already active for login shells: \`cargo\`, \`rustc\`, \`cargo clippy\`, \`cargo fmt\`, \`cargo nextest\`, \`prek\`, \`mutool\`, and the \`curl_chrome*\` binaries are on \`PATH\`.
+- The idx-cli Nix dev shell is already active in login shells.
 - \`.agents/setup\` already ran \`cargo build --locked\`, so \`target/\` is warm; run \`cargo build\`, \`cargo clippy -- -D warnings\`, and \`cargo test\` directly.
 - The ownership DB is pre-synced from the published snapshot and \`~/.cache/idx\` is warmed for the \`stocks\` read commands, so \`idx ownership releases\` and friends work immediately (and with \`--offline\`).
-- \`nix develop\` still works when you want the shell explicitly.
 $guidance_end
 EOF
 printf '    ok: wrote orb guidance to %s\n' "$agent_guidance"

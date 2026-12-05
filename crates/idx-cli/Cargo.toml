@@ -20,6 +20,9 @@ path = "src/main.rs"
 default = ["ownership"]
 ownership = ["idx-core/ownership"]
 
+[lints]
+workspace = true
+
 [dependencies]
 idx-core = { workspace = true, features = ["clap"] }
 clap.workspace = true

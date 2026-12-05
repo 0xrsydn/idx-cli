@@ -21,3 +21,6 @@ ureq = { version = "3", features = ["json", "cookies"] }
 rusqlite = { version = "0.32", features = ["bundled-full"] }
 sha2 = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"

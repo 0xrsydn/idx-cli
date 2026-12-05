@@ -29,12 +29,7 @@ pub(super) struct MsnClient {
 
 impl MsnClient {
     pub(super) fn new() -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_body(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = crate::http::agent(crate::http::Timeouts::api(Duration::from_secs(30)));
 
         Self { agent }
     }

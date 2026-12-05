@@ -27,12 +27,7 @@ pub(super) struct YahooClient {
 
 impl YahooClient {
     pub(super) fn new() -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_body(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = crate::http::agent(crate::http::Timeouts::api(Duration::from_secs(30)));
 
         static NEXT_JAR: AtomicU64 = AtomicU64::new(0);
         let cookie_jar = std::env::temp_dir().join(format!(
