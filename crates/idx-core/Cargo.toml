@@ -20,6 +20,9 @@ clap = ["dep:clap"]
 # Fixture-backed mock provider (IDX_USE_MOCK_PROVIDER) for tests only.
 testing = []
 
+[lints]
+workspace = true
+
 [dependencies]
 clap = { workspace = true, optional = true }
 ureq.workspace = true

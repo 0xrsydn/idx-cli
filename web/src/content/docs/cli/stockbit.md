@@ -37,10 +37,10 @@ idx -o json stocks intraday BBCA | jq '.points | length'
   order book needs your [Stockbit login](#with-your-stockbit-login).
 - **Prices only.** The page has no per-minute volume or OHLC.
 - **Empty sessions are data.** A suspended or delisted stock answers with
-  `points: []` and a `session_note` saying so (`Stockbit lists the stock as
-  suspended`). An active stock with no volume says `no trades this session`,
-  even when its chart is a flat line at the previous close. Neither is an
-  error.
+  `points: []`, `halt` (`suspended` or `delisted`) and a `session_note` saying
+  so (`Stockbit lists the stock as suspended`). An active stock with no
+  volume says `no trades this session`, even when its chart is a flat line at
+  the previous close. Neither is an error.
 
 `--provider stockbit` (or `IDX_PROVIDER=stockbit`, or
 `idx config set general.provider stockbit`) changes only where quotes come

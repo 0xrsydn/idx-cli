@@ -262,6 +262,7 @@ mod tests {
             "fetched_at": fetched_at,
             "ttl_secs": 5,
             "schema_version": 1,
+            "idx_version": env!("CARGO_PKG_VERSION"),
             "data": 5500,
         });
         std::fs::write(root.join("bucket/BBCA.JK.json"), entry.to_string()).unwrap();

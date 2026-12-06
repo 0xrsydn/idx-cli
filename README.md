@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/0xrsydn/idx-cli/main/install.sh | s
 Downloads the prebuilt `idx` binary for your platform from GitHub Releases,
 verifies it against the release `SHA256SUMS`, and installs it into
 `~/.local/bin` without sudo. Pin a version or change the directory with
-`sh -s -- --version v0.5.2 --dir ~/bin`. See [docs/INSTALL.md](docs/INSTALL.md).
+`sh -s -- --version v0.5.2 --dir ~/bin`.
 
 ### npm / npx
 
@@ -24,8 +24,7 @@ npm install --global idx-cli
 
 The npm package downloads the same checksum-verified release binary during
 `postinstall`, or on first run when the package manager skips install scripts
-(npm 12 under `npx`, pnpm 10+, bun). See
-[docs/NPM_DISTRIBUTION.md](docs/NPM_DISTRIBUTION.md).
+(npm 12 under `npx`, pnpm 10+, bun).
 
 Prebuilt binaries cover Linux x64/arm64 (static musl) and macOS arm64/x64.
 On Windows, use WSL.
@@ -198,14 +197,12 @@ tool (it downloads several MB).
 User docs, MCP setup per agent, and agent-readable `llms.txt`:
 **https://idx.rasyidanaf.com**. Maintainer docs:
 
-- [docs/INSTALL.md](docs/INSTALL.md): install script options
-- [docs/NPM_DISTRIBUTION.md](docs/NPM_DISTRIBUTION.md): npm package and release flow
+- [docs/DESIGN.md](docs/DESIGN.md): design decisions, testing judgment, and live-check notes
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): providers, ownership ingest, and discovery
 - [docs/OWNERSHIP_SYNC.md](docs/OWNERSHIP_SYNC.md): snapshot manifest and sync rules
 - [docs/OWNERSHIP_PUBLISH.md](docs/OWNERSHIP_PUBLISH.md): maintainer snapshot publishing
-- [docs/SMOKE.md](docs/SMOKE.md): test layout and the live provider drift check
 - [ROADMAP.md](ROADMAP.md): planned work
-- [CHANGELOG.md](CHANGELOG.md): what each release changed; unreleased entries in [changes/](changes/README.md)
+- [CHANGELOG.md](CHANGELOG.md): what each release changed; unreleased entries in [changes/unreleased/](changes/unreleased/)
 
 ## Development
 
@@ -232,7 +229,7 @@ to repeat after a successful flake check.
 
 CI additionally checks the installer with native macOS tools. The live
 provider drift check (`scripts/live-smoke.sh`) is opt-in; see
-[docs/SMOKE.md](docs/SMOKE.md). The npm wrapper has its own harness,
+[docs/DESIGN.md](docs/DESIGN.md#live-checks). The npm wrapper has its own harness,
 `scripts/npm-smoke.sh`.
 
 ## License

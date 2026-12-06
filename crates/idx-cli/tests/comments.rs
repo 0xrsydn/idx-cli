@@ -144,7 +144,11 @@ fn banned_lines(source: &str) -> usize {
     let mut inside_rendering_item = vec![false];
     let mut derive_pending = false;
     for (line, code) in lexed.code.iter().enumerate() {
-        if lexed.comments.get(&line) == Some(&Kind::Doc) && *inside_rendering_item.last().unwrap() {
+        if lexed.comments.get(&line) == Some(&Kind::Doc)
+            && *inside_rendering_item
+                .last()
+                .expect("the file scope is never popped")
+        {
             rendered_doc_lines.insert(line);
         }
         if renders_docs(code) {
@@ -153,7 +157,9 @@ fn banned_lines(source: &str) -> usize {
         for ch in code.chars() {
             match ch {
                 '{' => {
-                    let parent = *inside_rendering_item.last().unwrap();
+                    let parent = *inside_rendering_item
+                        .last()
+                        .expect("the file scope is never popped");
                     inside_rendering_item.push(derive_pending || parent);
                     derive_pending = false;
                 }
@@ -225,10 +231,11 @@ fn counts() -> BTreeMap<String, usize> {
     files
         .into_iter()
         .filter_map(|path| {
-            let count = banned_lines(&fs::read_to_string(&path).unwrap());
+            let count =
+                banned_lines(&fs::read_to_string(&path).expect("Rust source is readable UTF-8"));
             let relative = path
                 .strip_prefix(&root)
-                .unwrap()
+                .expect("source files are found under the workspace root")
                 .to_string_lossy()
                 .into_owned();
             (count > 0).then_some((relative, count))
@@ -289,8 +296,34 @@ fn no_file_gains_comments_and_the_baseline_only_goes_down() {
     );
 }
 
+fn has_dead_code_allow(line: &str) -> bool {
+    let mut rest = line;
+    while let Some(pos) = rest.find("allow(") {
+        let after = &rest[pos + "allow(".len()..];
+        let body = after.split(')').next().unwrap_or(after);
+        if body
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|token| token == concat!("dead_", "code"))
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 #[test]
 fn no_dead_code_allow() {
+    assert!(has_dead_code_allow(&format!(
+        "#[allow({}, clippy::enum_variant_names)]",
+        concat!("dead_", "code")
+    )));
+    assert!(has_dead_code_allow(&format!(
+        "#[cfg_attr(not(test), allow({}))]",
+        concat!("dead_", "code")
+    )));
+    assert!(!has_dead_code_allow("#[allow(clippy::enum_variant_names)]"));
+
     let root = workspace_root();
     let mut files = Vec::new();
     for krate in ["idx-core", "idx-cli", "idx-mcp"] {
@@ -302,7 +335,7 @@ fn no_dead_code_allow() {
     for path in files {
         let text = fs::read_to_string(&path).unwrap();
         for (number, line) in text.lines().enumerate() {
-            if line.contains(concat!("allow(", "dead_code)")) {
+            if has_dead_code_allow(line) {
                 let relative = path.strip_prefix(&root).unwrap().to_string_lossy();
                 hits.push(format!("{relative}:{}", number + 1));
             }

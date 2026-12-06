@@ -25,7 +25,7 @@ use chrono::{Months, NaiveDate};
 use serde_json::Value;
 
 use super::auth::SessionStore;
-use super::parse::{number, quoted_decimals};
+use super::parse::{listing_halt, number, quoted_decimals};
 use super::{USER_AGENT, pace, stockbit_code};
 use super::{corpaction, movement};
 use crate::api::types::{
@@ -124,10 +124,7 @@ impl Reply {
 
 impl Exodus {
     pub(crate) fn new(store: SessionStore) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_body(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(20)))
+        let agent = crate::http::agent_config(crate::http::Timeouts::api(Duration::from_secs(20)))
             .http_status_as_error(false)
             .build()
             .into();
@@ -426,6 +423,7 @@ pub fn parse_orderbook(
         bids: levels("bid"),
         offers: levels("offer"),
         market_status,
+        halt: listing_halt(listing),
         session_note,
     })
 }
@@ -461,6 +459,7 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
             .market_status
             .as_ref()
             .map(|_| if open { "open" } else { "close" }.to_string()),
+        halt: book.halt,
         session_note: book.session_note.clone(),
         dividend_yield_pct: None,
         currency: None,
@@ -590,6 +589,7 @@ fn is_read_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::types::Halt;
 
     /// Only the endpoints idx reads pass; trading and account paths, and a
     /// path that climbs out of a prefix, never leave the process.
@@ -654,6 +654,30 @@ mod tests {
         );
         assert!(book.offers.windows(2).all(|w| w[0].price < w[1].price));
         assert_eq!(book.session_note, None);
+    }
+
+    #[test]
+    fn a_suspended_or_delisted_book_halts_its_quote_whatever_stockbit_calls_the_status() {
+        for (status, halt) in [
+            ("Suspended", Some(Halt::Suspended)),
+            ("SUSPEND", Some(Halt::Suspended)),
+            ("STATUS_DELISTED", Some(Halt::Delisted)),
+            ("Delist", Some(Halt::Delisted)),
+            ("Active", None),
+        ] {
+            let body = fixture("orderbook_bbca.json").replacen(
+                r#""status":"Active""#,
+                &format!(r#""status":"{status}""#),
+                1,
+            );
+            let book = parse_orderbook("BBCA.JK", &body, None).unwrap();
+            assert_eq!(book.halt, halt, "{status}");
+            assert_eq!(
+                quote_from_book(&book).halt,
+                halt,
+                "{status}: the quote's freshness reads `halt`, not the note's wording"
+            );
+        }
     }
 
     #[test]

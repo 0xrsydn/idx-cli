@@ -13,6 +13,7 @@ pub mod curl_impersonate;
 pub mod error;
 pub mod financial;
 pub mod flow;
+mod http;
 #[cfg(feature = "ownership")]
 pub mod investor;
 pub mod market;
