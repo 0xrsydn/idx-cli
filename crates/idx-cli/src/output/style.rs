@@ -33,7 +33,7 @@ pub trait Paint: Display + Sized {
     fn yellow(self) -> String {
         paint(self, |v| OwoColorize::yellow(v).to_string())
     }
-    #[cfg_attr(not(feature = "ownership"), allow(dead_code))]
+    #[cfg(feature = "ownership")]
     fn blue(self) -> String {
         paint(self, |v| OwoColorize::blue(v).to_string())
     }

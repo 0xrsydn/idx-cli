@@ -296,6 +296,60 @@ fn no_file_gains_comments_and_the_baseline_only_goes_down() {
     );
 }
 
+fn has_dead_code_allow(line: &str) -> bool {
+    let mut rest = line;
+    while let Some(pos) = rest.find("allow(") {
+        let after = &rest[pos + "allow(".len()..];
+        let body = after.split(')').next().unwrap_or(after);
+        if body
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|token| token == concat!("dead_", "code"))
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+#[test]
+fn no_dead_code_allow() {
+    assert!(has_dead_code_allow(&format!(
+        "#[allow({}, clippy::enum_variant_names)]",
+        concat!("dead_", "code")
+    )));
+    assert!(has_dead_code_allow(&format!(
+        "#[cfg_attr(not(test), allow({}))]",
+        concat!("dead_", "code")
+    )));
+    assert!(!has_dead_code_allow("#[allow(clippy::enum_variant_names)]"));
+
+    let root = workspace_root();
+    let mut files = Vec::new();
+    for krate in ["idx-core", "idx-cli", "idx-mcp"] {
+        for dir in ["src", "tests"] {
+            rust_files(&root.join("crates").join(krate).join(dir), &mut files);
+        }
+    }
+    let mut hits = Vec::new();
+    for path in files {
+        let text = fs::read_to_string(&path).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            if has_dead_code_allow(line) {
+                let relative = path.strip_prefix(&root).unwrap().to_string_lossy();
+                hits.push(format!("{relative}:{}", number + 1));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "do not suppress dead code. Delete the unread field (serde ignores unknown JSON) or \
+         gate the item with cfg. Clippy denies warnings, so a new unread field fails on its \
+         own.\n{}",
+        hits.join("\n")
+    );
+}
+
 #[test]
 fn comments_are_told_apart_from_strings_chars_and_lifetimes() {
     let source = r##"fn f<'a>(s: &'a str) -> char {
