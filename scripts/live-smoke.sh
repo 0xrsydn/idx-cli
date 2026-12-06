@@ -8,7 +8,7 @@
 #
 # With --compare <old-idx>, every case also runs the old binary back to back
 # and fails on any difference in exit code or JSON structure, and on any value
-# difference for slow-moving data (see "Live A/B check" in docs/DESIGN.md).
+# difference for slow-moving data.
 
 set -u
 set -o pipefail

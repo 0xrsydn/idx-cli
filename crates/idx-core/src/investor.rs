@@ -791,7 +791,8 @@ fn download_pdf(url: &str, target: &Path) -> Result<(), IdxError> {
         return remote::download_idx_pdf(url, target);
     }
 
-    let response = ureq::get(url)
+    let response = crate::http::agent(crate::http::Timeouts::DOWNLOAD)
+        .get(url)
         .header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -823,7 +824,8 @@ fn download_xlsx(url: &str, target: &Path) -> Result<(), IdxError> {
         return remote::download_idx_xlsx(url, target);
     }
 
-    let response = ureq::get(url)
+    let response = crate::http::agent(crate::http::Timeouts::DOWNLOAD)
+        .get(url)
         .header(
             "Accept",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream,*/*;q=0.8",

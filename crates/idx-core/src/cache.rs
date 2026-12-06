@@ -11,6 +11,7 @@ use crate::error::IdxError;
 use crate::runtime;
 
 const CURRENT_SCHEMA_VERSION: u32 = 1;
+const WRITTEN_BY: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone)]
 pub struct Cache {
@@ -22,6 +23,8 @@ struct CacheEntry<T> {
     fetched_at: DateTime<Utc>,
     ttl_secs: u64,
     schema_version: u32,
+    #[serde(default)]
+    idx_version: String,
     data: T,
 }
 
@@ -141,6 +144,7 @@ impl Cache {
             fetched_at: Utc::now(),
             ttl_secs,
             schema_version: CURRENT_SCHEMA_VERSION,
+            idx_version: WRITTEN_BY.to_string(),
             data,
         };
         let raw = serde_json::to_string_pretty(&entry)
@@ -226,7 +230,7 @@ impl Cache {
                 return Err(IdxError::Io(e.to_string()));
             }
         };
-        let entry: CacheEntry<T> = match serde_json::from_str(&raw) {
+        let entry: CacheEntry<serde_json::Value> = match serde_json::from_str(&raw) {
             Ok(e) => e,
             Err(e) => {
                 runtime::warn(format!(
@@ -235,16 +239,31 @@ impl Cache {
                 return Ok(None);
             }
         };
-        if entry.schema_version != CURRENT_SCHEMA_VERSION {
+        if entry.schema_version != CURRENT_SCHEMA_VERSION || entry.idx_version != WRITTEN_BY {
             runtime::info(format!(
-                "cache schema mismatch for {} (got {}, expected {}), treating as miss",
+                "{} was cached by idx {:?} (schema {}), treating as miss",
                 path.display(),
+                entry.idx_version,
                 entry.schema_version,
-                CURRENT_SCHEMA_VERSION
             ));
             return Ok(None);
         }
-        Ok(Some(entry))
+        let data = match serde_json::from_value(entry.data) {
+            Ok(data) => data,
+            Err(e) => {
+                runtime::warn(format!(
+                    "corrupted cache entry for {data_type}/{symbol}, treating as miss: {e}"
+                ));
+                return Ok(None);
+            }
+        };
+        Ok(Some(CacheEntry {
+            fetched_at: entry.fetched_at,
+            ttl_secs: entry.ttl_secs,
+            schema_version: entry.schema_version,
+            idx_version: entry.idx_version,
+            data,
+        }))
     }
 
     fn entry_path(&self, data_type: &str, symbol: &str) -> PathBuf {
@@ -370,6 +389,32 @@ mod tests {
             .get_stale("quote", "BBCA.JK")
             .expect("cache read stale");
         assert_eq!(stale, Some(T { v: 7 }));
+    }
+
+    #[test]
+    fn an_entry_cached_by_another_idx_version_is_a_miss_even_offline() {
+        let root = tmp();
+        let cache = Cache::at(root.clone());
+        let path = root.join("quote/BBCA.JK.json");
+        for written_by in [Some("0.0.1"), None] {
+            cache
+                .put("quote", "BBCA.JK", &T { v: 7 }, 300)
+                .expect("put");
+            let mut entry: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("parse");
+            match written_by {
+                Some(version) => entry["idx_version"] = version.into(),
+                None => {
+                    entry.as_object_mut().expect("object").remove("idx_version");
+                }
+            }
+            fs::write(&path, entry.to_string()).expect("write");
+            assert_eq!(cache.get::<T>("quote", "BBCA.JK").expect("get"), None);
+            assert_eq!(
+                cache.get_offline::<T>("quote", "BBCA.JK").expect("offline"),
+                None
+            );
+        }
     }
 
     #[test]

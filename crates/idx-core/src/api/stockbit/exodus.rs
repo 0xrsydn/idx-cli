@@ -124,10 +124,7 @@ impl Reply {
 
 impl Exodus {
     pub(crate) fn new(store: SessionStore) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_body(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(20)))
+        let agent = crate::http::agent_config(crate::http::Timeouts::api(Duration::from_secs(20)))
             .http_status_as_error(false)
             .build()
             .into();

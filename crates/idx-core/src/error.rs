@@ -96,7 +96,7 @@ impl IdxError {
     }
 
     /// Exit status by error class, so scripts can branch without parsing
-    /// stderr. Clap usage errors also exit 2. See docs/DESIGN.md.
+    /// stderr. Clap usage errors also exit 2.
     pub fn exit_code(&self) -> i32 {
         match self.code() {
             ErrorCode::InvalidInput | ErrorCode::ConfigError => 2,
@@ -139,5 +139,85 @@ mod tests {
         let blocked = IdxError::UpstreamBlocked("stockbit.com: HTTP 403".to_string());
         assert_eq!(blocked.code().to_string(), "UPSTREAMBLOCKED");
         assert_eq!(blocked.exit_code(), 4);
+    }
+
+    const EVERY_CODE: [ErrorCode; 17] = [
+        ErrorCode::SymbolNotFound,
+        ErrorCode::RateLimited,
+        ErrorCode::ProviderUnavailable,
+        ErrorCode::Unsupported,
+        ErrorCode::ParseError,
+        ErrorCode::CacheMiss,
+        ErrorCode::Offline,
+        ErrorCode::ConfigError,
+        ErrorCode::Io,
+        ErrorCode::Http,
+        ErrorCode::AuthError,
+        ErrorCode::DatabaseError,
+        ErrorCode::PdfParseError,
+        ErrorCode::InvalidInput,
+        ErrorCode::NoMarketData,
+        ErrorCode::CloudflareChallenge,
+        ErrorCode::UpstreamBlocked,
+    ];
+
+    fn pinned_contract(code: ErrorCode) -> (IdxError, &'static str, i32) {
+        let detail = String::new();
+        match code {
+            ErrorCode::SymbolNotFound => (IdxError::SymbolNotFound(detail), "SYMBOLNOTFOUND", 3),
+            ErrorCode::RateLimited => (IdxError::RateLimited, "RATELIMITED", 4),
+            ErrorCode::ProviderUnavailable => {
+                (IdxError::ProviderUnavailable, "PROVIDERUNAVAILABLE", 4)
+            }
+            ErrorCode::Unsupported => (IdxError::Unsupported(detail), "UNSUPPORTED", 5),
+            ErrorCode::ParseError => (IdxError::ParseError(detail), "PARSEERROR", 1),
+            ErrorCode::CacheMiss => (IdxError::CacheMiss(detail), "CACHEMISS", 3),
+            ErrorCode::Offline => (IdxError::Offline(detail), "OFFLINE", 4),
+            ErrorCode::ConfigError => (IdxError::ConfigError(detail), "CONFIGERROR", 2),
+            ErrorCode::Io => (IdxError::Io(detail), "IO", 1),
+            ErrorCode::Http => (IdxError::Http(detail), "HTTP", 4),
+            ErrorCode::AuthError => (IdxError::AuthError(detail), "AUTHERROR", 4),
+            ErrorCode::DatabaseError => (IdxError::DatabaseError(detail), "DATABASEERROR", 1),
+            ErrorCode::PdfParseError => (IdxError::PdfParseError(detail), "PDFPARSEERROR", 1),
+            ErrorCode::InvalidInput => (IdxError::InvalidInput(detail), "INVALIDINPUT", 2),
+            ErrorCode::NoMarketData => (IdxError::NoMarketData(detail), "NOMARKETDATA", 3),
+            ErrorCode::CloudflareChallenge => (
+                IdxError::CloudflareChallenge(detail),
+                "CLOUDFLARECHALLENGE",
+                6,
+            ),
+            ErrorCode::UpstreamBlocked => (IdxError::UpstreamBlocked(detail), "UPSTREAMBLOCKED", 4),
+        }
+    }
+
+    #[test]
+    fn every_error_code_keeps_its_wire_name_and_exit_status() {
+        for code in EVERY_CODE {
+            let (error, wire, exit) = pinned_contract(code);
+            assert_eq!(
+                error.code(),
+                code,
+                "{wire} is built from the wrong IdxError"
+            );
+            assert_eq!(
+                code.to_string(),
+                wire,
+                "the wire code is a public contract for scripts and agents"
+            );
+            assert_eq!(
+                error.exit_code(),
+                exit,
+                "{wire} exit status changed; scripts branch on it, so make it a deliberate, \
+                 announced change"
+            );
+        }
+        let mut wires: Vec<String> = EVERY_CODE.iter().map(ToString::to_string).collect();
+        wires.sort();
+        wires.dedup();
+        assert_eq!(
+            wires.len(),
+            EVERY_CODE.len(),
+            "EVERY_CODE lists a code twice"
+        );
     }
 }
