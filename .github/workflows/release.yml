@@ -15,6 +15,7 @@ on:
       - "Cargo.toml"
       - "crates/*/Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "package.json"
       - "npm/idx-mcp/package.json"
       - "scripts/install.js"
@@ -54,9 +55,15 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
+      - name: Read the pinned Rust version
+        id: rust
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
       - name: Install Rust toolchain and target
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: ${{ steps.rust.outputs.channel }}
           targets: ${{ matrix.target }}
 
       - name: Install musl toolchain

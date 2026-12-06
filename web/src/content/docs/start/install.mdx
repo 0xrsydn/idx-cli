@@ -26,7 +26,14 @@ npx idx-cli --help            # or run without installing
 
 The package downloads the checksum-verified release binary during
 `postinstall`, or on first run when the package manager skips install scripts
-(npm 12 under `npx`, pnpm 10+, bun).
+(npm 12 under `npx`, pnpm 10+, bun). To fetch the binary up front instead,
+allow the install script:
+
+```bash
+pnpm add --global --allow-build=idx-cli idx-cli
+bun add --global --trust idx-cli
+npm install --global --allow-scripts=idx-cli idx-cli    # npm 12
+```
 
 </TabItem>
 <TabItem label="Install script">
@@ -97,3 +104,9 @@ idx completions bash > ~/.local/share/bash-completion/completions/idx
 idx completions zsh  > "${fpath[1]}/_idx"
 idx completions fish > ~/.config/fish/completions/idx.fish
 ```
+
+## Uninstall
+
+Remove the binary (`rm ~/.local/bin/idx` for the install script, or your
+package manager's uninstall). Config and cache live in `~/.config/idx/` and
+`~/.cache/idx/`.

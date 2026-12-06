@@ -8,7 +8,7 @@
 29 crates/idx-cli/src/output/table.rs
 6 crates/idx-cli/src/output/text.rs
 31 crates/idx-cli/tests/cli.rs
-19 crates/idx-cli/tests/golden.rs
+18 crates/idx-cli/tests/golden.rs
 63 crates/idx-core/src/analysis/bandar.rs
 18 crates/idx-core/src/analysis/mod.rs
 1 crates/idx-core/src/analysis/report.rs
@@ -19,7 +19,7 @@
 58 crates/idx-core/src/api/ipot/parse.rs
 26 crates/idx-core/src/api/mock.rs
 29 crates/idx-core/src/api/mod.rs
-62 crates/idx-core/src/api/msn/bing.rs
+61 crates/idx-core/src/api/msn/bing.rs
 3 crates/idx-core/src/api/msn/client.rs
 11 crates/idx-core/src/api/msn/map.rs
 2 crates/idx-core/src/api/msn/mod.rs
@@ -60,7 +60,7 @@
 17 crates/idx-core/src/ownership/parser.rs
 38 crates/idx-core/src/ownership/remote.rs
 7 crates/idx-core/src/ownership/search.rs
-52 crates/idx-core/src/ownership/snapshot.rs
+50 crates/idx-core/src/ownership/snapshot.rs
 177 crates/idx-core/src/ownership/types.rs
 32 crates/idx-core/src/ownership/xlsx.rs
 7 crates/idx-core/src/text.rs

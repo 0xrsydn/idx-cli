@@ -1,0 +1,18 @@
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    { path = "ureq::get", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::post", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::put", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::delete", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::head", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::patch", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::options", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::trace", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::connect", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::run", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::agent", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::Agent::new_with_defaults", reason = "no timeout: build an agent with idx_core's http::agent(Timeouts)" },
+    { path = "ureq::Agent::config_builder", reason = "start from idx_core's http::agent_config(Timeouts) so the agent keeps a deadline" },
+    { path = "ureq::config::Config::builder", reason = "start from idx_core's http::agent_config(Timeouts) so the agent keeps a deadline" },
+]

@@ -1,5 +1,5 @@
 //! Bandarmology over a broker summary: is buying more concentrated in a few
-//! brokers than selling? No network; see docs/ARCHITECTURE.md.
+//! brokers than selling? No network; see IPOT in docs/ARCHITECTURE.md.
 //!
 //! The summary lists the top 10 buyers and the top 10 sellers by gross lots.
 //! For N in 1, 3, 5 and 10 the top N buyers' share of the value bought is set

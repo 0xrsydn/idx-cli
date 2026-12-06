@@ -2,7 +2,7 @@
 # CHANGELOG.md and the entries waiting for the next release.
 #
 # A pull request that changes what users or agents see adds one entry file,
-# changes/unreleased/<branch-name>.md (see changes/README.md). At release time
+# changes/unreleased/<branch-name>.md. At release time
 # the entries are folded into CHANGELOG.md, and the release workflow publishes
 # that version's section as the GitHub release notes.
 #
