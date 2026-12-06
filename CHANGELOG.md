@@ -9,6 +9,109 @@ Changes that are merged but not yet released live in
 [`changes/unreleased/`](changes/unreleased/), one file per pull request, and are
 folded in here at release time.
 
+## [0.6.0] - 2026-12-06
+
+### New Features
+
+- `high-dividend` screens carry each stock's trailing 12-month dividend yield, rank by it, and show it in a `DIV YIELD` table column. (#100)
+
+### Bug Fixes
+
+- Screens no longer return other exchanges' stocks relabelled as IDX tickers with `.JK`: the `us`, `sg`, `hk` and `jp` regions are removed, since idx-cli takes IDX tickers. (#97)
+- `large-cap` and `high-volume` screens rank every IDX-listed stock, so `large-cap` on IDX starts at BBCA, BBRI and BREN instead of the largest names among recent top performers. (#98)
+- A screen MSN answers with no stocks, such as `low-pe` on IDX, returns an empty result instead of failing with `PARSEERROR`, and the table says `No stocks matched this screen.` (#100)
+- `52w-high` and `52w-low` return only stocks in the top or bottom 5% of their 52-week range, drawn from every listed stock, instead of MSN's list, where most rows were far from either end. (#100)
+- A failed fetch no longer answers with a cached order book, quote, intraday chart or screener result older than 15 minutes, so `get_orderbook` and `stocks orderbook` can no longer pass off a book from weeks ago as today's; price history and technical reports fall back to cache up to 3 days old, corporate actions and shareholder movements up to 7 days, and profiles and financials at any age. (#99)
+- Stockbit tools give the same answer to a refused session whatever happens to be cached: `get_orderbook`, `get_corporate_actions`, `get_corporate_calendar` and `get_shareholder_movements` (and their CLI commands) always fail with `AUTHERROR` instead of sometimes serving stale cache, which also ends the stale `data: []` calendar. (#99)
+- `stocks financials` and the MCP `get_company` financials section no longer mix scales inside one statement: amounts MSN sends in millions (such as `netInterestIncome`, `netSales` and `incomeTaxTotal`) are now whole currency units like the rest, and statements cached by an earlier version are fetched again rather than served, even with `--offline`. (#101)
+- `fullTimeEmployees` and `numberOfCommonShareholders` are plain counts and `tangibleBookValuePerShareCommonEq` is currency per share, instead of a million times too large. (#101)
+- `stocks financials` and the MCP `get_company` financials section show the most recent period MSN has, such as 2026 Q3, instead of the first one it lists, which was often two quarters old; when a fourth quarter and a full year end the same day, the quarter is shown. (#101)
+- `ownership entity` and `get_investor_holdings` report an unknown investor as not found instead of a parse error, and so do `ownership graph` for an unknown root and `ownership resolve merge` for an unknown entity id. (#102)
+- An index such as `^JKSE` keeps its own name in quotes, intraday, technical reports and errors instead of gaining an exchange suffix (`^JKSE.JK`); `^JKSE.JK` typed by hand still names the index. (#102)
+- Weekly and monthly history no longer ends with a stray bar dated today that holds only today's session: Yahoo's live row is folded into its week or month, so every bar is dated by its Monday or the 1st and the last one counts the whole period so far. (#102)
+- `stocks technical` and `analyze_stock` no longer count the zero-volume bars Yahoo adds for days a stock did not trade as sessions, so a suspended stock such as TRUK reads as of its last trade instead of the latest session, and its RSI, moving averages and MACD stop flattening toward the stale close; `--history-provider msn`, whose candles carry no volume, is unaffected. (#103)
+- `stocks earnings` and `get_company` no longer fail with a parse error for stocks MSN has no earnings coverage for, such as FUTR or SAGE; they show an empty earnings report, and the table prints "No earnings data available for this stock." (#104)
+- Ownership HHI (`ownership ticker`, `ownership concentration`, `get_shareholders`) sums the holders' squared shares before scaling, where it truncated each holder's term and understated concentration by up to a point per holder; GOTO reads 222, not 214. (#105)
+- `stocks bandar` and `analyze_bandar` no longer report a tier's share of one investor side's buying or selling above 100%: on a rounded summary the top brokers' rounded values can sum past the side's rounded total (BBCA foreign on 2026-10-16, top 10 sellers: 100.10%), and the share is now capped at 100%. (#106)
+- After an upgrade, idx no longer serves answers cached by the previous version, offline or as a stale fallback. The older parser could have read the same response differently: shareholder movements cached as `other` before `stock_option` existed, for example. (#108)
+- Every HTTP request now has an overall timeout. Ownership report downloads from non-IDX hosts (`ownership import --fetch`, investor PDF/XLSX) had none and could hang forever; they now give up after 10 minutes. Bing discovery requests give up after 30 seconds. (#108)
+- Quotes, `stocks technical` and history for non-IDX indices such as `^GSPC` or `^N225` no longer run on the IDX clock: only `.JK` stocks and `^JK` indices get `behind_session` and partial-bar marks from IDX trading days. (#108)
+- `stocks intraday` and a Stockbit `stocks quote` set `behind_session` for a suspended or delisted listing, `stocks intraday` also sets it when the chart has no trades and no last-trade time, and the table notes such a quote under it. A suspended stock such as MABA no longer reads as the current session. (#109)
+- The `stocks financials` table shows each line item in its own unit, in a new `UNIT` column: amounts in the statement's currency (IDR, or USD for reporters such as ADRO), EPS, DPS and book value per share with their decimals (`127.6555 IDR/share`, `0.0072 USD/share`), headcount and share counts as plain counts, margins and tax rate as percents (`59.5%`), and current, quick and debt-to-equity ratios with their decimals (`0.8097`), instead of truncating every value to a whole number under `VALUE (IDR)`; JSON and MCP output are unchanged.
+- Stockbit's index codes `IHSG` and `LQ45` name the index everywhere a symbol is taken: `stocks quote IHSG`, `stocks history IHSG` and the `get_quotes` and `get_price_history` tools answer for `^JKSE` instead of failing with `SYMBOLNOTFOUND` for `IHSG.JK`, and `stocks intraday IHSG` labels its quote `^JKSE`.
+- Index levels keep their decimals: `^JKSE` quotes and history read `5387.24` instead of rounding to whole rupiah, as does the index quote from Stockbit's page in `stocks intraday` and `get_intraday`.
+- Yahoo quotes report Yahoo's own day change percentage, such as `-0.528`, instead of a float worked back through the previous close (`-0.5279999999999896`).
+- Prices outside IDX keep their decimals: Yahoo quotes, history and technical reports for symbols such as `D05.SI` show `66.65` SGD instead of rounding to whole units, which turned sub-dollar stocks into a price of `0`.
+- `large-cap` screens rank rupiah market caps only; a stock whose market cap MSN states in another currency is left out of that ranking, with a warning saying how many and which currencies.
+- `stocks quote` and `get_quotes` return the quotes they could fetch when some tickers fail, as `stocks compare` and `compare_stocks` do, instead of failing the whole call on the first unknown ticker; the call fails only when every ticker fails or the provider refuses this client.
+- An earnings report that MSN sends without a year-ago figure shows `null` for it instead of `0`.
+- Earnings `eps_last_year` and `revenue_last_year` read as full-year figures but were the actuals of the same quarter a year before the next quarter to report (Q4 2025's while Q4 2026 is next). They are renamed for what they are, and the `get_company` description points to the `history` rows whose `period_type` is a year for full-year actuals.
+- `idx stockbit login` and the MCP `stockbit_login` tool sign in again with Stockbit accounts that keep their session in HttpOnly cookies (Stockbit's "cookie-only" mode, now the default for every sign-in), where `credentialStorage` holds no tokens and every way in failed: idx's browser window reads the `sb_social_access_token` and `sb_social_refresh_token` cookies from its own profile, still takes the tokens from `credentialStorage` for accounts that keep them there, and deletes exactly the cookies it took once the session is stored.
+- A Stockbit refresh that the CDN blocks with an HTML 403 is `UPSTREAMBLOCKED` and keeps the stored session, where it was `AUTHERROR` ("rejected the refresh token") and a pasted session was discarded as refused.
+- `get_orderbook` and `get_intraday` declare the limits they enforce: `depth` is 1 to 50 and `tail` 1 to 400 in the input schema, where it said `minimum: 0` with no maximum, so clients that validate against the schema sent values the tool then refused.
+- Shareholder movements read Stockbit's management and employee option exercises (`MESOP_OPTION`, seen on GOTO and ERAA) as `stock_option`, part of the `corporate-action` filter, where they showed as `other` (cache bucket `stockbit-movements-v2`, so rows cached before the upgrade are read again).
+- `idx stockbit status` and the MCP `stockbit_status` tool no longer report a Stockbit session whose access and refresh tokens have both expired as logged in; the table says `no (session expired)` and tells you to run `idx stockbit login` again. A session with an expired access token but a live refresh token still counts as logged in.
+- idx-mcp tells agents to call the `stockbit_login` tool, rather than to run `idx stockbit login`, when a Stockbit session is missing, expired or refused.
+- `ownership import` of an XLSX register no longer rejects a sole holder whose `PERCENTAGE` cell Excel stores as `100.00000000000001`; percentages are rounded to basis points before the 0–100% check.
+
+### Improvements
+
+- `stocks screen --help` and the `screen_stocks` description say what each filter ranks, and that `low-pe` carries no P/E figures. (#100)
+- A pasted Stockbit session can be a request to `exodus.api.stockbit.com` copied from DevTools as cURL (bash or cmd) or PowerShell, its `Cookie` header, a `name=value; ...` cookie list, or the `sb_social_refresh_token` value, as well as `credentialStorage` or a refresh token; idx keeps only the two tokens and drops every other cookie. This works on the sign-in page, in the terminal (a multi-line paste is read as one) and on stdin.
+- For a cookie-only account the sign-in page's bookmarklet returns to the page, which shows how to copy the session from DevTools; the page, `idx stockbit login --help` and the docs say to sign in from a separate browser profile or private window and to close it without logging out, since idx's first refresh retires the session that browser holds.
+- A paste that is not a session says what was expected without repeating it: a cookie-only `credentialStorage`, or cookies without Stockbit's session cookies, each get their own message.
+
+### Output Changes
+
+- **Breaking:** `stocks screen` no longer takes `--region` and `screen_stocks` no longer takes `region`; screens cover IDX only, `--region` is an `INVALIDINPUT` error, and `screen_stocks` answers an unknown argument such as `region` with an error result instead of ignoring it. (#97)
+- Ranked screens list rows with `behind_session: true` after every current row. (#98)
+- `high-dividend` rows add `dividend_yield_pct` (percent, e.g. `6.6076`), absent from every other screen and from quotes. (#100)
+- An empty screen is `[]` in JSON and `{"data": []}` in `screen_stocks`, where it was a `PARSEERROR`. (#100)
+- **Breaking:** With a refused Stockbit session, Stockbit-backed results that used to come back as `stale: true` successes are now `AUTHERROR` errors (exit 4, an MCP error result), and a fetch failure with only an over-age cache entry is now the fetch's own error (for example `HTTP` or `PROVIDERUNAVAILABLE`). (#99)
+- The stale-cache warning names when the served entry was fetched: `network failed (...), serving stale cache for BBCA.JK fetched <RFC 3339 time>`. (#99)
+- **Breaking:** in financial statement `values`, the fields MSN sends in millions (`netInterestIncome`, `totalInterestExpense`, `netIncomeAfterTaxes`, `normalizedIncomeBeforeTaxes`, `normalizedIncomeAfterTaxes`, `normalizedEBIT`, `netSales`, `netPremiumsEarned`, `incomeInclExtraBeforeDistributions`, `incomeTaxTotal`, `currentTaxTotal`, receivable and inventory sub-lines, and the other income statement supplementals) are a million times larger, and `fullTimeEmployees`, `numberOfCommonShareholders` and `tangibleBookValuePerShareCommonEq` are a million times smaller. (#101)
+- **Breaking:** the income statement no longer carries `minorityInterest`, which MSN fills with diluted EPS; the balance sheet's `minorityInterest` is unchanged, and fields MSN adds later are withheld until their scale is declared. (#101)
+- An unknown investor (`ownership entity`, `get_investor_holdings`), graph root or merge id now fails with `SYMBOLNOTFOUND` and exit code 3 instead of `PARSEERROR` and exit code 1; a known ticker with no holders (for the chosen `--source`) fails with `NOMARKETDATA` and exit code 3 instead of `PARSEERROR`. (#102)
+- The `symbol` of an index in JSON and MCP results (`quote.symbol` from `get_intraday`, `symbol` in technical reports and `compare_stocks` failures) is `^JKSE`, not `^JKSE.JK`; a broker summary or foreign flow asked of an index fails at once with `UNSUPPORTED` instead of timing out upstream. (#102)
+- History bars of IDX stocks and indices whose day, week or month has not closed yet carry `"partial": true` in JSON, `get_price_history` and JSONL, and `(partial)` beside the date in the table; closed bars have no `partial` field. (#102)
+- The technical report's `as_of`, `current_price`, `volume.current` and every indicator (`stocks technical -o json`, the `technical` section of `analyze_stock`) are computed over traded sessions only: for a stock that did not trade on the latest sessions, `as_of` is its last trade date and `volume.current` that day's volume, where they were the latest padded date and `0`. `stocks history` and `get_price_history` still return Yahoo's bars as served. (#103)
+- The technical report adds `behind_session` (`stocks technical -o json`, `analyze_stock`), true when `as_of` is before the latest IDX session, as quotes and screener rows define it; the table notes such a report. (#103)
+- `stocks earnings -o json` for a stock without MSN earnings coverage exits 0 with `{"symbol", "eps_year_ago_quarter": null, "revenue_year_ago_quarter": null, "forecast": [], "history": []}` where it exited 1 with a `PARSEERROR`; `get_company` returns that report under `earnings` instead of listing the section under `errors`, and fails no longer when `earnings` is the only section requested. (#104)
+- Ownership `concentration.hhi` is up to one point per holder higher than before for the same release, so HHI-sorted `ownership concentration` results can reorder. (#105)
+- `buy_share_bps` and `sell_share_bps` in `stocks bandar -o json` and `analyze_bandar` tiers are at most `10000`, and a tier's `imbalance_bps` (and the headline `imbalance_bps` and `signal` drawn from it) weighs the capped shares, so it moves toward zero where a share was capped (BBCA foreign, 2026-10-16, top 10: `-189` becomes `-179`); `buy_value`, `sell_value` and `imbalance_value` keep the brokers' own sums, and `method` stays `top_concentration_v1`. (#106)
+- `behind_session` is now `false`, and the last bar is no longer marked `partial` by IDX trading days, for non-IDX `^` indices. (#108)
+- `stocks intraday -o json`, `get_intraday`, and a Stockbit `stocks quote` / `get_quotes`: `behind_session` is true for a suspended or delisted listing, and for an intraday whose `points` are empty and whose `as_of` is null. It stays false for a trading listing that has not traded yet this session. (#109)
+- Stockbit quotes (`stocks quote`, `stocks intraday`, `get_quotes`, `get_intraday`) and order books (`stocks orderbook`, `get_orderbook`) carry `halt`, `suspended` or `delisted`, when Stockbit lists the stock so; it is absent otherwise. (#109)
+- `price`, `change`, `prev_close`, `week52_high`, `week52_low` and OHLC `open`/`high`/`low`/`close` for an index (`^JKSE`, `^JKLQ45`) are JSON numbers with two decimals, from Yahoo and from Stockbit's public page (`stocks intraday`, `get_intraday`); stock prices in rupiah stay integers.
+- `IHSG` and `LQ45` (also with `.JK`) resolve to `^JKSE` and `^JKLQ45`, so results carry `"symbol": "^JKSE"` where `get_intraday` and `stocks intraday` said `IHSG.JK`, and quotes and history for them succeed where they returned `SYMBOLNOTFOUND`.
+- Yahoo quotes' `change_pct` is Yahoo's `regularMarketChangePercent` when Yahoo sends one, so it can differ from the percentage of `change` over `prev_close` in the last decimals.
+- `price`, `change`, `prev_close`, `week52_high`, `week52_low`, `bid`, `offer`, OHLC `open`/`high`/`low`/`close` and the technical report's `current_price` are JSON numbers with up to four decimals for non-IDR symbols; IDR values stay integers, so IDX output is unchanged.
+- Quotes for non-IDR symbols add `currency` (ISO 4217, such as `SGD` or `USD`); it is absent for IDR.
+- Screen rows add `market_cap_currency` when MSN states the market cap in another currency than the price, such as `USD`; a market cap MSN states in no currency is `null` instead of a number of unknown unit.
+- `large-cap` rows no longer include stocks whose market cap is in a currency other than rupiah, and the screen warns about them (`warnings` in `screen_stocks`, stderr in the CLI).
+- `get_quotes` adds `failures`, the tickers that failed as `{error, code, message, symbol}` in input order (`[]` when none), the shape `compare_stocks` and `analyze_bandar` use; a call with some unknown tickers now succeeds where it was a `SYMBOLNOTFOUND` error.
+- `stocks quote` with some unknown tickers exits 0 with the other quotes on stdout and a `failed to quote <symbol>` warning per failed ticker on stderr, where it exited non-zero with nothing on stdout.
+- **Breaking:** earnings `eps_last_year` and `revenue_last_year` (`stocks earnings -o json`, `get_company`) are renamed `eps_year_ago_quarter` and `revenue_year_ago_quarter`, and are `null` when MSN has no value, where they were `0.0`.
+- `stockbit_login`'s `next` for a sign-in page says to paste what the page asks for into the page, never into the chat, and never to ask for the cookie or a copied request; its tool description says the page takes the session from a bookmarklet or a copied request or cookie.
+- `INVALIDINPUT` messages for a refused paste (`stockbit login` on stdin or in the terminal, the sign-in page) are new; the code is unchanged.
+- A refresh blocked by Stockbit's CDN is `UPSTREAMBLOCKED` (exit `4`) where it was `AUTHERROR`; for idx-mcp that also means a blocked refresh no longer reads as a refused session.
+- `get_shareholder_movements` / `ownership movements`: `action` can be `stock_option`; rows that read `other` before now read `stock_option`.
+- The `get_orderbook` `depth` and `get_intraday` `tail` input schemas are `integer` with `minimum: 1` and a `maximum` (50, 400) instead of a nullable `uint` from 0.
+- `stockbit status` JSON and `stockbit_status` now set `logged_in` only while a token is unexpired, and add `expired: true` when a stored or seeded session has no unexpired token; `expired` is absent otherwise.
+- `stockbit_status` adds `next` when there is no usable session and no sign-in is waiting, saying to call `stockbit_login`.
+- idx-mcp `AUTHERROR` messages and `warnings` about the Stockbit session say `call stockbit_login` where the CLI says ``run `idx stockbit login` ``; the CLI's messages and error codes are unchanged.
+
+### Docs
+
+- The Stockbit page covers cookie-only accounts: copying the session from DevTools, the separate-window advice, and Stockbit's coming official OAuth sign-in.
+- `get_shareholder_movements` lists every `action` and says `price` is as disclosed: option exercises and employee-plan transfers can read the exercise or par price (GOTO's 2). The Stockbit page says a logged-in `--provider stockbit` quote has no `as_of`.
+
+### Notes
+
+- Lints now forbid building an HTTP agent outside `idx-core`'s `http` module and `unwrap()` outside tests. (#108)
+
+**Full Changelog**: https://github.com/0xrsydn/idx-cli/compare/v0.5.2...v0.6.0
+
 ## [0.5.2] - 2026-12-03
 
 Running idx on a server you reach from a phone or another machine. The Stockbit sign-in page can be published at your own address (Tailscale Serve, a Cloudflare Tunnel, any reverse proxy) with `stockbit.login_url`, or you can paste the session cookie in the terminal, so a remote sign-in needs no `ssh -L` forward. Over MCP, `ownership_status` says when the KSEI data is a release behind and what to do about it. Warrants, rights and index tickers (`^JKSE`) now work in more commands, and several ownership imports that stored wrong rows now fail or read them correctly. Agents and scripts should read **Output Changes**: `forward` can be absent from a page sign-in, and `ownership movements` answers `SYMBOLNOTFOUND` for an unknown symbol.
