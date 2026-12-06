@@ -3765,6 +3765,22 @@ fn stockbit_index_codes_quote_and_chart_the_index_to_two_decimals() {
     );
     assert_eq!(day["quote"]["symbol"], "^JKSE");
     assert_eq!(day["quote"]["price"].as_f64(), Some(5387.9));
+
+    let halted = run_success_json(
+        test_bin("intraday-suspended")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "stocks", "intraday", "MABA"]),
+    );
+    assert_eq!(
+        halted["quote"]["session_note"],
+        "Stockbit lists the stock as suspended"
+    );
+    assert!(halted["quote"]["as_of"].is_null());
+    assert!(halted["points"].as_array().unwrap().is_empty());
+    assert_eq!(
+        halted["quote"]["behind_session"], true,
+        "issue #107: a suspended stock with no last-trade time was reported current"
+    );
 }
 
 #[test]

@@ -91,3 +91,7 @@ code keeps are its tests.
 - A refused session never falls back to cache at any age: masking it made a
   tool's answer depend on which of its cache keys existed (one stale, the
   next `AUTHERROR`).
+- Suspended and delisted listings (e.g. MABA, MYRX) return an empty chart and
+  no last-trade time; both Stockbit parsers set typed `halt` (`suspended` or
+  `delisted`) from Stockbit's listing status so `behind_session` never relies
+  on the wording of `session_note`.

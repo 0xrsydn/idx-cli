@@ -115,6 +115,7 @@ fn quote_from_msn(
         bid: None,
         offer: None,
         market_status: None,
+        halt: None,
         session_note: None,
         dividend_yield_pct: None,
         currency: (!is_idr(&currency)).then_some(currency),

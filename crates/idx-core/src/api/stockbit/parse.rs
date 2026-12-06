@@ -21,7 +21,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::types::{Intraday, IntradayPoint, Price, PriceDecimals, Quote};
+use crate::api::types::{Halt, Intraday, IntradayPoint, Price, PriceDecimals, Quote};
 use crate::api::{IDX_INDEX_ALIASES, idx_offset, is_index_symbol};
 use crate::error::IdxError;
 
@@ -235,11 +235,24 @@ fn parse_quote(resolved: &str, company: &RawCompany) -> Result<Quote, IdxError> 
         bid,
         offer,
         market_status,
+        halt: listing_halt(listing),
         session_note,
         dividend_yield_pct: None,
         currency: None,
         market_cap_currency: None,
     })
+}
+
+pub(super) fn listing_halt(status: &str) -> Option<Halt> {
+    let status = status.to_ascii_lowercase();
+    let status = status.strip_prefix("status_").unwrap_or(&status);
+    if status.starts_with("suspend") {
+        Some(Halt::Suspended)
+    } else if status.starts_with("delist") {
+        Some(Halt::Delisted)
+    } else {
+        None
+    }
 }
 
 pub(super) fn quoted_decimals(resolved: &str) -> PriceDecimals {
@@ -409,19 +422,22 @@ mod tests {
 
     #[test]
     fn suspended_and_delisted_stocks_are_empty_sessions_not_errors() {
-        for (file, note) in [
+        for (file, note, halt) in [
             (
                 "stockbit_symbol_maba.html",
                 "Stockbit lists the stock as suspended",
+                Halt::Suspended,
             ),
             (
                 "stockbit_symbol_myrx.html",
                 "Stockbit lists the stock as delisted",
+                Halt::Delisted,
             ),
         ] {
             let day = parse_symbol_page("X.JK", &fixture(file)).unwrap();
             assert!(day.points.is_empty(), "{file}");
             assert_eq!(day.quote.session_note.as_deref(), Some(note), "{file}");
+            assert_eq!(day.quote.halt, Some(halt), "{file}");
             assert_eq!(
                 day.quote.as_of, None,
                 "{file}: the page's date/time is not a trade time when nothing traded"
