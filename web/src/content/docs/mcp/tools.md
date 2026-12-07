@@ -28,7 +28,7 @@ Bandarmology for one or more IDX tickers from the broker summary: for the top 1,
 
 ## `analyze_stock`
 
-Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over traded sessions only: its `as_of` and `current_price` are the last trade, so a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest IDX session. Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
+Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over traded sessions only: its `as_of` and `current_price` are the last trade, so a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest closed IDX session (16:15 WIB). Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ Foreign investors' buying and selling of one IDX ticker, session by session (old
 
 ## `get_intraday`
 
-Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the latest IDX session (a holiday, or Stockbit lagging), when `quote.halt` says the listing is suspended or delisted, or when `points` is empty and there is no last-trade time. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.
+Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the current or latest IDX session (from 09:00 WIB on weekdays; a holiday, or Stockbit lagging), when `quote.halt` says the listing is suspended or delisted, or when `points` is empty and there is no last-trade time. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
