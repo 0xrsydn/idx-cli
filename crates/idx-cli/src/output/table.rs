@@ -368,17 +368,18 @@ pub fn print_orderbook(book: &OrderBook, no_color: bool) -> Result<(), IdxError>
         format!(
             "{}{name} {}",
             terminal_safe(&book.symbol),
-            format_idr(book.price)
+            format_quote_price(book.price)
         )
         .bold()
     );
     let count = |v: Option<u64>| v.map(format_u64).unwrap_or_else(|| "-".to_string());
+    let opt_price = |v: Option<Price>| v.map(format_quote_price).unwrap_or_else(|| "-".to_string());
     println!(
         "prev close {} · open {} · high {} · low {} · volume {} · value {} · {} trades",
-        opt_idr(book.prev_close),
-        opt_idr(book.open),
-        opt_idr(book.high),
-        opt_idr(book.low),
+        opt_price(book.prev_close),
+        opt_price(book.open),
+        opt_price(book.high),
+        opt_price(book.low),
         count(book.volume),
         count(book.value),
         count(book.frequency)

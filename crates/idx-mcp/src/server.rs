@@ -185,8 +185,9 @@ impl IdxServer {
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Latest quotes (price, change, volume, 52-week range, market cap) \
 for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true \
-when that is before the latest IDX session, so the price is not that session's close: the \
-provider lags, the stock did not trade, or the day was an exchange holiday. When the server \
+when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the \
+price is not from that session: the provider lags, the stock did not trade, or the day was \
+an exchange holiday. When the server \
 runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the \
 regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
 `halt` (`suspended` or `delisted`, which also sets `behind_session`) and \
@@ -219,7 +220,8 @@ AUTHERROR)."
 `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no \
 per-minute volume. Empty `points` means the stock did not trade this session (see \
 `session_note`), not an error. `quote.behind_session` is true when the chart is from \
-before the latest IDX session (a holiday, or Stockbit lagging), when `quote.halt` says the \
+before the current or latest IDX session (from 09:00 WIB on weekdays; a holiday, or \
+Stockbit lagging), when `quote.halt` says the \
 listing is suspended or delisted, or when `points` is empty and there is no last-trade time. \
 UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once."
     )]
@@ -621,7 +623,7 @@ that fail are listed under `errors`; the call fails only if every section fails.
 moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators \
 run over traded sessions only: its `as_of` and `current_price` are the last trade, so a \
 suspended stock reads as of the day it stopped trading, with `behind_session` true when that \
-day is before the latest IDX session. Analyses that fail are listed under \
+day is before the latest closed IDX session (16:15 WIB). Analyses that fail are listed under \
 `errors`; the call fails only if every analysis fails."
     )]
     async fn analyze_stock(&self, params: Parameters<AnalyzeParams>) -> ToolResult {

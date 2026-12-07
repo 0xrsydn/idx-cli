@@ -28,7 +28,7 @@ Bandarmology for one or more IDX tickers from the broker summary: for the top 1,
 
 ## `analyze_stock`
 
-Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over traded sessions only: its `as_of` and `current_price` are the last trade, so a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest IDX session. Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
+Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over traded sessions only: its `as_of` and `current_price` are the last trade, so a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest closed IDX session (16:15 WIB). Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -41,7 +41,7 @@ Compare fundamental reports (growth, valuation, risk) across IDX tickers. Ticker
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20. |
+| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20. |
 
 ## `get_broker_summary`
 
@@ -98,11 +98,11 @@ Foreign investors' buying and selling of one IDX ticker, session by session (old
 
 ## `get_intraday`
 
-Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the latest IDX session (a holiday, or Stockbit lagging), when `quote.halt` says the listing is suspended or delisted, or when `points` is empty and there is no last-trade time. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.
+Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the current or latest IDX session (from 09:00 WIB on weekdays; a holiday, or Stockbit lagging), when `quote.halt` says the listing is suspended or delisted, or when `points` is empty and there is no last-trade time. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 | `tail` | integer | no | Only the latest N minutes (default: the whole session, at most 400). |
 
 ## `get_investor_holdings`
@@ -120,7 +120,7 @@ Order book of one IDX stock from the user's own Stockbit session: `bids` and `of
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `depth` | integer | no | Price levels per side (default 10, at most 50). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 
 ## `get_ownership_changes`
 
@@ -142,15 +142,15 @@ OHLCV price history for one IDX ticker. A bar is dated by the start of its day, 
 | --- | --- | --- | --- |
 | `interval` | `1d` / `1wk` / `1mo` | no | Candle size (default "1d"). |
 | `period` | `1d` / `5d` / `1mo` / `3mo` / `6mo` / `1y` / `2y` / `5y` | no | Lookback window (default "3mo"). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 
 ## `get_quotes`
 
-Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the latest IDX session, so the price is not that session's close: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open), `halt` (`suspended` or `delisted`, which also sets `behind_session`) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
+Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the price is not from that session: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open), `halt` (`suspended` or `delisted`, which also sets `behind_session`) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20. |
+| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20. |
 
 ## `get_shareholder_movements`
 

@@ -28,10 +28,10 @@ use super::auth::SessionStore;
 use super::parse::{listing_halt, number, quoted_decimals};
 use super::{USER_AGENT, pace, stockbit_code};
 use super::{corpaction, movement};
+use crate::api::round_idr;
 use crate::api::types::{
     BookLevel, Interval, Ohlc, OrderBook, Period, Price, PriceDecimals, Quote,
 };
-use crate::api::{round_idr, round_idr_change};
 use crate::corporate::types::{ActionKind, CorporateAction};
 use crate::error::IdxError;
 use crate::movements::types::{MovementPage, MovementQuery};
@@ -353,10 +353,6 @@ fn price(value: Option<&Value>) -> Option<i64> {
     value.and_then(number).and_then(round_idr)
 }
 
-fn change(value: Option<&Value>) -> Option<i64> {
-    value.and_then(number).and_then(round_idr_change)
-}
-
 fn count(value: Option<&Value>) -> Option<u64> {
     value
         .and_then(number)
@@ -372,7 +368,18 @@ pub fn parse_orderbook(
     market_status: Option<String>,
 ) -> Result<OrderBook, IdxError> {
     let d = data(body, "order book")?;
-    let last_price = price(d.get("lastprice").or_else(|| d.get("close")))
+    let decimals = quoted_decimals(resolved);
+    let quoted_price = |value: Option<&Value>| {
+        value
+            .and_then(number)
+            .and_then(|n| Price::quoted(n, decimals))
+    };
+    let quoted_change = |value: Option<&Value>| {
+        value
+            .and_then(number)
+            .and_then(|n| Price::difference(n, decimals))
+    };
+    let last_price = quoted_price(d.get("lastprice").or_else(|| d.get("close")))
         .ok_or_else(|| IdxError::ParseError("stockbit order book: no last price".to_string()))?;
     let levels = |key: &str| -> Vec<BookLevel> {
         d.get(key)
@@ -408,12 +415,12 @@ pub fn parse_orderbook(
         symbol: resolved.to_string(),
         name: d.get("name").and_then(Value::as_str).map(str::to_string),
         price: last_price,
-        change: change(d.get("change")),
+        change: quoted_change(d.get("change")),
         change_pct: d.get("percentage_change").and_then(number),
-        prev_close: price(d.get("previous")),
-        open: price(d.get("open")),
-        high: price(d.get("high")),
-        low: price(d.get("low")),
+        prev_close: quoted_price(d.get("previous")),
+        open: quoted_price(d.get("open")),
+        high: quoted_price(d.get("high")),
+        low: quoted_price(d.get("low")),
         volume,
         value: count(d.get("value")),
         frequency: count(d.get("frequency")),
@@ -440,8 +447,8 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
     };
     Quote {
         symbol: book.symbol.clone(),
-        price: Price::whole(book.price),
-        change: book.change.map(Price::whole),
+        price: book.price,
+        change: book.change,
         change_pct: book.change_pct,
         volume: book.volume,
         market_cap: None,
@@ -449,7 +456,7 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
         week52_low: None,
         week52_position: None,
         range_signal: None,
-        prev_close: book.prev_close.map(Price::whole),
+        prev_close: book.prev_close,
         avg_volume: None,
         as_of: None,
         behind_session: false,
@@ -636,11 +643,19 @@ mod tests {
         let book = parse_orderbook("BBCA.JK", &fixture("orderbook_bbca.json"), None).unwrap();
         assert_eq!(
             (book.price, book.prev_close, book.change),
-            (5175, Some(6075), Some(-900))
+            (
+                Price::whole(5175),
+                Some(Price::whole(6075)),
+                Some(Price::whole(-900))
+            )
         );
         assert_eq!(
             (book.open, book.high, book.low),
-            (Some(5825), Some(5825), Some(5175))
+            (
+                Some(Price::whole(5825)),
+                Some(Price::whole(5825)),
+                Some(Price::whole(5175))
+            )
         );
         assert_eq!(book.foreign_net, Some(-2_329_493_087_500));
         assert!(book.bids.is_empty(), "BBCA closed at its lower limit");
@@ -654,6 +669,22 @@ mod tests {
         );
         assert!(book.offers.windows(2).all(|w| w[0].price < w[1].price));
         assert_eq!(book.session_note, None);
+    }
+
+    #[test]
+    fn index_order_book_keeps_two_decimals() {
+        let book = parse_orderbook("^JKSE", &fixture("orderbook_ihsg.json"), None).unwrap();
+        let d = PriceDecimals::INDEX_LEVEL;
+        assert_eq!(book.price, Price::quoted(5185.105, d).unwrap());
+        assert_eq!(book.prev_close, Price::quoted(5863.78, d));
+        assert_eq!(book.change, Price::difference(-678.67, d));
+        assert_eq!(book.open, Price::quoted(5393.924, d));
+        assert_eq!(book.high, Price::quoted(5404.508, d));
+        assert_eq!(book.low, Price::quoted(5185.105, d));
+        let quote = quote_from_book(&book);
+        assert_eq!(quote.price, book.price);
+        assert_eq!(quote.prev_close, book.prev_close);
+        assert_eq!(quote.change, book.change);
     }
 
     #[test]
