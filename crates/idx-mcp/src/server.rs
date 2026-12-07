@@ -185,8 +185,9 @@ impl IdxServer {
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Latest quotes (price, change, volume, 52-week range, market cap) \
 for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true \
-when that is before the latest IDX session, so the price is not that session's close: the \
-provider lags, the stock did not trade, or the day was an exchange holiday. When the server \
+when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the \
+price is not from that session: the provider lags, the stock did not trade, or the day was \
+an exchange holiday. When the server \
 runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the \
 regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
 `halt` (`suspended` or `delisted`, which also sets `behind_session`) and \

@@ -17,13 +17,13 @@ pub const MAX_BOOK_DEPTH: usize = 50;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParams {
-    /// IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20.
+    /// IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20.
     pub symbols: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryParams {
-    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Lookback window (default "3mo").
     #[serde(default)]
@@ -37,7 +37,7 @@ pub struct HistoryParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IntradayParams {
-    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Only the latest N minutes (default: the whole session, at most 400).
     #[serde(default)]
@@ -47,7 +47,7 @@ pub struct IntradayParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OrderBookParams {
-    /// IDX ticker, e.g. "BBCA".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Price levels per side (default 10, at most 50).
     #[serde(default)]

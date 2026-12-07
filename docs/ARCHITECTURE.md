@@ -95,3 +95,8 @@ code keeps are its tests.
   no last-trade time; both Stockbit parsers set typed `halt` (`suspended` or
   `delisted`) from Stockbit's listing status so `behind_session` never relies
   on the wording of `session_note`.
+- Intraday charts include IDX's `08:58 WIB` pre-opening point before `09:00`
+  regular trading; points are served verbatim.
+- Index order books (`^JKSE`, `^JKLQ45`) carry fractional index levels and empty
+  bid/offer ladders; `OrderBook` keeps two decimals for `^JK*` indices and whole
+  rupiah for stocks.

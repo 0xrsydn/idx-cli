@@ -91,10 +91,14 @@ impl Analysis<'_> {
     ) -> Result<BandarScreen, IdxError> {
         check_top(query.top)?;
         check_scope(query.investor, query.board)?;
+        let mut seen = std::collections::HashSet::with_capacity(symbols.len());
         let mut reports = Vec::new();
         let mut failures = Vec::new();
         for symbol in symbols {
             let resolved = self.idx.resolve(symbol.as_ref())?;
+            if !seen.insert(resolved.clone()) {
+                continue;
+            }
             match self.bandar(&resolved, query, policy) {
                 Ok(report) => reports.push(report),
                 Err(err @ IdxError::InvalidInput(_)) => return Err(err),
@@ -190,10 +194,14 @@ impl Analysis<'_> {
         symbols: &[S],
         policy: CachePolicy,
     ) -> Result<Comparison, IdxError> {
+        let mut seen = std::collections::HashSet::with_capacity(symbols.len());
         let mut reports = Vec::new();
         let mut failures = Vec::new();
         for symbol in symbols {
             let resolved = self.idx.resolve(symbol.as_ref())?;
+            if !seen.insert(resolved.clone()) {
+                continue;
+            }
             match self.fundamental(&resolved, policy) {
                 Ok(report) => reports.push(report),
                 Err(err) => failures.push((resolved, err)),

@@ -41,7 +41,7 @@ Compare fundamental reports (growth, valuation, risk) across IDX tickers. Ticker
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20. |
+| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20. |
 
 ## `get_broker_summary`
 
@@ -102,7 +102,7 @@ Today's session of one IDX stock or index from Stockbit's public page (no login)
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 | `tail` | integer | no | Only the latest N minutes (default: the whole session, at most 400). |
 
 ## `get_investor_holdings`
@@ -120,7 +120,7 @@ Order book of one IDX stock from the user's own Stockbit session: `bids` and `of
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `depth` | integer | no | Price levels per side (default 10, at most 50). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 
 ## `get_ownership_changes`
 
@@ -142,15 +142,15 @@ OHLCV price history for one IDX ticker. A bar is dated by the start of its day, 
 | --- | --- | --- | --- |
 | `interval` | `1d` / `1wk` / `1mo` | no | Candle size (default "1d"). |
 | `period` | `1d` / `5d` / `1mo` / `3mo` / `6mo` / `1y` / `2y` / `5y` | no | Lookback window (default "3mo"). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 
 ## `get_quotes`
 
-Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the latest IDX session, so the price is not that session's close: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open), `halt` (`suspended` or `delisted`, which also sets `behind_session`) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
+Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the price is not from that session: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open), `halt` (`suspended` or `delisted`, which also sets `behind_session`) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20. |
+| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20. |
 
 ## `get_shareholder_movements`
 

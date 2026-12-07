@@ -28,10 +28,6 @@ pub(crate) fn round_idr(value: f64) -> Option<i64> {
     (value.is_finite() && (0.0..=MAX_PRICE).contains(&value)).then(|| value.round() as i64)
 }
 
-pub(crate) fn round_idr_change(value: f64) -> Option<i64> {
-    (value.is_finite() && value.abs() <= MAX_PRICE).then(|| value.round() as i64)
-}
-
 pub(crate) fn idx_offset() -> FixedOffset {
     FixedOffset::east_opt(IDX_UTC_OFFSET_SECS).expect("valid WIB offset")
 }

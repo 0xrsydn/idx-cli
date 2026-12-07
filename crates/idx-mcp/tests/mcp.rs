@@ -466,7 +466,12 @@ fn live_tools_wrap_data_with_freshness() {
 fn stockbit_index_codes_name_the_index_in_every_price_tool() {
     let mut client = Client::start(&[], false);
 
-    let quotes = client.ok("get_quotes", json!({"symbols": ["IHSG"]}));
+    let quotes = client.ok("get_quotes", json!({"symbols": ["IHSG", "^JKSE"]}));
+    assert_eq!(
+        quotes["quotes"].as_array().unwrap().len(),
+        1,
+        "IHSG and ^JKSE resolve to the same index and deduplicate"
+    );
     let quote = &quotes["quotes"][0]["data"];
     assert_eq!(quote["symbol"], "^JKSE");
     assert_eq!(
@@ -485,6 +490,13 @@ fn stockbit_index_codes_name_the_index_in_every_price_tool() {
     let day = client.ok("get_intraday", json!({"symbol": "IHSG", "tail": 1}));
     assert_eq!(day["data"]["quote"]["symbol"], "^JKSE");
     assert_eq!(day["data"]["quote"]["price"].as_f64(), Some(5387.9));
+
+    let mut authed = Client::start_with_env(&[], false, &[("IDX_STOCKBIT_ACCESS_TOKEN", "test")]);
+    let book = authed.ok("get_orderbook", json!({"symbol": "IHSG"}));
+    assert_eq!(book["data"]["symbol"], "^JKSE");
+    assert_eq!(book["data"]["price"].as_f64(), Some(5185.1));
+    assert_eq!(book["data"]["prev_close"].as_f64(), Some(5863.78));
+    assert_eq!(book["data"]["change"].as_f64(), Some(-678.67));
 }
 
 #[test]

@@ -66,12 +66,16 @@ impl Market<'_> {
             ProviderKind::Stockbit => idx.config.quote_ttl.min(stockbit::CACHE_TTL_SECS),
             _ => idx.config.quote_ttl,
         };
-        let session = latest_session(Utc::now());
+        let session = quote_session(Utc::now());
         let yahoo = std::cell::OnceCell::new();
+        let mut seen = std::collections::HashSet::with_capacity(symbols.len());
         let mut quotes = Vec::with_capacity(symbols.len());
         let mut failures = Vec::new();
         for symbol in symbols {
             let resolved = idx.resolve(symbol.as_ref())?;
+            if !seen.insert(resolved.clone()) {
+                continue;
+            }
             let (provider, bucket) = match quote_route(idx.provider.kind(), &resolved) {
                 ProviderKind::Yahoo if idx.provider.kind() != ProviderKind::Yahoo => (
                     yahoo.get_or_init(|| {
@@ -142,7 +146,7 @@ impl Market<'_> {
         )?;
         // Stockbit's page keeps the last session's chart up after the close,
         // so a cached or lagging day reads as current unless it is marked.
-        mark_intraday_session(&mut day.data, latest_session(Utc::now()));
+        mark_intraday_session(&mut day.data, quote_session(Utc::now()));
         Ok(day)
     }
 
@@ -307,7 +311,7 @@ impl Market<'_> {
             || screener.screener(&scope),
             Ok,
         )?;
-        let session = latest_session(Utc::now());
+        let session = quote_session(Utc::now());
         for quote in &mut fetched.data {
             mark_behind_session(quote, session);
         }
@@ -323,22 +327,31 @@ impl Market<'_> {
     }
 }
 
+const SESSION_OPEN: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).expect("valid time");
 /// When IDX's post-trading session ends, in WIB; MSN stamps a day's closing
 /// quote with this time.
 const SESSION_END: NaiveTime = NaiveTime::from_hms_opt(16, 15, 0).expect("valid time");
 
-/// The latest weekday whose IDX session has ended by `now`. Exchange holidays
-/// are not known offline, so on a weekday holiday this is the holiday itself.
-pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
+fn session_as_of(now: DateTime<Utc>, cutoff: NaiveTime) -> NaiveDate {
     let now = now.with_timezone(&idx_offset());
     let mut day = now.date_naive();
-    if now.time() < SESSION_END {
+    if now.time() < cutoff {
         day -= Duration::days(1);
     }
     while matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
         day -= Duration::days(1);
     }
     day
+}
+
+/// The latest weekday whose IDX session has ended by `now`. Exchange holidays
+/// are not known offline, so on a weekday holiday this is the holiday itself.
+pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
+    session_as_of(now, SESSION_END)
+}
+
+pub(crate) fn quote_session(now: DateTime<Utc>) -> NaiveDate {
+    session_as_of(now, SESSION_OPEN)
 }
 
 pub(crate) fn on_idx_clock(resolved: &str) -> bool {
@@ -560,8 +573,8 @@ mod tests {
 
     use super::{
         AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, latest_session,
-        mark_behind_session, mark_intraday_session, on_idx_clock, rank_screener_quotes,
-        sort_screener_quotes,
+        mark_behind_session, mark_intraday_session, on_idx_clock, quote_session,
+        rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::{Price, Quote};
     use crate::error::IdxError;
@@ -666,6 +679,37 @@ mod tests {
                 "{interval:?} bar of {date} at {now} WIB (2026-12-04 and 2027-01-29 are Fridays)"
             );
         }
+    }
+
+    #[test]
+    fn quote_session_advances_at_market_open() {
+        for (now, session) in [
+            ("2026-12-07T08:59:59", "2026-12-04"),
+            ("2026-12-07T09:00:00", "2026-12-07"),
+            ("2026-12-07T11:06:00", "2026-12-07"),
+            ("2026-12-07T16:15:00", "2026-12-07"),
+            ("2026-12-05T12:00:00", "2026-12-04"),
+            ("2026-12-06T23:59:59", "2026-12-04"),
+        ] {
+            assert_eq!(
+                quote_session(wib(now)),
+                day(session),
+                "now {now} WIB (2026-12-04 is Friday, 2026-12-07 is Monday)"
+            );
+        }
+        let mut friday_close = sample_quote("BBCA.JK", None);
+        friday_close.as_of =
+            Some(chrono::DateTime::parse_from_rfc3339("2026-12-04T16:15:00+07:00").unwrap());
+        mark_behind_session(&mut friday_close, quote_session(wib("2026-12-07T11:06:00")));
+        assert!(
+            friday_close.behind_session,
+            "Friday's close is behind once Monday's IDX session is open"
+        );
+        mark_behind_session(&mut friday_close, quote_session(wib("2026-12-07T08:59:00")));
+        assert!(
+            !friday_close.behind_session,
+            "Friday's close is still current before Monday's session opens"
+        );
     }
 
     #[test]

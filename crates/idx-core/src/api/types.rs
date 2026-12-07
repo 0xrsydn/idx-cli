@@ -135,14 +135,14 @@ pub struct BookLevel {
 pub struct OrderBook {
     pub symbol: String,
     pub name: Option<String>,
-    /// Last price in IDR (whole Rupiah).
-    pub price: i64,
-    pub change: Option<i64>,
+    /// Last price (whole Rupiah for stocks, two decimals for indices).
+    pub price: Price,
+    pub change: Option<Price>,
     pub change_pct: Option<f64>,
-    pub prev_close: Option<i64>,
-    pub open: Option<i64>,
-    pub high: Option<i64>,
-    pub low: Option<i64>,
+    pub prev_close: Option<Price>,
+    pub open: Option<Price>,
+    pub high: Option<Price>,
+    pub low: Option<Price>,
     /// Session volume in shares.
     pub volume: Option<u64>,
     /// Session value traded in IDR.
@@ -569,10 +569,10 @@ impl Ohlc {
 #[cfg(test)]
 impl OrderBook {
     pub(crate) fn broken_rule(&self) -> Option<&'static str> {
-        if price_out_of_range(Some(self.price))
+        if quoted_price_out_of_range(Some(self.price))
             || [self.prev_close, self.open, self.high, self.low]
                 .into_iter()
-                .any(price_out_of_range)
+                .any(quoted_price_out_of_range)
         {
             return Some("a book price is negative or above the price ceiling");
         }
