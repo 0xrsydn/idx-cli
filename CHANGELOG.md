@@ -110,6 +110,7 @@ folded in here at release time.
 
 - The Stockbit page covers cookie-only accounts: copying the session from DevTools, the separate-window advice, and Stockbit's coming official OAuth sign-in.
 - `get_shareholder_movements` lists every `action` and says `price` is as disclosed: option exercises and employee-plan transfers can read the exercise or par price (GOTO's 2). The Stockbit page says a logged-in `--provider stockbit` quote has no `as_of`.
+- The website has a [changelog page](https://idx.rasyidanaf.com/changelog/), generated from `CHANGELOG.md`. (#113)
 
 ### Notes
 

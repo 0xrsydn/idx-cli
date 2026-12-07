@@ -50,6 +50,7 @@ export default defineConfig({
 					],
 				},
 				'about',
+				'changelog',
 			],
 			plugins: [
 				starlightLlmsTxt({

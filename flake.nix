@@ -172,6 +172,7 @@
             ./scripts/release-test.sh
             ./scripts/install.js
             ./install.sh
+            ./web/scripts/gen-changelog.sh
           ];
         };
         npmSrc = lib.fileset.toSource {
@@ -330,8 +331,8 @@
               jq -se "map(select(.id == 2))[0].result.tools | length == $count" out.jsonl
               touch "$out"
             '';
-          # The website's generated pages match the CLI help and the MCP
-          # tools golden; regenerate with web/scripts/gen-*.sh.
+          # The website's generated pages match the CLI help, the MCP tools
+          # golden and CHANGELOG.md; regenerate with web/scripts/gen-*.sh.
           web-generated = pkgs.runCommand "idx-web-generated"
             { nativeBuildInputs = with pkgs; [ bash coreutils diffutils gawk gnused jq ]; }
             ''
@@ -340,6 +341,8 @@
               diff -u ${./web/src/content/docs/cli/reference.md} reference.md
               bash ${./web/scripts/gen-mcp-tools.sh} ${./crates/idx-mcp/tests/golden/tools.json} > tools.md
               diff -u ${./web/src/content/docs/mcp/tools.md} tools.md
+              bash ${./web/scripts/gen-changelog.sh} ${./CHANGELOG.md} > changelog.md
+              diff -u ${./web/src/content/docs/changelog.md} changelog.md
               touch "$out"
             '';
           # CHANGELOG.md and changes/unreleased/ entries are well formed, and
@@ -389,7 +392,8 @@
             shellcheck ${changelogSrc}/scripts/changelog.sh ${changelogSrc}/scripts/changelog-test.sh
             shellcheck ${releaseSrc}/scripts/release.sh ${releaseSrc}/scripts/release-test.sh
             shellcheck ${./tests/agents/agent-smoke.sh}
-            shellcheck ${./web/scripts/gen-cli-reference.sh} ${./web/scripts/gen-mcp-tools.sh}
+            shellcheck ${./web/scripts/gen-cli-reference.sh} ${./web/scripts/gen-mcp-tools.sh} \
+              ${./web/scripts/gen-changelog.sh}
             touch "$out"
           '';
           publisher-test = pkgs.runCommand "idx-publisher-test" {
