@@ -1,6 +1,7 @@
 //! Broker summaries: which IDX brokers bought and sold a stock over a date
 //! range (IPOT, end of day). See IPOT in docs/ARCHITECTURE.md.
 
+mod outage;
 pub mod types;
 
 use std::collections::HashMap;
@@ -120,9 +121,10 @@ impl Broker<'_> {
             },
             policy,
             || {
-                provider
-                    .broker_summary(&code, query)
-                    .and_then(|raw| check_echoed_dates(query, raw))
+                outage::through_cooldown(&self.idx.cache, policy, || {
+                    provider.broker_summary(&code, query)
+                })
+                .and_then(|raw| check_echoed_dates(query, raw))
             },
             |raw| Ok(summary_from_raw(&resolved, query, raw)),
         )

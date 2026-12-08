@@ -82,6 +82,8 @@ folded in here at release time.
 - idx-mcp's `/healthz` reads the ownership database at most every 5 seconds, so a flood of health checks cannot tie up its blocking threads. (#115)
 - `idx ownership changes --ticker <SYMBOL>` filters the diff to a single ticker, matching MCP `get_ownership_changes`. (#121)
 - `idx stocks flow` without `--source` now falls back automatically to IDX's trading summary when IPOT is down (warning on stderr and reporting `source: idx`); `--source ipot` and `--offline` never fall back. `stocks broker` and `stocks bandar` help now notes that IPOT is their only source while `stocks flow` and `stocks orderbook` keep working during an IPOT outage. (#122)
+- After IPOT fails with an upstream-wide outage (5xx, timeout or rate limit), `stocks broker`, `stocks bandar` and `stocks flow` remember the outage in the cache for 60 seconds (across commands too), failing fast or falling back to IDX without re-probing IPOT; `--no-cache` bypasses the pause and clears it on recovery, and IPOT's HTTP timeout drops from 20 s to 10 s. (#124)
+- `idx --offline stocks flow` without `--source` serves cached IDX trading summary sessions (with a warning and `source: idx`) when no IPOT sessions are cached; `--offline --source ipot` still fails with `CACHEMISS`. (#124)
 
 ### Output Changes
 
@@ -140,6 +142,7 @@ folded in here at release time.
 - MCP `get_foreign_flow` with `source` omitted falls back to `idx` on a local server when IPOT is down (reporting `source: "idx"` and a `warnings` entry); `--public` servers and explicit `source: "ipot"` still return `PROVIDERUNAVAILABLE`. `get_foreign_flow`, `get_broker_summary` and `analyze_bandar` descriptions note this fallback and what still works during an IPOT outage. (#122)
 - Inverted date ranges now return the same `INVALIDINPUT` wording (`from date X is after to date Y`) across `broker`, `bandar`, `flow`, `calendar`, `movements`, and `ownership changes` (CLI and MCP). (#122)
 - `idx ownership changes --ticker <SYMBOL>` and MCP `get_ownership_changes` now fail with `SYMBOLNOTFOUND` (exit `3`) when `ticker` is unknown, while a known ticker with no changes still returns `[]`. (#123)
+- MCP `get_foreign_flow`, `get_broker_summary` and `analyze_bandar` skip re-probing IPOT for 60 seconds after an outage, answering `PROVIDERUNAVAILABLE` immediately with `(N s ago; idx waits 60 s before asking IPOT again)` (or falling back to `idx` immediately for `get_foreign_flow` on a local server). (#124)
 
 ### Docs
 

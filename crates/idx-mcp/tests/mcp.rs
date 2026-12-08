@@ -1110,7 +1110,98 @@ fn analyze_bandar_and_foreign_flow_ask_a_down_ipot_once() {
     let (is_error, body) = client.call("get_foreign_flow", json!({"symbol": "BBCA", "days": 20}));
     assert!(is_error, "{body}");
     assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{body}");
+    assert_eq!(
+        requests(),
+        0,
+        "IPOT failed one call ago, so the flow does not ask it again"
+    );
+
+    let mut fresh = Client::start_with_env(
+        &[],
+        false,
+        &[("IDX_MOCK_ERROR", "1"), ("IDX_MOCK_BROKER_LOG", log_path)],
+    );
+    let (is_error, body) = fresh.call("get_foreign_flow", json!({"symbol": "BBCA", "days": 20}));
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{body}");
     assert_eq!(requests(), 1, "the flow stops at its first session");
+}
+
+#[test]
+fn a_down_ipot_is_asked_once_across_tool_calls() {
+    let scratch = tempdir::Dir::new();
+    let log = scratch.path().join("broker-requests.log");
+    let log_path = log.to_str().expect("a UTF-8 temp path");
+    let requests = || {
+        let count = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count();
+        let _ = std::fs::remove_file(&log);
+        count
+    };
+    let env = [
+        ("IDX_MOCK_IPOT_ERROR", "1"),
+        ("IDX_MOCK_BROKER_LOG", log_path),
+        ("IDX_MOCK_TODAY", "2026-10-18"),
+    ];
+    let flow = json!({"symbol": "BBCA", "days": 3});
+
+    let mut local = Client::start_with_env(&[], false, &env);
+    for call in 0..2 {
+        let answer = local.ok("get_foreign_flow", flow.clone());
+        assert_eq!(answer["source"], "idx", "call {call}: {answer}");
+        assert_eq!(answer["data"]["days"].as_array().map(Vec::len), Some(3));
+    }
+    assert_eq!(
+        requests(),
+        1,
+        "two flows fall back to idx on one IPOT request"
+    );
+    let mut ipot = flow.clone();
+    ipot["source"] = json!("ipot");
+    for (tool, arguments) in [
+        ("get_foreign_flow", ipot),
+        ("get_broker_summary", json!({"symbol": "BBRI"})),
+        ("analyze_bandar", json!({"symbols": ["TLKM"]})),
+    ] {
+        let (is_error, body) = local.call(tool, arguments);
+        assert!(is_error, "{tool}: {body}");
+        assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{tool}: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("answered HTTP 502") && m.contains("60 s")),
+            "{tool}: IPOT's error, with the wait: {body}"
+        );
+    }
+    assert_eq!(requests(), 0, "the cooldown answers without asking IPOT");
+
+    let mut public = Client::start_with_env(&["--public"], false, &env);
+    for call in 0..2 {
+        let (is_error, body) = public.call("get_foreign_flow", flow.clone());
+        assert!(is_error, "call {call}: {body}");
+        assert_eq!(
+            body["code"], "PROVIDERUNAVAILABLE",
+            "a public server never reaches for idx: {body}"
+        );
+        assert!(body.get("warnings").is_none(), "{body}");
+    }
+    assert_eq!(requests(), 1);
+
+    let http = HttpServer::start_with_env(&["--public"], false, &env);
+    for call in 0..2 {
+        let result = http.result(
+            "tools/call",
+            json!({"name": "get_foreign_flow", "arguments": flow.clone()}),
+        );
+        assert_eq!(result["isError"], true, "call {call}: {result}");
+        assert_eq!(
+            result["structuredContent"]["code"], "PROVIDERUNAVAILABLE",
+            "a public HTTP server never reaches for idx: {result}"
+        );
+    }
+    assert_eq!(requests(), 1);
 }
 
 #[test]

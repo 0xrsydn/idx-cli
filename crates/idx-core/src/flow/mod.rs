@@ -158,6 +158,19 @@ impl Flow<'_> {
                         ipot_err
                     })
             }
+            Err(ipot_miss @ IdxError::CacheMiss(_)) if policy == CachePolicy::Offline => {
+                match self.foreign(symbol, range, FlowSource::Idx, policy) {
+                    Ok(flow) => {
+                        runtime::warn(format!(
+                            "no cached IPOT foreign flow for {}; serving cached IDX trading \
+                             summary",
+                            flow.data.symbol
+                        ));
+                        Ok(flow)
+                    }
+                    Err(_) => Err(ipot_miss),
+                }
+            }
             answer => answer,
         }
     }
@@ -560,6 +573,74 @@ mod tests {
                 "{one_request:?}"
             );
         }
+    }
+
+    fn idx_with_empty_cache() -> Idx {
+        let config = crate::config::CoreConfig::default();
+        Idx {
+            provider: crate::api::default_provider(config.provider, false),
+            config,
+            cache: crate::cache::Cache::at(std::env::temp_dir().join(format!(
+                "idx-flow-offline-{}-{}",
+                std::process::id(),
+                fastrand::u64(..)
+            ))),
+        }
+    }
+
+    #[test]
+    fn offline_default_flow_serves_cached_idx_sessions_when_ipot_has_none() {
+        let idx = idx_with_empty_cache();
+        let session = (1..8)
+            .map(|back| today_wib() - Duration::days(back))
+            .find(|day| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun))
+            .unwrap();
+        let bbri = StockDay {
+            code: "BBRI".to_string(),
+            date: session,
+            ..row(16, 1100, 600, Some(200))
+        };
+        idx.cache
+            .put(
+                "idx-stocksummary",
+                &session.to_string(),
+                &vec![bbri],
+                TTL_CLOSED_SECS,
+            )
+            .unwrap();
+        let warnings = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = warnings.clone();
+        let _sink = runtime::on_warning(move |w| heard.borrow_mut().push(w.to_string()));
+        let flow = idx.flow();
+        let range = FlowRange::Latest { sessions: 1 };
+
+        let served = flow
+            .foreign_ipot_or_idx("BBRI", range, CachePolicy::Offline)
+            .unwrap();
+        assert_eq!(served.source, "idx");
+        assert_eq!(served.data.source, FlowSource::Idx);
+        assert_eq!(served.data.days[0].date, session);
+        assert_eq!(served.data.days[0].foreign_net, Some(400));
+        assert_eq!(
+            warnings.borrow().as_slice(),
+            ["no cached IPOT foreign flow for BBRI.JK; serving cached IDX trading summary"]
+        );
+
+        let explicit = flow.foreign("BBRI", range, FlowSource::Ipot, CachePolicy::Offline);
+        assert!(
+            matches!(explicit, Err(IdxError::CacheMiss(_))),
+            "an explicit ipot source never falls back"
+        );
+
+        let absent = flow
+            .foreign_ipot_or_idx("TLKM", range, CachePolicy::Offline)
+            .unwrap_err();
+        assert_eq!(
+            absent.to_string(),
+            "cache miss: ipot-flow/TLKM.JK (no cached session)",
+            "without cached IDX figures either, the IPOT miss stands"
+        );
+        assert_eq!(warnings.borrow().len(), 1);
     }
 
     #[test]

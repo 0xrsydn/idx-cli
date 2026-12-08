@@ -143,9 +143,17 @@ to idx.co.id, cached for every stock, and needs
 through; even then it can answer 403.
 
 When IPOT is down and you gave no `--source`, `flow` warns and answers from
-IDX's trading summary instead, and the output says `source: idx`.
-`--source ipot` never falls back. `broker` and `bandar` have no other source,
-so they fail with `PROVIDERUNAVAILABLE` until IPOT is back.
+IDX's trading summary instead, and the output says `source: idx`. With
+`--offline` and no cached IPOT sessions, it likewise warns and answers from
+cached IDX sessions. `--source ipot` never falls back. `broker` and `bandar`
+have no other source, so they fail with `PROVIDERUNAVAILABLE` until IPOT is
+back.
+
+Once IPOT fails as a whole (down, timed out after 10 seconds, or rate
+limited), `broker`, `bandar` and `flow` stop asking it for 60 seconds and
+answer `PROVIDERUNAVAILABLE` at once, or fall back to IDX for `flow`. The
+pause is kept in the cache, so it holds across commands; `--no-cache` asks
+IPOT anyway, and a successful answer ends the pause.
 
 ## Bandarmology
 
