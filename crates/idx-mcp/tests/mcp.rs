@@ -1077,6 +1077,39 @@ fn an_old_order_book_is_an_error_result_not_a_stale_answer() {
 }
 
 #[test]
+fn analyze_bandar_and_foreign_flow_ask_a_down_ipot_once() {
+    let scratch = tempdir::Dir::new();
+    let log = scratch.path().join("broker-requests.log");
+    let log_path = log.to_str().expect("a UTF-8 temp path");
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[("IDX_MOCK_ERROR", "1"), ("IDX_MOCK_BROKER_LOG", log_path)],
+    );
+    let requests = || {
+        let count = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count();
+        let _ = std::fs::remove_file(&log);
+        count
+    };
+
+    let (is_error, body) = client.call(
+        "analyze_bandar",
+        json!({"symbols": ["BBCA", "BBRI", "TLKM", "ASII", "BMRI", "GOTO"]}),
+    );
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{body}");
+    assert_eq!(requests(), 1, "issue #1: one request, not one per ticker");
+
+    let (is_error, body) = client.call("get_foreign_flow", json!({"symbol": "BBCA", "days": 20}));
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{body}");
+    assert_eq!(requests(), 1, "the flow stops at its first session");
+}
+
+#[test]
 fn corporate_actions_need_a_session_and_keep_kinds_apart() {
     let mut client = Client::start(&[], false);
     let (is_error, body) = client.call("get_corporate_actions", json!({"symbol": "BBCA"}));

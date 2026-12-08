@@ -4327,6 +4327,46 @@ fn bandar_errors_follow_the_output_contract() {
 }
 
 #[test]
+fn an_ipot_outage_costs_one_request_not_one_per_symbol_or_session() {
+    let root = test_env_dir("ipot-outage");
+    let log = root.join("broker-requests.log");
+    let requests = || {
+        let count = fs::read_to_string(&log).unwrap_or_default().lines().count();
+        let _ = fs::remove_file(&log);
+        count
+    };
+    let down = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_ERROR", "1")
+            .env("IDX_MOCK_BROKER_LOG", &log)
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json", "stocks"])
+            .args(args);
+        cmd
+    };
+
+    run_error_json(
+        &mut down(&["bandar", "BBCA,BBRI,TLKM,ASII,BMRI,GOTO"]),
+        "PROVIDERUNAVAILABLE",
+    );
+    assert_eq!(
+        requests(),
+        1,
+        "issue #1: six tickers over the latest-session search ask a down IPOT once"
+    );
+
+    run_error_json(
+        &mut down(&["flow", "BBCA", "--days", "20"]),
+        "PROVIDERUNAVAILABLE",
+    );
+    assert_eq!(
+        requests(),
+        1,
+        "a flow stops at the first unanswered session"
+    );
+}
+
+#[test]
 fn foreign_flow_from_idx_reads_sessions_oldest_first() {
     let flow = run_success_json(
         mock_bin("flow-json")

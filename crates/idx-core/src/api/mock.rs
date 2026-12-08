@@ -65,7 +65,7 @@ impl MockProvider {
         history_verbose: bool,
     ) -> Self {
         if std::env::var("IDX_MOCK_ERROR").is_ok() {
-            return Self::with_error(IdxError::ProviderUnavailable);
+            return Self::with_error(IdxError::ProviderUnavailable(None));
         }
 
         match provider {
@@ -190,7 +190,7 @@ pub struct MockStockbitProvider;
 impl MockStockbitProvider {
     fn failure(&self, symbol: &str) -> Option<IdxError> {
         if std::env::var("IDX_MOCK_ERROR").is_ok() {
-            return Some(IdxError::ProviderUnavailable);
+            return Some(IdxError::ProviderUnavailable(None));
         }
         let status = std::env::var("IDX_MOCK_STOCKBIT_STATUS").ok()?;
         Some(stockbit::status_error(
@@ -352,7 +352,7 @@ impl HistoryProvider for MockStockbitProvider {
 
 /// Broker summaries from `tests/fixtures/ipot_brokersummary_<code>_<from>
 /// [_<to>][_<investor>_<board>].html`; a query without a fixture reads as an
-/// unknown code.
+/// unknown code. `IDX_MOCK_BROKER_LOG` names a file each request appends to.
 pub struct MockBrokerProvider;
 
 impl BrokerSummaryProvider for MockBrokerProvider {
@@ -361,8 +361,17 @@ impl BrokerSummaryProvider for MockBrokerProvider {
         code: &str,
         query: &BrokerQuery,
     ) -> Result<ipot::BrokerSummaryRaw, IdxError> {
+        if let Some(log) = std::env::var_os("IDX_MOCK_BROKER_LOG") {
+            use std::io::Write;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+                .and_then(|mut file| writeln!(file, "{code} {} {}", query.from, query.to))
+                .map_err(|e| IdxError::Io(format!("IDX_MOCK_BROKER_LOG: {e}")))?;
+        }
         if std::env::var("IDX_MOCK_ERROR").is_ok() {
-            return Err(IdxError::ProviderUnavailable);
+            return Err(IdxError::ProviderUnavailable(None));
         }
         let mut name = format!(
             "ipot_brokersummary_{}_{}",
@@ -395,7 +404,7 @@ impl TradingSummaryProvider for MockTradingSummaryProvider {
         date: chrono::NaiveDate,
     ) -> Result<Vec<crate::flow::types::StockDay>, IdxError> {
         if std::env::var("IDX_MOCK_ERROR").is_ok() {
-            return Err(IdxError::ProviderUnavailable);
+            return Err(IdxError::ProviderUnavailable(None));
         }
         let path = format!(
             "tests/fixtures/idx_stocksummary_{}.json",
