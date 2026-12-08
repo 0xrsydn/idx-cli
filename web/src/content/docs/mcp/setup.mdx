@@ -72,7 +72,15 @@ idx-mcp --transport http --listen 127.0.0.1:8787 --metrics-listen 127.0.0.1:9090
 MCP is at `/mcp` and a health check at `/healthz`; Prometheus metrics are at
 `/metrics` on the separate `--metrics-listen` address only. Identical
 read-only calls that arrive together run once and share the answer for a few
-seconds, so bursts do not multiply upstream requests.
+seconds, so bursts do not multiply upstream requests. `/healthz` reads the
+ownership database at most every 5 seconds. On SIGINT or SIGTERM the server
+stops accepting connections and lets calls in flight finish, for up to 30
+seconds, before it exits.
+
+Without `--public`, listen on a loopback address: anyone who can reach the
+port gets your Stockbit session tools (and `ownership_sync` with
+`--allow-sync`). idx-mcp warns on stderr when `--listen` is any other
+address.
 
 For a hosted, shared server add `--public`. It withholds `ownership_sync` and
 every Stockbit tool (Stockbit's terms allow personal use only), refuses to

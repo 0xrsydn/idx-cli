@@ -1547,11 +1547,15 @@ impl Reply {
 
 impl HttpServer {
     fn start(args: &[&str], seed: bool) -> Self {
+        Self::start_with_env(args, seed, &[])
+    }
+
+    fn start_with_env(args: &[&str], seed: bool, env: &[(&str, &str)]) -> Self {
         let home = tempdir::Dir::new();
         if seed {
             seed_ownership_db(&home.path().join("data/idx/ownership.db"));
         }
-        let mut child = idx_mcp(home.path(), &[])
+        let mut child = idx_mcp(home.path(), env)
             .args(["--transport", "http", "--listen", "127.0.0.1:0"])
             .args(args)
             .stdin(Stdio::null())
@@ -1848,6 +1852,91 @@ fn http_coalesces_identical_read_only_calls() {
         "eight identical calls and one other ran twice:\n{metrics}"
     );
     assert_eq!(metric(&metrics, "idx_mcp_coalesced_total"), 7);
+}
+
+#[cfg(unix)]
+#[test]
+fn http_shutdown_lets_an_in_flight_call_finish() {
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+
+    let upstream = TcpListener::bind("127.0.0.1:0").expect("bind the manifest server");
+    let manifest = format!(
+        "http://{}/manifest.json",
+        upstream.local_addr().expect("manifest address")
+    );
+    let mut server = HttpServer::start_with_env(
+        &["--allow-sync"],
+        false,
+        &[("IDX_OWNERSHIP_SNAPSHOT_MANIFEST", &manifest)],
+    );
+    let mcp = server.mcp.clone();
+    let call = std::thread::spawn(move || {
+        let body = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {"name": "ownership_sync", "arguments": {}}});
+        http(
+            &mcp,
+            "POST",
+            "/mcp",
+            &[
+                ("Content-Type", "application/json"),
+                ("Accept", "application/json, text/event-stream"),
+                ("MCP-Protocol-Version", "2025-11-25"),
+            ],
+            &body.to_string(),
+        )
+    });
+    let (mut fetch, _) = upstream
+        .accept()
+        .expect("ownership_sync asks for its manifest");
+    let mut request = [0u8; 4096];
+    let _ = fetch.read(&mut request);
+
+    let terminated = std::process::Command::new("kill")
+        .args(["-TERM", &server.child.id().to_string()])
+        .status()
+        .expect("run kill");
+    assert!(terminated.success());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(&server.mcp).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "idx-mcp kept accepting after SIGTERM"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    fetch
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+        .expect("answer the manifest request");
+    drop(fetch);
+    let reply = call.join().expect("caller thread");
+    assert_eq!(
+        reply.status, 200,
+        "the call in flight at SIGTERM finishes instead of being cut off: {}",
+        reply.body
+    );
+    let message = reply.json();
+    assert_eq!(message["id"], 7, "{message}");
+    assert_eq!(message["result"]["isError"], true, "{message}");
+    assert_eq!(
+        message["result"]["structuredContent"]["code"], "PARSEERROR",
+        "{message}"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let exited = loop {
+        if let Some(status) = server.child.try_wait().expect("poll idx-mcp") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "idx-mcp did not exit after draining"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(exited.success(), "{exited:?}");
 }
 
 /// A temporary directory removed on drop (no extra dependency).
