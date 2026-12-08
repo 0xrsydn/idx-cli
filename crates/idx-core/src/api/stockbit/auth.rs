@@ -235,8 +235,8 @@ impl SessionStore {
         let session = serde_json::from_str::<Session>(raw).ok();
         if session.is_none() && !WARNED.swap(true, Ordering::Relaxed) {
             crate::runtime::warn(format!(
-                "the Stockbit session file {} is damaged and was ignored; run `idx stockbit \
-                 login` to replace it",
+                "the Stockbit session file {} is damaged and was ignored; {LOGIN_STEP} to \
+                 replace it",
                 self.path().display()
             ));
         }

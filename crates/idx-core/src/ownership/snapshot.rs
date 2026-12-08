@@ -544,7 +544,7 @@ fn build_sync_decision(
         action: OwnershipSyncAction::SkippedDiverged,
         should_download: false,
         reason: format!(
-            "local ownership database differs from the published snapshot for {}; use --force to replace it",
+            "local ownership database differs from the published snapshot for {}; sync with force to replace it",
             snapshot.latest_as_of_date.format("%Y-%m-%d")
         ),
     }

@@ -261,7 +261,8 @@ pub fn verify_session() -> Result<(), IdxError> {
 
 pub(crate) fn fundamentals_unsupported(symbol: &str) -> IdxError {
     IdxError::Unsupported(format!(
-        "{symbol}: Stockbit has no fundamentals; command requires --provider msn or yahoo"
+        "{symbol}: Stockbit has no fundamentals; the msn and yahoo providers have them \
+         (IDX_PROVIDER=msn or yahoo)"
     ))
 }
 

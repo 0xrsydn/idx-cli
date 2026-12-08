@@ -135,6 +135,9 @@ folded in here at release time.
 - `ownership flow -o json` with no Bing institutional flow data prints an empty flow object (`{"period":null,"top_buyers":[],"top_sellers":[],"new_positions":[],"exited":[]}`) instead of bare `null`; canonical investor names drop trailing `PT`/`TBK` and replace periods with spaces (`IR T PERMADI RACHMAT`), except in web addresses such as `BUKALAPAK.COM`. (#118)
 - Stockbit quotes with a login report `market_status: "break"` during IDX's midday break (matching Stockbit's public page and `intraday`, where they reported `"close"`), while still hiding bid/offer outside trading sessions; `OrderBook.market_status` keeps Stockbit's state verbatim. (#119)
 - `stocks news` and `get_company` (`news`) warn when MSN's newest article is more than 14 days old, and an empty `low-pe` screen warns that MSN's list currently has no IDX entries. (#119)
+- **Breaking:** `stocks risk`, `stocks fundamental`, `stocks compare`, `analyze_stock` and `compare_stocks` now report `risk.debt_to_equity` as a decimal ratio like `roa` and `roe` (e.g. BBCA `0.005967` instead of `0.5967`, cache buckets `risk-v2` and `fundamental-v2`), with the percentage in a new `debt_to_equity_pct` field (`0.6`); the risk table prints Debt/Equity as a percentage (`0.60%`) instead of a bare number. (#120)
+- Fundamentals and company sections for an index (`IHSG`/`^JKSE`, `LQ45`) fail immediately with `UNSUPPORTED` ("indices do not have fundamentals", "…profiles", "…financial statements", "…earnings", "…sentiment", "…insights") instead of `SYMBOLNOTFOUND`; `analyze_stock` still returns the index's technical report. (#120)
+- `idx-core` and MCP error messages no longer name CLI flags: inverted date ranges say `from date X is after to date Y`, bandar scope says `needs board all`, and provider hints name `IDX_PROVIDER` / `IDX_HISTORY_PROVIDER` instead of `--provider` / `--history-provider`. (#120)
 
 ### Docs
 

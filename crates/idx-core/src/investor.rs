@@ -638,7 +638,7 @@ impl FromStr for HolderSource {
             "ksei" => Ok(Self::Ksei),
             "bing" => Ok(Self::Bing),
             _ => Err(IdxError::InvalidInput(
-                "invalid --source, expected: all|ksei|bing".to_string(),
+                "invalid source, expected: all|ksei|bing".to_string(),
             )),
         }
     }
@@ -671,7 +671,7 @@ impl FromStr for ConcentrationRank {
             "top3" => Ok(Self::Top3),
             "hhi" => Ok(Self::Hhi),
             _ => Err(IdxError::InvalidInput(
-                "invalid --by, expected: top1|top3|hhi".to_string(),
+                "invalid ranking, expected: top1|top3|hhi".to_string(),
             )),
         }
     }
@@ -687,7 +687,7 @@ pub fn parse_report_family(raw: &str) -> Result<Option<OwnershipReportFamily>, I
             Ok(Some(OwnershipReportFamily::InvestorTypeBreakdown))
         }
         _ => Err(IdxError::InvalidInput(
-            "invalid --family, expected: all|above1|above5|investor-type".to_string(),
+            "invalid report family, expected: all|above1|above5|investor-type".to_string(),
         )),
     }
 }

@@ -1285,6 +1285,100 @@ fn errors_carry_cli_codes() {
 }
 
 #[test]
+fn input_errors_name_tool_arguments_not_cli_flags() {
+    let mut client = Client::start(&[], false);
+    let inverted = "from date 2026-10-16 is after to date 2026-10-12";
+    for (tool, arguments, expected) in [
+        (
+            "get_broker_summary",
+            json!({"symbol": "BBCA", "from": "2026-10-16", "to": "2026-10-12"}),
+            inverted,
+        ),
+        (
+            "analyze_bandar",
+            json!({"symbols": ["BBCA"], "from": "2026-10-16", "to": "2026-10-12"}),
+            inverted,
+        ),
+        (
+            "get_foreign_flow",
+            json!({"symbol": "BBCA", "from": "2026-10-16", "to": "2026-10-12"}),
+            inverted,
+        ),
+        (
+            "analyze_bandar",
+            json!({
+                "symbols": ["BBCA"],
+                "date": "2026-10-16",
+                "investor": "foreign",
+                "board": "regular"
+            }),
+            "bandar for foreign investors needs board all",
+        ),
+    ] {
+        let (is_error, body) = client.call(tool, arguments.clone());
+        assert!(is_error, "{tool} {arguments}: {body}");
+        assert_eq!(body["code"], "INVALIDINPUT", "{tool} {arguments}: {body}");
+        let message = body["message"].as_str().expect("an error message");
+        assert!(message.contains(expected), "{tool} {arguments}: {message}");
+        assert!(
+            !message.contains("--"),
+            "{tool} {arguments}: an agent has no CLI flags to pass: {message}"
+        );
+    }
+
+    let mut yahoo = Client::start_with_env(&[], false, &[("IDX_PROVIDER", "yahoo")]);
+    let (is_error, body) = yahoo.call(
+        "get_company",
+        json!({"symbol": "BBCA", "sections": ["profile"]}),
+    );
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "UNSUPPORTED", "{body}");
+    let message = body["message"].as_str().expect("an error message");
+    assert!(message.contains("msn provider"), "{message}");
+    assert!(!message.contains("--"), "{message}");
+}
+
+#[test]
+fn an_index_has_no_fundamentals_or_company_data() {
+    let mut client = Client::start(&[], false);
+
+    let analysis = client.ok("analyze_stock", json!({"symbol": "IHSG"}));
+    assert_fetched(&analysis["technical"]);
+    for kind in ["growth", "valuation", "risk"] {
+        let error = &analysis["errors"][kind];
+        assert_eq!(error["code"], "UNSUPPORTED", "{kind}: {analysis}");
+        assert_eq!(
+            error["message"], "unsupported: ^JKSE: indices do not have fundamentals",
+            "{kind}"
+        );
+    }
+
+    for (section, what) in [
+        ("profile", "profiles"),
+        ("financials", "financial statements"),
+        ("earnings", "earnings"),
+        ("sentiment", "sentiment"),
+        ("insights", "insights"),
+    ] {
+        let (is_error, body) = client.call(
+            "get_company",
+            json!({"symbol": "^JKSE", "sections": [section]}),
+        );
+        assert!(is_error, "{section}: {body}");
+        assert_eq!(body["code"], "UNSUPPORTED", "{section}: {body}");
+        assert_eq!(
+            body["message"],
+            format!("unsupported: ^JKSE: indices do not have {what}")
+        );
+    }
+
+    let compared = client.ok("compare_stocks", json!({"symbols": ["BBCA", "IHSG"]}));
+    assert_eq!(compared["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(compared["failures"][0]["symbol"], "^JKSE");
+    assert_eq!(compared["failures"][0]["code"], "UNSUPPORTED");
+}
+
+#[test]
 fn ownership_tools_read_the_local_database() {
     let mut client = Client::start(&[], true);
 

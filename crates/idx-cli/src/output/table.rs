@@ -682,7 +682,12 @@ pub fn print_risk(symbol: &str, report: &RiskReport, no_color: bool) -> Result<(
 
     table.add_row(vec![
         cell("Debt/Equity"),
-        cell(format_opt_f64(report.debt_to_equity, 2)),
+        cell(
+            report
+                .debt_to_equity_pct
+                .map(|pct| format!("{pct:.2}%"))
+                .unwrap_or_else(|| "-".to_string()),
+        ),
         painted(format_risk_signal(&report.de_signal, no_color)),
     ]);
     table.add_row(vec![

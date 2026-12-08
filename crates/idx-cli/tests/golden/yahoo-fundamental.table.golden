@@ -36,7 +36,7 @@ Risk Analysis for BBCA.JK
 ┌───────────────┬────────┬───────────────┐
 │ METRIC        ┆ VALUE  ┆ SIGNAL        │
 ╞═══════════════╪════════╪═══════════════╡
-│ Debt/Equity   ┆ 18.50  ┆ conservative  │
+│ Debt/Equity   ┆ 18.50% ┆ conservative  │
 ├╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┤
 │ Current Ratio ┆ 1.21   ┆ tight         │
 ├╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┤

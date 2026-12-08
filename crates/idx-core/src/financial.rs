@@ -22,7 +22,7 @@ impl Financial<'_> {
         symbol: &str,
         policy: CachePolicy,
     ) -> Result<Fetched<CompanyProfile>, IdxError> {
-        let resolved = self.idx.resolve(symbol)?;
+        let resolved = self.idx.resolve_company(symbol, "profiles")?;
         let provider = self.idx.provider.profile_provider(&resolved)?;
         self.fetch(
             "profile-v2",
@@ -40,7 +40,7 @@ impl Financial<'_> {
         filter: &StatementFilter,
         policy: CachePolicy,
     ) -> Result<Fetched<FinancialStatements>, IdxError> {
-        let resolved = self.idx.resolve(symbol)?;
+        let resolved = self.idx.resolve_company(symbol, "financial statements")?;
         let provider = self.idx.provider.financials_provider(&resolved)?;
         let fetched = self.fetch(
             "financials-v2",
@@ -66,7 +66,7 @@ impl Financial<'_> {
         filter: EarningsFilter,
         policy: CachePolicy,
     ) -> Result<Fetched<EarningsReport>, IdxError> {
-        let resolved = self.idx.resolve(symbol)?;
+        let resolved = self.idx.resolve_company(symbol, "earnings")?;
         let provider = self.idx.provider.earnings_provider(&resolved)?;
         let fetched = self.fetch("earnings", &resolved, &resolved, self.ttl(), policy, || {
             provider.earnings(&resolved)
@@ -84,7 +84,7 @@ impl Financial<'_> {
         symbol: &str,
         policy: CachePolicy,
     ) -> Result<Fetched<SentimentData>, IdxError> {
-        let resolved = self.idx.resolve(symbol)?;
+        let resolved = self.idx.resolve_company(symbol, "sentiment")?;
         let provider = self.idx.provider.sentiment_provider(&resolved)?;
         self.fetch(
             "sentiment",
@@ -101,7 +101,7 @@ impl Financial<'_> {
         symbol: &str,
         policy: CachePolicy,
     ) -> Result<Fetched<InsightData>, IdxError> {
-        let resolved = self.idx.resolve(symbol)?;
+        let resolved = self.idx.resolve_company(symbol, "insights")?;
         let provider = self.idx.provider.insights_provider(&resolved)?;
         let fetched = self.fetch(
             "insights-v2",
