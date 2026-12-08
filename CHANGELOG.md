@@ -149,6 +149,9 @@ Hosted MCP over HTTP, cleaner market data, and resilient fallbacks during upstre
 - Inverted date ranges now return the same `INVALIDINPUT` wording (`from date X is after to date Y`) across `broker`, `bandar`, `flow`, `calendar`, `movements`, and `ownership changes` (CLI and MCP). (#122)
 - `idx ownership changes --ticker <SYMBOL>` and MCP `get_ownership_changes` now fail with `SYMBOLNOTFOUND` (exit `3`) when `ticker` is unknown, while a known ticker with no changes still returns `[]`. (#123)
 - MCP `get_foreign_flow`, `get_broker_summary` and `analyze_bandar` skip re-probing IPOT for 60 seconds after an outage, answering `PROVIDERUNAVAILABLE` immediately with `(N s ago; idx waits 60 s before asking IPOT again)` (or falling back to `idx` immediately for `get_foreign_flow` on a local server). (#124)
+- IDX `GetStockSummary` figures that are negative or overflow `i64` now serialize as `null` in flow JSON and MCP results instead of negative values or `i64::MAX`. (#125)
+- Negative IPOT broker lots, values, averages, and footer totals now serialize as `null` in broker summary and bandar JSON/MCP results (while `foreign_net_value` stays signed). (#125)
+- Fundamental ratios whose percentage is non-finite now serialize as `null` (together with their `*_pct` twins) instead of producing `inf` or misclassified growth/debt labels. (#125)
 
 ### Docs
 
@@ -167,7 +170,7 @@ Hosted MCP over HTTP, cleaner market data, and resilient fallbacks during upstre
 - Lints now forbid building an HTTP agent outside `idx-core`'s `http` module and `unwrap()` outside tests. (#108)
 - idx-mcp stays a stdio server unless started with `--transport http`; stdio tool definitions and instructions are unchanged, and the HTTP-only flags are refused without it. (#114)
 - **Breaking** for `idx-core` library users: `IdxError::ProviderUnavailable` carries an optional detail, `ProviderUnavailable(Option<String>)`, and `IdxError::is_upstream_wide()` names the errors that stop a multi-ticker screen. (#116)
-- Modularized the Nix flake with `flake-parts` (`nix/{packages,checks,devshells}.nix`) and a `partitions.dev` flake (`dev/flake.nix`), keeping dev-only inputs (`ephyra`) out of the root `flake.lock` for downstream consumers. (#126)
+- Modularized the Nix flake with `flake-parts` (replacing `flake-utils` in `flake.nix`, split across `nix/{packages,checks,devshells}.nix`) and a `partitions.dev` flake (`dev/flake.nix`), keeping dev-only inputs (`ephyra`) out of the root `flake.lock` for downstream consumers. (#126)
 
 **Full Changelog**: https://github.com/0xrsydn/idx-cli/compare/v0.5.2...v0.6.0
 

@@ -8,11 +8,49 @@ use ephyra::{BoxGen, Gen, GenExt, gens};
 /// uppercased, and whitespace. Concatenated as they come, so pieces also
 /// join into new tokens (`x.com` + `'S`).
 pub const NAME_PIECES: &[&str] = &[
-    " ", "BANK", "Central", "asia", "LO", "KHENG", "HONG", "DRS.", "O'NEIL", "D\u{2019}ARCY",
-    "INTRACO", "PENTA", "PT", "PT.", "pt", "Tbk", "TBK.", "(PERSERO)", "(Persero)", "PERSERO",
-    "LIMITED", "PTE", "LTD", "PTE. LTD.", ",", ".", " . ", "(", ")", "()", "  ", "\t", "'",
-    "\u{2019}", "'S", "Tokopedia.com", "bukalapak.NET", "acme.org", ".com", "x.comx", "\u{df}",
-    "\u{130}", "2",
+    " ",
+    "BANK",
+    "Central",
+    "asia",
+    "LO",
+    "KHENG",
+    "HONG",
+    "DRS.",
+    "O'NEIL",
+    "D\u{2019}ARCY",
+    "INTRACO",
+    "PENTA",
+    "PT",
+    "PT.",
+    "pt",
+    "Tbk",
+    "TBK.",
+    "(PERSERO)",
+    "(Persero)",
+    "PERSERO",
+    "LIMITED",
+    "PTE",
+    "LTD",
+    "PTE. LTD.",
+    ",",
+    ".",
+    " . ",
+    "(",
+    ")",
+    "()",
+    "  ",
+    "\t",
+    "'",
+    "\u{2019}",
+    "'S",
+    "Tokopedia.com",
+    "bukalapak.NET",
+    "acme.org",
+    ".com",
+    "x.comx",
+    "\u{df}",
+    "\u{130}",
+    "2",
 ];
 
 /// A raw investor name, as the pieces it is concatenated from. Keeping the
@@ -40,7 +78,9 @@ fn name_metrics(pieces: &Vec<String>, _size: usize) -> Vec<(&'static str, f64)> 
         .iter()
         .filter(|p| {
             let upper = p.to_ascii_uppercase();
-            [".COM", ".NET", ".ORG"].iter().any(|tld| upper.contains(tld))
+            [".COM", ".NET", ".ORG"]
+                .iter()
+                .any(|tld| upper.contains(tld))
         })
         .count();
     vec![
@@ -53,16 +93,27 @@ fn name_metrics(pieces: &Vec<String>, _size: usize) -> Vec<(&'static str, f64)> 
 /// Words of a company's own name: none is a legal form `normalize_name`
 /// strips, a web top-level domain, or `PT`.
 pub const CORE_WORDS: &[&str] = &[
-    "BANK", "CENTRAL", "ASIA", "LO", "KHENG", "HONG", "INTRACO", "PENTA", "ONEIL", "DARCY", "SINAR",
-    "MAS", "2", "A", "GOTO", "PEDIA",
+    "BANK", "CENTRAL", "ASIA", "LO", "KHENG", "HONG", "INTRACO", "PENTA", "ONEIL", "DARCY",
+    "SINAR", "MAS", "2", "A", "GOTO", "PEDIA",
 ];
 /// Separators between words that never form a web address: whitespace,
 /// commas and dots not directly followed by `COM`, `NET` or `ORG`.
 pub const SEPARATORS: &[&str] = &[" ", "  ", ", ", ",", " . ", ". ", " ,", "\t", ".", " ,. "];
 /// Legal forms `normalize_name` strips from the end of a name.
 pub const LEGAL_SUFFIXES: &[&str] = &[
-    "TBK", "Tbk.", "(PERSERO)", "(Persero)", "PERSERO", "LIMITED", "PTE", "PTE.", "LTD", "LTD.",
-    "PT", "PT.", "pt",
+    "TBK",
+    "Tbk.",
+    "(PERSERO)",
+    "(Persero)",
+    "PERSERO",
+    "LIMITED",
+    "PTE",
+    "PTE.",
+    "LTD",
+    "LTD.",
+    "PT",
+    "PT.",
+    "pt",
 ];
 /// Spellings of the `PT` prefix.
 pub const PT_PREFIXES: &[&str] = &["PT", "PT.", "pt", "Pt."];
@@ -72,7 +123,13 @@ pub const PT_PREFIXES: &[&str] = &["PT", "PT.", "pt", "Pt."];
 pub type NameWord = (usize, usize, usize);
 /// A name and how to spell it: its words, `PT` prefixes (word, separator),
 /// legal suffixes (separator, word), lowercase, curly apostrophes.
-pub type NameSpelling = (Vec<NameWord>, Vec<(usize, usize)>, Vec<(usize, usize)>, bool, bool);
+pub type NameSpelling = (
+    Vec<NameWord>,
+    Vec<(usize, usize)>,
+    Vec<(usize, usize)>,
+    bool,
+    bool,
+);
 
 /// One company name and one of its many spellings. Every index is in range.
 #[ephyra::generator(metrics = spelling_metrics)]
@@ -84,10 +141,16 @@ pub fn name_spellings() -> impl Gen<Value = NameSpelling> {
     );
     (
         gens::vec(word).len(1..=6),
-        gens::vec((gens::int(0..=PT_PREFIXES.len() - 1), gens::int(0..=SEPARATORS.len() - 1)))
-            .len(0..=2),
-        gens::vec((gens::int(0..=SEPARATORS.len() - 1), gens::int(0..=LEGAL_SUFFIXES.len() - 1)))
-            .len(0..=3),
+        gens::vec((
+            gens::int(0..=PT_PREFIXES.len() - 1),
+            gens::int(0..=SEPARATORS.len() - 1),
+        ))
+        .len(0..=2),
+        gens::vec((
+            gens::int(0..=SEPARATORS.len() - 1),
+            gens::int(0..=LEGAL_SUFFIXES.len() - 1),
+        ))
+        .len(0..=3),
         gens::bool(),
         gens::bool(),
     )
@@ -175,22 +238,30 @@ fn web_metrics(name: &WebName, _size: usize) -> Vec<(&'static str, f64)> {
 
 /// Characters a hand-typed Indonesian number or percentage is made of, plus
 /// the ones that should be rejected.
-pub const NUMBER_CHARS: &[char] =
-    &['0', '1', '5', '9', '.', ',', ' ', '-', '+', '\t', 'e', '\u{a0}', '\u{661}'];
+pub const NUMBER_CHARS: &[char] = &[
+    '0', '1', '5', '9', '.', ',', ' ', '-', '+', '\t', 'e', '\u{a0}', '\u{661}',
+];
 
 /// Strings near the Indonesian number and percentage formats, mixed with
 /// arbitrary Unicode.
 #[ephyra::generator(metrics = numeric_metrics)]
 pub fn numeric_texts() -> impl Gen<Value = String> {
-    let near: BoxGen<String> = gens::string_len(gens::pick_from(NUMBER_CHARS.to_vec()), 0..=24).boxed();
-    gens::frequency(vec![(4, near), (1, gens::string_len(gens::char(), 0..=12).boxed())])
+    let near: BoxGen<String> =
+        gens::string_len(gens::pick_from(NUMBER_CHARS.to_vec()), 0..=24).boxed();
+    gens::frequency(vec![
+        (4, near),
+        (1, gens::string_len(gens::char(), 0..=12).boxed()),
+    ])
 }
 
 /// `chars`: length; `digits`: ASCII digits in it.
 fn numeric_metrics(text: &String, _size: usize) -> Vec<(&'static str, f64)> {
     vec![
         ("chars", text.chars().count() as f64),
-        ("digits", text.chars().filter(char::is_ascii_digit).count() as f64),
+        (
+            "digits",
+            text.chars().filter(char::is_ascii_digit).count() as f64,
+        ),
     ]
 }
 

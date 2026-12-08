@@ -19,7 +19,10 @@ fn assert_conserved(book: &Book, changes: &[ChangeRow]) {
     for row in changes {
         let (old, new) = (row.old_bps.unwrap_or(0), row.new_bps.unwrap_or(0));
         assert_eq!(row.delta_bps, new - old, "{row:?}");
-        assert_ne!(row.delta_bps, 0, "an unchanged stake is not a change: {row:?}");
+        assert_ne!(
+            row.delta_bps, 0,
+            "an unchanged stake is not a change: {row:?}"
+        );
         let expected = match (row.old_bps, row.new_bps) {
             (None, Some(_)) => ChangeType::New,
             (Some(_), None) => ChangeType::Exited,
@@ -36,10 +39,16 @@ fn assert_conserved(book: &Book, changes: &[ChangeRow]) {
         let old = before.get(ticker).copied().unwrap_or(0);
         let new = after.get(ticker).copied().unwrap_or(0);
         let delta = net.get(ticker).copied().unwrap_or(0);
-        assert_eq!(old + delta, new, "{ticker}: {old} bps + changes {delta} != {new} bps; {changes:#?}");
+        assert_eq!(
+            old + delta,
+            new,
+            "{ticker}: {old} bps + changes {delta} != {new} bps; {changes:#?}"
+        );
     }
     assert!(
-        changes.windows(2).all(|w| w[0].ticker_code <= w[1].ticker_code),
+        changes
+            .windows(2)
+            .all(|w| w[0].ticker_code <= w[1].ticker_code),
         "changes are grouped by ticker"
     );
 }
@@ -77,14 +86,18 @@ fn holdings(conn: &Connection) -> Vec<Holding> {
              FROM ksei_holdings ORDER BY release_sha256, ticker_id, raw_investor_name",
         )
         .expect("prepare");
-    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows")
+    stmt.query_map([], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })
+    .expect("query")
+    .collect::<Result<_, _>>()
+    .expect("rows")
 }
 
 fn entities(conn: &Connection) -> BTreeMap<i64, String> {
-    let mut stmt = conn.prepare("SELECT id, canonical_name FROM entities").expect("prepare");
+    let mut stmt = conn
+        .prepare("SELECT id, canonical_name FROM entities")
+        .expect("prepare");
     stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .expect("query")
         .collect::<Result<_, _>>()
@@ -104,19 +117,33 @@ fn v1_migration_keeps_holdings_and_merges_spellings(register: Register) {
     let changes_before = changes(&conn, &book);
 
     ensure_schema(&conn).expect("migrated");
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).expect("version");
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .expect("version");
     assert_eq!(version, 4);
 
     // Every holding survives with its stake; only its entity may move.
     let held_after = holdings(&conn);
-    let strip = |h: &[Holding]| h.iter().map(|(a, b, c, d, e)| (a.clone(), *b, c.clone(), *d, e.is_some())).collect::<Vec<_>>();
+    let strip = |h: &[Holding]| {
+        h.iter()
+            .map(|(a, b, c, d, e)| (a.clone(), *b, c.clone(), *d, e.is_some()))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(strip(&held_after), strip(&held_before), "holdings changed");
 
     let names_after = entities(&conn);
     let canonical: BTreeSet<&String> = names_after.values().collect();
-    assert_eq!(canonical.len(), names_after.len(), "canonical names are unique: {names_after:?}");
+    assert_eq!(
+        canonical.len(),
+        names_after.len(),
+        "canonical names are unique: {names_after:?}"
+    );
     for name in names_after.values() {
-        assert_eq!(&canonical_entity_name(name), name, "{name:?} is not canonical");
+        assert_eq!(
+            &canonical_entity_name(name),
+            name,
+            "{name:?} is not canonical"
+        );
     }
 
     // Spellings with one canonical name now share an entity; spellings that
@@ -127,9 +154,15 @@ fn v1_migration_keeps_holdings_and_merges_spellings(register: Register) {
         .filter_map(|(before, after)| before.4.zip(after.4))
         .collect();
     for &(old_a, new_a) in &moved {
-        assert!(names_after.contains_key(&new_a), "holding points at a deleted entity {new_a}");
+        assert!(
+            names_after.contains_key(&new_a),
+            "holding points at a deleted entity {new_a}"
+        );
         for &(old_b, new_b) in &moved {
-            let (a, b) = (canonical_entity_name(&names_before[&old_a]), canonical_entity_name(&names_before[&old_b]));
+            let (a, b) = (
+                canonical_entity_name(&names_before[&old_a]),
+                canonical_entity_name(&names_before[&old_b]),
+            );
             if a == b {
                 assert_eq!(new_a, new_b, "{a:?} split across entities");
             }

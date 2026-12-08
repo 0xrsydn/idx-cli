@@ -150,7 +150,10 @@ fn release(sha: &str, date: &str, rows: usize, imported_at: i64) -> OwnershipRel
 }
 
 fn sides(book: &Book) -> [(&BTreeMap<(usize, usize), i64>, &str, &str, i64); 2] {
-    [(&book.from, "from-sha", FROM_DATE, 1), (&book.to, "to-sha", TO_DATE, 2)]
+    [
+        (&book.from, "from-sha", FROM_DATE, 1),
+        (&book.to, "to-sha", TO_DATE, 2),
+    ]
 }
 
 /// The register as idx-core writes it today: a fresh (v4) database,
@@ -170,11 +173,23 @@ pub fn current_database(book: &Book) -> Result<Connection, IdxError> {
         let rows: Vec<KseiHolding> = side
             .iter()
             .map(|((t, n), bps)| {
-                holding(tickers[*t], entities.get(NAMES[*n]).copied(), NAMES[*n], *bps, date, sha)
+                holding(
+                    tickers[*t],
+                    entities.get(NAMES[*n]).copied(),
+                    NAMES[*n],
+                    *bps,
+                    date,
+                    sha,
+                )
             })
             .collect();
         if !rows.is_empty() {
-            write_ksei_release(&conn, &release(sha, date, rows.len(), imported_at), &rows, false)?;
+            write_ksei_release(
+                &conn,
+                &release(sha, date, rows.len(), imported_at),
+                &rows,
+                false,
+            )?;
         }
     }
     Ok(conn)
@@ -210,7 +225,14 @@ pub fn v1_database(book: &Book) -> Result<Connection, IdxError> {
         let rows: Vec<KseiHolding> = side
             .iter()
             .map(|((t, n), bps)| {
-                holding(tickers[*t], entities.get(NAMES[*n]).copied(), NAMES[*n], *bps, date, sha)
+                holding(
+                    tickers[*t],
+                    entities.get(NAMES[*n]).copied(),
+                    NAMES[*n],
+                    *bps,
+                    date,
+                    sha,
+                )
             })
             .collect();
         if !rows.is_empty() {
@@ -222,7 +244,10 @@ pub fn v1_database(book: &Book) -> Result<Connection, IdxError> {
 }
 
 fn tickers(conn: &Connection) -> Result<Vec<i64>, IdxError> {
-    TICKERS.iter().map(|code| upsert_ticker(conn, code, None)).collect()
+    TICKERS
+        .iter()
+        .map(|code| upsert_ticker(conn, code, None))
+        .collect()
 }
 
 fn db(e: rusqlite::Error) -> IdxError {

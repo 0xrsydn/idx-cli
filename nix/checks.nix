@@ -64,6 +64,13 @@
           ../scripts/build-ownership-snapshot.sh
         ];
       };
+      verifyFmtSrc = lib.fileset.toSource {
+        root = ../verify;
+        fileset = lib.fileset.unions [
+          ../verify/src
+          ../verify/tests
+        ];
+      };
     in
     {
       checks = {
@@ -74,6 +81,12 @@
           touch "$out"
         '';
         fmt = craneLib.cargoFmt { src = testSrc; pname = "idx-cli"; inherit version; };
+        verify-fmt = pkgs.runCommand "idx-verify-fmt" {
+          nativeBuildInputs = [ rustToolchain pkgs.findutils ];
+        } ''
+          find ${verifyFmtSrc} -name '*.rs' -print0 | xargs -0 rustfmt --edition 2024 --check
+          touch "$out"
+        '';
         clippy = craneLib.cargoClippy (commonArgs // {
           inherit cargoArtifacts;
           src = testSrc;

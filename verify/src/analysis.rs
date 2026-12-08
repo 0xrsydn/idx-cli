@@ -46,7 +46,10 @@ pub type FundamentalsTuple = (
 pub fn fundamentals() -> impl Gen<Value = FundamentalsTuple> {
     let money = || {
         gens::option(gens::frequency(vec![
-            (3, gens::int(-1_000_000_000_000_000i64..=1_000_000_000_000_000).boxed()),
+            (
+                3,
+                gens::int(-1_000_000_000_000_000i64..=1_000_000_000_000_000).boxed(),
+            ),
             (1, gens::edges(i64::MIN..=i64::MAX).boxed()),
         ]))
     };
@@ -66,16 +69,29 @@ pub fn fundamentals() -> impl Gen<Value = FundamentalsTuple> {
 fn fundamentals_metrics(f: &FundamentalsTuple, _size: usize) -> Vec<(&'static str, f64)> {
     let present = f.0.iter().filter(|v| v.is_some()).count()
         + f.1.iter().filter(|v| v.is_some()).count()
-        + [f.2.is_some(), f.3.is_some(), f.4.is_some(), f.5.is_some(), f.6.is_some()]
-            .iter()
-            .filter(|v| **v)
-            .count();
+        + [
+            f.2.is_some(),
+            f.3.is_some(),
+            f.4.is_some(),
+            f.5.is_some(),
+            f.6.is_some(),
+        ]
+        .iter()
+        .filter(|v| **v)
+        .count();
     vec![("present", present as f64)]
 }
 
 pub fn to_fundamentals(f: &FundamentalsTuple) -> Fundamentals {
-    let ([trailing_pe, forward_pe, price_to_book], [roe, margins, roa, revenue, earnings], de, cr, ev, ebitda, cap) =
-        *f;
+    let (
+        [trailing_pe, forward_pe, price_to_book],
+        [roe, margins, roa, revenue, earnings],
+        de,
+        cr,
+        ev,
+        ebitda,
+        cap,
+    ) = *f;
     Fundamentals {
         trailing_pe,
         forward_pe,
@@ -121,7 +137,9 @@ fn pair_metrics(pair: &(f64, f64), _size: usize) -> Vec<(&'static str, f64)> {
 // ---------------------------------------------------------------------------
 
 /// Broker codes, few enough that brokers often sit on both sides.
-pub const CODES: &[&str] = &["CC", "YP", "AK", "BK", "ZP", "KZ", "RX", "MG", "PD", "XL", "DX", "LG"];
+pub const CODES: &[&str] = &[
+    "CC", "YP", "AK", "BK", "ZP", "KZ", "RX", "MG", "PD", "XL", "DX", "LG",
+];
 
 /// One broker row: (code index, lots, value, average price, kind).
 pub type FlowTuple = (usize, Option<i64>, Option<i64>, Option<i64>, u8);
@@ -133,8 +151,16 @@ pub type Footer = (u8, i64);
 
 /// A summary: (buyers, sellers, [total, buy, sell] footers, foreign net,
 /// average price, investor, board, rounded).
-pub type SummaryTuple =
-    (Vec<FlowTuple>, Vec<FlowTuple>, [Footer; 3], Option<i64>, Option<i64>, u8, u8, bool);
+pub type SummaryTuple = (
+    Vec<FlowTuple>,
+    Vec<FlowTuple>,
+    [Footer; 3],
+    Option<i64>,
+    Option<i64>,
+    u8,
+    u8,
+    bool,
+);
 
 fn idr_value() -> BoxGen<i64> {
     gens::frequency(vec![
@@ -159,7 +185,12 @@ fn flow() -> impl Gen<Value = FlowTuple> {
 
 #[ephyra::generator(metrics = summary_metrics)]
 pub fn broker_summaries() -> impl Gen<Value = SummaryTuple> {
-    let footer = || (gens::int(0u8..=2), gens::int(-2_000_000_000_000i64..=2_000_000_000_000));
+    let footer = || {
+        (
+            gens::int(0u8..=2),
+            gens::int(-2_000_000_000_000i64..=2_000_000_000_000),
+        )
+    };
     (
         gens::vec(flow()).len(0..=10),
         gens::vec(flow()).len(0..=10),
@@ -176,7 +207,10 @@ pub fn broker_summaries() -> impl Gen<Value = SummaryTuple> {
 /// whose code also sells; `rounded footers`: footers drawn as the rows' sum
 /// plus a delta (the share-cap case).
 fn summary_metrics(s: &SummaryTuple, _size: usize) -> Vec<(&'static str, f64)> {
-    let both = s.0.iter().filter(|b| s.1.iter().any(|x| x.0 == b.0)).count();
+    let both =
+        s.0.iter()
+            .filter(|b| s.1.iter().any(|x| x.0 == b.0))
+            .count();
     let sums = s.2.iter().filter(|(mode, _)| *mode == 2).count();
     vec![
         ("buyers", s.0.len() as f64),
@@ -193,8 +227,12 @@ fn to_flows(rows: &[FlowTuple]) -> Vec<BrokerFlow> {
             rank: i as u32 + 1,
             code: CODES[*code].to_string(),
             name: None,
-            kind: [None, Some(BrokerKind::Local), Some(BrokerKind::Foreign), Some(BrokerKind::StateOwned)]
-                [usize::from(*kind)],
+            kind: [
+                None,
+                Some(BrokerKind::Local),
+                Some(BrokerKind::Foreign),
+                Some(BrokerKind::StateOwned),
+            ][usize::from(*kind)],
             lots: *lots,
             value: *value,
             average_price: *average,
@@ -267,7 +305,10 @@ pub fn histories() -> impl Gen<Value = Vec<BarStep>> {
 /// A history of at least one session, and bars after it.
 #[ephyra::generator(metrics = tail_metrics)]
 pub fn histories_with_tail() -> impl Gen<Value = (Vec<BarStep>, Vec<BarStep>)> {
-    (gens::vec(bar_step()).len(1..=300), gens::vec(bar_step()).len(0..=5))
+    (
+        gens::vec(bar_step()).len(1..=300),
+        gens::vec(bar_step()).len(0..=5),
+    )
 }
 
 /// `sessions`: bars; `fillers`: zero-change, zero-volume bars;
@@ -275,7 +316,10 @@ pub fn histories_with_tail() -> impl Gen<Value = (Vec<BarStep>, Vec<BarStep>)> {
 fn history_metrics(steps: &Vec<BarStep>, _size: usize) -> Vec<(&'static str, f64)> {
     vec![
         ("sessions", steps.len() as f64),
-        ("fillers", steps.iter().filter(|(c, v, _)| *c == 0 && *v == 0).count() as f64),
+        (
+            "fillers",
+            steps.iter().filter(|(c, v, _)| *c == 0 && *v == 0).count() as f64,
+        ),
         ("partial", steps.iter().filter(|s| s.2).count() as f64),
     ]
 }

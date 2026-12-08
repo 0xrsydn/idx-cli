@@ -67,9 +67,10 @@ package_version() {
 }
 
 lock_version() {
+  local file="${2:-Cargo.lock}"
   awk -v want="name = \"$1\"" '
     $0 == want { getline; split($0, part, "\""); print part[2]; exit }
-  ' "${root}/Cargo.lock"
+  ' "${root}/${file}"
 }
 
 # "<source>\t<version>" for every place the app version lives.
@@ -82,6 +83,9 @@ versions() {
   for crate in idx-core idx-cli idx-mcp; do
     printf 'Cargo.lock %s\t%s\n' "$crate" "$(lock_version "$crate")"
   done
+  if [[ -f "${root}/verify/Cargo.lock" ]]; then
+    printf 'verify/Cargo.lock idx-core\t%s\n' "$(lock_version idx-core verify/Cargo.lock)"
+  fi
   for file in "${doc_pins[@]}"; do
     [[ -f "${root}/${file}" ]] || continue
     while IFS= read -r pin; do
@@ -199,6 +203,15 @@ bump_package_json() {
   mv "${file}.release-tmp" "$file"
 }
 
+bump_lock_package() {
+  local file="${root}/$1" pkg="$2" old="$3" new="$4"
+  awk -v pkg="name = \"${pkg}\"" -v old="version = \"${old}\"" -v new="version = \"${new}\"" '
+    prev == pkg && $0 == old { $0 = new }
+    { print; prev = $0 }
+  ' "$file" >"${file}.release-tmp"
+  mv "${file}.release-tmp" "$file"
+}
+
 cmd_prepare() {
   local version="${1:-}"
   [[ "$version" =~ $version_re ]] || die "prepare takes a version such as 0.6.0, without leading zeros"
@@ -231,6 +244,9 @@ cmd_prepare() {
       >"${root}/web/src/content/docs/changelog.md"
   fi
   (cd "$root" && cargo update --workspace --offline --quiet)
+  if [[ -f "${root}/verify/Cargo.lock" ]]; then
+    bump_lock_package verify/Cargo.lock idx-core "$current" "$version"
+  fi
   trap - ERR
 
   if ! versions_agree || [[ "$(cargo_version)" != "$version" ]]; then

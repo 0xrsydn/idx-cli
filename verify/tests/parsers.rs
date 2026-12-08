@@ -27,23 +27,48 @@ fn ipot_whole_figures_round_trip(n: i64) {
         }
         grouped.push(d);
     }
-    let text = if n < 0 { format!("-{grouped}") } else { grouped };
-    let expected = if n == i64::MIN { None } else { Some((n, false)) };
+    let text = if n < 0 {
+        format!("-{grouped}")
+    } else {
+        grouped
+    };
+    let expected = if n == i64::MIN {
+        None
+    } else {
+        Some((n, false))
+    };
     assert_eq!(parse_figure(&text), expected, "{text:?}");
 }
 
 #[ephyra::test(tests = 5_000)]
-fn ipot_abbreviated_figures_are_exact(whole: u32, fraction: u16, places: u8, unit: u8, lower: bool, negative: bool) {
+fn ipot_abbreviated_figures_are_exact(
+    whole: u32,
+    fraction: u16,
+    places: u8,
+    unit: u8,
+    lower: bool,
+    negative: bool,
+) {
     let (suffix, exponent) = [('K', 3u32), ('M', 6), ('B', 9), ('T', 12)][usize::from(unit % 4)];
     let places = u32::from(places) % (exponent + 1);
     let fraction = u64::from(fraction) % 10u64.pow(places);
-    let fraction_text = if places == 0 { String::new() } else { format!(".{fraction:0width$}", width = places as usize) };
-    let suffix = if lower { suffix.to_ascii_lowercase() } else { suffix };
+    let fraction_text = if places == 0 {
+        String::new()
+    } else {
+        format!(".{fraction:0width$}", width = places as usize)
+    };
+    let suffix = if lower {
+        suffix.to_ascii_lowercase()
+    } else {
+        suffix
+    };
     let sign = if negative { "-" } else { "" };
     let text = format!("{sign}{whole}{fraction_text} {suffix}");
     let magnitude = i128::from(whole) * 10i128.pow(exponent)
         + i128::from(fraction) * 10i128.pow(exponent - places);
-    let expected = i64::try_from(magnitude).ok().map(|m| (if negative { -m } else { m }, true));
+    let expected = i64::try_from(magnitude)
+        .ok()
+        .map(|m| (if negative { -m } else { m }, true));
     assert_eq!(parse_figure(&text), expected, "{text:?}");
 }
 
@@ -64,7 +89,11 @@ fn ipot_pages_parse_or_fail_cleanly(page: Mutated) {
                 for (i, flow) in side.iter().enumerate() {
                     assert_eq!(flow.rank, i as u32 + 1, "ranks are whole and in order");
                     assert_eq!(flow.code.len(), 2, "{:?}", flow.code);
-                    assert!(flow.code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()));
+                    assert!(
+                        flow.code
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    );
                 }
             }
             if raw.average_price.is_some() {
@@ -91,7 +120,10 @@ fn session() -> NaiveDate {
 #[ephyra::test(gen = idx_answers(), tests = 3_000)]
 fn idx_summaries_keep_exactly_the_asked_session(rows: Vec<IdxRow>) {
     let json = idx_json(&rows);
-    let asked: Vec<&IdxRow> = rows.iter().filter(|r| ROW_DATES[r.0].starts_with("2026-10-16")).collect();
+    let asked: Vec<&IdxRow> = rows
+        .iter()
+        .filter(|r| ROW_DATES[r.0].starts_with("2026-10-16"))
+        .collect();
     match parse_stock_summary(&json, session()) {
         Ok(days) => {
             assert_eq!(days.len(), asked.len(), "{json}");
@@ -104,7 +136,12 @@ fn idx_summaries_keep_exactly_the_asked_session(rows: Vec<IdxRow>) {
                 };
                 assert_eq!(
                     (day.previous, day.close, day.volume, day.foreign_buy),
-                    (whole(previous), whole(close), whole(volume), whole(foreign_buy))
+                    (
+                        whole(previous),
+                        whole(close),
+                        whole(volume),
+                        whole(foreign_buy)
+                    )
                 );
                 assert_eq!(day.high, None);
             }
@@ -127,7 +164,11 @@ fn idx_summary_pages_parse_or_fail_cleanly(page: Mutated) {
             }
         }
         Err(e) => {
-            assert!(!page.1.is_empty(), "recorded answer {} refused: {e}", page.0);
+            assert!(
+                !page.1.is_empty(),
+                "recorded answer {} refused: {e}",
+                page.0
+            );
             assert_eq!(e.code(), ErrorCode::ParseError);
         }
     }

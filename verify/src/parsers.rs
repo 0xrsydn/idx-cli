@@ -22,8 +22,10 @@ pub const IPOT_PAGES: &[&str] = fixtures![
 ];
 
 /// IDX `GetStockSummary` answers: a trading day and a holiday.
-pub const IDX_SUMMARIES: &[&str] =
-    fixtures!["idx_stocksummary_20261016.json", "idx_stocksummary_20261017.json"];
+pub const IDX_SUMMARIES: &[&str] = fixtures![
+    "idx_stocksummary_20261016.json",
+    "idx_stocksummary_20261017.json"
+];
 
 /// mutool stext XML of each KSEI layout idx-core classifies.
 pub const STEXT_PAGES: &[&str] = fixtures![
@@ -38,12 +40,55 @@ pub const STEXT_PAGES: &[&str] = fixtures![
 /// Text spliced into pages: markup that opens, closes or comments out
 /// structure, abbreviated and overflowing figures, entities, separators.
 pub const SNIPPETS: &[&str] = &[
-    "", "<", ">", "\"", "'", "<td>", "</td>", "<tr>", "</tr>", "<th>", "</tbody>", "<tfoot>",
-    "<table>", "<!--", "-->", "<span class=\"text-foreign\">", "</span>", "&nbsp;", "\u{a0}",
-    "1.6 M", "-2.3 T", "841.2 B", "9223372036854775807", "99999999 T", "1.23456 K", ",", ".",
-    "-", "0", "Invalid stock code!", "\u{e9}", "\u{1f600}", "null", "1e308", "{", "}", "[", "]",
-    ":", "\"Date\":\"2026-10-16T00:00:00\"", "<page>", "</page>", "<line bbox=\"0 0 1 1\">",
-    "</line>", "<char c=\"9\"/>", "c=\"", "&amp;", "&#0;", "]]>",
+    "",
+    "<",
+    ">",
+    "\"",
+    "'",
+    "<td>",
+    "</td>",
+    "<tr>",
+    "</tr>",
+    "<th>",
+    "</tbody>",
+    "<tfoot>",
+    "<table>",
+    "<!--",
+    "-->",
+    "<span class=\"text-foreign\">",
+    "</span>",
+    "&nbsp;",
+    "\u{a0}",
+    "1.6 M",
+    "-2.3 T",
+    "841.2 B",
+    "9223372036854775807",
+    "99999999 T",
+    "1.23456 K",
+    ",",
+    ".",
+    "-",
+    "0",
+    "Invalid stock code!",
+    "\u{e9}",
+    "\u{1f600}",
+    "null",
+    "1e308",
+    "{",
+    "}",
+    "[",
+    "]",
+    ":",
+    "\"Date\":\"2026-10-16T00:00:00\"",
+    "<page>",
+    "</page>",
+    "<line bbox=\"0 0 1 1\">",
+    "</line>",
+    "<char c=\"9\"/>",
+    "c=\"",
+    "&amp;",
+    "&#0;",
+    "]]>",
 ];
 
 /// One edit: (position, kind, snippet index or length). Positions and
@@ -55,7 +100,11 @@ pub type Edit = (u16, u8, u8);
 pub type Mutated = (usize, Vec<Edit>);
 
 fn edit() -> impl Gen<Value = Edit> {
-    (gens::int(0u16..=u16::MAX), gens::int(0u8..=4), gens::int(0u8..=u8::MAX))
+    (
+        gens::int(0u16..=u16::MAX),
+        gens::int(0u8..=4),
+        gens::int(0u8..=u8::MAX),
+    )
 }
 
 fn mutated(pages: usize) -> impl Gen<Value = Mutated> {
@@ -89,7 +138,9 @@ pub fn apply(page: &str, edits: &[Edit]) -> String {
     let mut chars: Vec<char> = page.chars().collect();
     for (at, kind, arg) in edits {
         let at = usize::from(*at) % (chars.len() + 1);
-        let snippet: Vec<char> = SNIPPETS[usize::from(*arg) % SNIPPETS.len()].chars().collect();
+        let snippet: Vec<char> = SNIPPETS[usize::from(*arg) % SNIPPETS.len()]
+            .chars()
+            .collect();
         let run = (usize::from(*arg) % 64 + 1).min(chars.len() - at);
         match kind {
             0 if at < chars.len() => {
@@ -123,8 +174,13 @@ pub const STOCK_CODES: &[&str] = &["BBCA", " bbri ", "TLKM", "goto", "\u{e9}X", 
 
 /// How a row is dated: the asked session, another session, a session with no
 /// time, an unparsable date, too short to hold a date.
-pub const ROW_DATES: &[&str] =
-    &["2026-10-16T00:00:00", "2026-10-15T00:00:00", "2026-10-16", "16/10/2026", "2026"];
+pub const ROW_DATES: &[&str] = &[
+    "2026-10-16T00:00:00",
+    "2026-10-15T00:00:00",
+    "2026-10-16",
+    "16/10/2026",
+    "2026",
+];
 
 /// One row: (date kind, code, [previous, close, volume, foreign buy]).
 pub type IdxRow = (usize, usize, [Option<f64>; 4]);
@@ -136,8 +192,10 @@ pub fn idx_answers() -> impl Gen<Value = Vec<IdxRow>> {
             (4, gens::f64_range(-1_000.0..=10_000_000_000_000.0).boxed()),
             (
                 1,
-                gens::pick_from(vec![0.5, 1.5, 2.5, -0.5, -2.5, 1e300, -1e300, 9.3e18, 4_999.5])
-                    .boxed(),
+                gens::pick_from(vec![
+                    0.5, 1.5, 2.5, -0.5, -2.5, 1e300, -1e300, 9.3e18, 4_999.5,
+                ])
+                .boxed(),
             ),
         ]))
     };
