@@ -68,8 +68,11 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         .result
         .as_ref()
         .and_then(|r| r.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
-    let meta = result.meta.as_ref().ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
+    let meta = result
+        .meta
+        .as_ref()
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let raw_price = meta
         .regular_market_price
         .ok_or_else(|| IdxError::SymbolNotFound(symbol.to_string()))?;
@@ -156,17 +159,17 @@ pub(super) fn parse_history(
         .result
         .as_ref()
         .and_then(|r| r.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let timestamps = result
         .timestamp
         .as_ref()
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let quote = result
         .indicators
         .as_ref()
         .and_then(|i| i.quote.as_ref())
         .and_then(|q| q.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let exchange_tz = result
         .meta
         .as_ref()
@@ -250,7 +253,7 @@ pub(super) fn parse_fundamentals(
         .result
         .as_ref()
         .and_then(|results| results.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
 
     let stats = result.default_key_statistics.as_ref();
     let fin = result.financial_data.as_ref();

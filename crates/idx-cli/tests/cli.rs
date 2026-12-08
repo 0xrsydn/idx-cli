@@ -681,6 +681,63 @@ fn msn_financials_offline_ignores_statements_cached_before_scale_normalization()
 }
 
 #[test]
+fn a_quote_cached_before_idx_versions_were_recorded_misses_quietly_unless_verbose() {
+    let root = test_env_dir("quote-cached-without-idx-version");
+    let bucket = root.join("cache").join("idx").join("yahoo-quote");
+    fs::create_dir_all(&bucket).expect("create quote bucket");
+    let entry = bucket.join("BBCA.JK.json");
+    let cached_by_an_older_idx = serde_json::json!({
+        "fetched_at": chrono::Utc::now().to_rfc3339(),
+        "ttl_secs": 3600,
+        "schema_version": 1,
+        "data": {"symbol": "BBCA.JK", "price": 1}
+    })
+    .to_string();
+    fs::write(&entry, &cached_by_an_older_idx).expect("write pre-0.6.0 entry");
+    let quote = |args: &[&str]| {
+        bin_with_root(&root)
+            .env("IDX_PROVIDER", "yahoo")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(args)
+            .output()
+            .expect("run quote")
+    };
+
+    run_error_json_for(
+        bin_with_root(&root)
+            .env("IDX_PROVIDER", "yahoo")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "--offline", "stocks", "quote", "BBCA"]),
+        "CACHEMISS",
+        "offline, the old entry is a miss and stderr holds only the error",
+    );
+    let verbose = quote(&["-v", "--offline", "stocks", "quote", "BBCA"]);
+    let said = String::from_utf8_lossy(&verbose.stderr);
+    assert!(
+        said.contains("was cached by an older version of idx (schema 1), treating as miss"),
+        "{said}"
+    );
+    assert!(!said.contains("idx \"\""), "{said}");
+    assert_eq!(
+        fs::read_to_string(&entry).expect("read entry"),
+        cached_by_an_older_idx,
+        "--offline never rewrites the cache"
+    );
+
+    let online = quote(&["stocks", "quote", "BBCA"]);
+    assert!(online.status.success(), "{online:?}");
+    let said = String::from_utf8_lossy(&online.stderr);
+    assert!(!said.contains("cached by"), "{said}");
+    let rewritten: Value =
+        serde_json::from_str(&fs::read_to_string(&entry).expect("read entry")).expect("json");
+    assert_eq!(
+        rewritten["idx_version"],
+        env!("CARGO_PKG_VERSION"),
+        "the next fetch overwrites the old entry"
+    );
+}
+
+#[test]
 fn msn_financials_with_statement_filter_json_keeps_context_and_nulls_filtered_sections() {
     let full = run_success_json(
         test_bin("msn-financials-json")
@@ -4324,6 +4381,46 @@ fn bandar_errors_follow_the_output_contract() {
         cmd.args(["-o", "json", "stocks", "bandar"]).args(&args);
         run_error_json(&mut cmd, code);
     }
+}
+
+#[test]
+fn an_ipot_outage_costs_one_request_not_one_per_symbol_or_session() {
+    let root = test_env_dir("ipot-outage");
+    let log = root.join("broker-requests.log");
+    let requests = || {
+        let count = fs::read_to_string(&log).unwrap_or_default().lines().count();
+        let _ = fs::remove_file(&log);
+        count
+    };
+    let down = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_ERROR", "1")
+            .env("IDX_MOCK_BROKER_LOG", &log)
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json", "stocks"])
+            .args(args);
+        cmd
+    };
+
+    run_error_json(
+        &mut down(&["bandar", "BBCA,BBRI,TLKM,ASII,BMRI,GOTO"]),
+        "PROVIDERUNAVAILABLE",
+    );
+    assert_eq!(
+        requests(),
+        1,
+        "issue #1: six tickers over the latest-session search ask a down IPOT once"
+    );
+
+    run_error_json(
+        &mut down(&["flow", "BBCA", "--days", "20"]),
+        "PROVIDERUNAVAILABLE",
+    );
+    assert_eq!(
+        requests(),
+        1,
+        "a flow stops at the first unanswered session"
+    );
 }
 
 #[test]

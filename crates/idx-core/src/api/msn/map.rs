@@ -18,7 +18,7 @@ use chrono::DateTime;
 use std::collections::HashMap;
 
 pub(super) fn parse_quote(symbol: &str, quotes: &[MsnQuote]) -> Result<Quote, IdxError> {
-    let quote = quotes.first().ok_or(IdxError::ProviderUnavailable)?;
+    let quote = quotes.first().ok_or(IdxError::ProviderUnavailable(None))?;
     let Some(raw_price) = quote.price else {
         if quote.symbol.is_some() {
             return Err(IdxError::NoMarketData(format!(
@@ -127,7 +127,7 @@ pub(super) fn parse_fundamentals(
     ratios: &[KeyRatios],
     quote: Option<&MsnQuote>,
 ) -> Result<Fundamentals, IdxError> {
-    let ratios = ratios.first().ok_or(IdxError::ProviderUnavailable)?;
+    let ratios = ratios.first().ok_or(IdxError::ProviderUnavailable(None))?;
     let metrics = &ratios.company_metrics;
     if metrics.is_empty() || !metrics.iter().any(metric_has_supported_values) {
         return Err(IdxError::Unsupported(
@@ -805,8 +805,11 @@ pub(super) fn parse_history(
     symbol: &str,
     charts: &[RawChartResponse],
 ) -> Result<Vec<Ohlc>, IdxError> {
-    let chart = charts.first().ok_or(IdxError::ProviderUnavailable)?;
-    let series = chart.series.as_ref().ok_or(IdxError::ProviderUnavailable)?;
+    let chart = charts.first().ok_or(IdxError::ProviderUnavailable(None))?;
+    let series = chart
+        .series
+        .as_ref()
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let mut out = Vec::new();
 
     for (idx, raw_ts) in series.time_stamps.iter().enumerate() {
@@ -837,7 +840,7 @@ pub(super) fn parse_history(
     }
 
     if out.is_empty() {
-        return Err(IdxError::ProviderUnavailable);
+        return Err(IdxError::ProviderUnavailable(None));
     }
 
     if let Some(raw_symbol) = chart.symbol.as_deref()

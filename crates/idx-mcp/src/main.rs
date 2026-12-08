@@ -99,6 +99,27 @@ impl Args {
         .find_map(|(given, flag)| given.then_some(flag))
     }
 
+    fn listen_address(&self) -> SocketAddr {
+        self.listen
+            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 8787)))
+    }
+
+    fn network_exposure_warning(&self) -> Option<String> {
+        let listen = self.listen_address();
+        if self.public || listen.ip().is_loopback() {
+            return None;
+        }
+        let sync = match self.allow_sync {
+            true => " and ownership_sync",
+            false => "",
+        };
+        Some(format!(
+            "idx-mcp: warning: listening on {listen}, which other machines can reach, without \
+             --public: anyone who can connect gets the Stockbit session tools (stockbit_login, \
+             get_orderbook, ...){sync}. Listen on 127.0.0.1, or add --public for a shared server."
+        ))
+    }
+
     fn exposure(&self) -> Exposure {
         match self.public {
             true => Exposure::Public,
@@ -154,6 +175,9 @@ async fn main() -> ExitCode {
 }
 
 async fn serve_http(args: Args, config: CoreConfig) -> ExitCode {
+    if let Some(warning) = args.network_exposure_warning() {
+        eprintln!("{warning}");
+    }
     let ttl = Duration::from_secs(HOT_CACHE_SECS.min(config.quote_ttl));
     let hot = Arc::new(hot::Hot::new(ttl));
     let max_concurrent = args
@@ -165,15 +189,14 @@ async fn serve_http(args: Args, config: CoreConfig) -> ExitCode {
         max_concurrent,
         Some(Arc::clone(&hot)),
     );
+    let listen = args.listen_address();
     let allowed_hosts = match (args.allowed_hosts.is_empty(), args.public) {
         (false, _) => AllowedHosts::Only(args.allowed_hosts),
         (true, true) => AllowedHosts::Any,
         (true, false) => AllowedHosts::Loopback,
     };
     let options = HttpOptions {
-        listen: args
-            .listen
-            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 8787))),
+        listen,
         metrics_listen: args.metrics_listen,
         rate_limit_per_min: args.rate_limit_per_min,
         trust_cf_ip: args.trust_cf_ip,
@@ -239,5 +262,40 @@ async fn terminated() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warning(flags: &[&str]) -> Option<String> {
+        Args::try_parse_from(["idx-mcp", "--transport", "http"].iter().chain(flags))
+            .expect("valid flags")
+            .network_exposure_warning()
+    }
+
+    #[test]
+    fn a_reachable_listener_without_public_warns_about_the_session_tools() {
+        for listen in ["0.0.0.0:8787", "192.168.1.5:8787", "[::]:8787"] {
+            let said = warning(&["--listen", listen]).expect(listen);
+            assert!(said.contains("without --public"), "{said}");
+            assert!(said.contains("stockbit_login"), "{said}");
+            assert!(!said.contains("ownership_sync"), "{said}");
+        }
+        let said = warning(&["--listen", "0.0.0.0:8787", "--allow-sync"]).expect("warned");
+        assert!(said.contains("ownership_sync"), "{said}");
+    }
+
+    #[test]
+    fn loopback_or_public_listeners_do_not_warn() {
+        for flags in [
+            &[][..],
+            &["--listen", "127.0.0.1:9000"][..],
+            &["--listen", "[::1]:9000"][..],
+            &["--listen", "0.0.0.0:8787", "--public"][..],
+        ] {
+            assert_eq!(warning(flags), None, "{flags:?}");
+        }
     }
 }
