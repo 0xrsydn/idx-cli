@@ -205,6 +205,7 @@ impl Investor {
         let mut rows = db::query_changes(&*self.connect()?, &from, &to)?;
         if let Some(ticker) = ticker {
             let ticker = ticker.trim().to_uppercase();
+            let ticker = ticker.strip_suffix(".JK").unwrap_or(&ticker);
             rows.retain(|row| row.ticker_code == ticker);
         }
         Ok(rows)

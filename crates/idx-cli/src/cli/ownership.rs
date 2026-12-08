@@ -72,7 +72,7 @@ pub enum OwnershipCommand {
     /// Diff two KSEI releases.
     #[command(
         long_about = "Diff two KSEI releases: new, exited, increased, and decreased holders.\n\nBoth dates must be imported releases (`idx ownership releases` lists them), with --from before --to. A holder's accounts in a ticker are summed, so an investor with several accounts compares by its total stake.",
-        after_help = "Examples:\n  idx ownership releases\n  idx ownership changes --from 2026-08-31 --to 2026-09-30"
+        after_help = "Examples:\n  idx ownership releases\n  idx ownership changes --from 2026-08-31 --to 2026-09-30\n  idx ownership changes --from 2026-08-31 --to 2026-09-30 --ticker BBCA"
     )]
     Changes(ChangesArgs),
     #[command(
@@ -189,6 +189,9 @@ pub struct ChangesArgs {
     /// Later release date, YYYY-MM-DD.
     #[arg(long)]
     pub to: String,
+    /// Only this ticker's changes (e.g. BBCA or bbca.jk).
+    #[arg(long, value_name = "SYMBOL")]
+    pub ticker: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -702,15 +705,20 @@ fn handle_changes(
     args: &ChangesArgs,
     config: &IdxConfig,
 ) -> Result<(), IdxError> {
-    let changes = investor.changes(&args.from, &args.to, None)?;
+    let changes = investor.changes(&args.from, &args.to, args.ticker.as_deref())?;
 
     if config.output.is_json() {
         return json::print_json(&changes);
     }
 
     if changes.is_empty() {
+        let scope = args
+            .ticker
+            .as_deref()
+            .map(|ticker| format!(" for {}", terminal_safe(&ticker.trim().to_uppercase())))
+            .unwrap_or_default();
         println!(
-            "No changes found between {} and {}.",
+            "No changes found{scope} between {} and {}.",
             args.from.trim(),
             args.to.trim()
         );
