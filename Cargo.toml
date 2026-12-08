@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/idx-core", "crates/idx-cli", "crates/idx-mcp"]
+# The Tier 2 ephyra suite is its own workspace with its own Cargo.lock
+# (see docs/ARCHITECTURE.md), so it never reaches this lockfile or the gate.
+exclude = ["verify"]
 
 [workspace.package]
 version = "0.6.0"

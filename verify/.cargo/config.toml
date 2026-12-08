@@ -1,0 +1,9 @@
+# `ephyra test` / `ephyra check` add `-C instrument-coverage` to RUSTFLAGS,
+# so every instrumented process (rustc loading proc-macros, build scripts,
+# test binaries) dumps a profile at exit, by default as
+# `default_<hash>_<pid>.profraw` in its working directory: verify/ and
+# crates/idx-core/. Ephyra reads its own per-property profiles from
+# `.ephyra/profraw`, so send the rest under verify/target/ (ignored), one
+# file per module and process (`%m_%p`) so parallel builds never contend.
+[env]
+LLVM_PROFILE_FILE = { value = "target/profraw/%m_%p.profraw", relative = true }

@@ -1,0 +1,28 @@
+[package]
+name = "idx-verify"
+description = "Tier 2 ephyra property suite for idx-core (not published, not in the root workspace)"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Its own workspace and Cargo.lock: the root workspace excludes verify/, so
+# ephyra never reaches the root lockfile, `cargo test --workspace`, the
+# packaged crates or `nix flake check`. Run it with `nix develop .#verify`
+# (see docs/ARCHITECTURE.md).
+[workspace]
+
+[dependencies]
+idx-core = { path = "../crates/idx-core", features = ["ownership", "testing"] }
+# Must match the `ephyra` CLI pinned in dev/flake.nix (v0.0.1).
+ephyra = "=0.0.1"
+chrono = "0.4"
+# The version idx-core links, so its `Connection` is this one.
+rusqlite = { version = "0.32", features = ["bundled-full"] }
+serde_json = "1"
+
+[features]
+# In-process coverage and fault localization for `ephyra test`:
+# `ephyra test -- --features coverage`.
+coverage = ["ephyra/coverage"]

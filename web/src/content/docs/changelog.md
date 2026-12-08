@@ -15,7 +15,9 @@ Changes that are merged but not yet released live in
 [`changes/unreleased/`](https://github.com/0xrsydn/idx-cli/tree/main/changes/unreleased), one file per pull request, and are
 folded in here at release time.
 
-## [0.6.0] - 2026-12-06
+## [0.6.0] - 2026-12-08
+
+Hosted MCP over HTTP, cleaner market data, and resilient fallbacks during upstream outages. `idx-mcp --transport http` serves stateless Streamable HTTP with `/healthz`, `/metrics`, per-IP rate limiting, in-flight deduplication, and `--public` hosted mode. Stockbit sign-in supports cookie-only accounts (both in-browser and via DevTools paste), `high-dividend` screens rank by trailing yield, KSEI ownership resolution merges punctuation/apostrophe/space name variants (schema v4) and adds `ownership changes --ticker`, and local `stocks flow` / `get_foreign_flow` falls back automatically to IDX with a shared 60-second IPOT outage cooldown. Two-tier property-based verification (`proptest` in `nix flake check` plus an isolated `ephyra` suite in `nix develop .#verify`) now guards parsers, ownership migrations, analysis, and CLI formatting. Agents and scripts should read **Output Changes** carefully: `--region` is removed from screens, financial statement scales and `debt_to_equity` units are normalized, earnings year-ago quarter fields are renamed, and refused Stockbit sessions no longer serve stale cache as success.
 
 ### New Features
 
@@ -159,16 +161,19 @@ folded in here at release time.
 - The Stockbit page covers cookie-only accounts: copying the session from DevTools, the separate-window advice, and Stockbit's coming official OAuth sign-in.
 - `get_shareholder_movements` lists every `action` and says `price` is as disclosed: option exercises and employee-plan transfers can read the exercise or par price (GOTO's 2). The Stockbit page says a logged-in `--provider stockbit` quote has no `as_of`.
 - The website has a [changelog page](https://idx.rasyidanaf.com/changelog/), generated from `CHANGELOG.md`. (#113)
+- `docs/ARCHITECTURE.md` documents the two-tier property-testing setup (`proptest` + `verify/` `ephyra` crate) and the modular `flake-parts` + `dev/flake.nix` partition layout. (#126)
 
 ### Testing
 
 - Property tests (`proptest`) now cover investor-name normalization idempotence/equivalence, Indonesian number and percentage round-trips, KSEI ownership change conservation and v1→v4 migration equivalence, fundamental/technical/bandar analysis invariants, IPOT HTML and IDX JSON fixture mutation, and CLI formatting (`table`, `text`, JSONL). (#125)
+- Added an isolated Tier 2 property-based verification crate (`verify/`) using `ephyra` (`nix develop .#verify`), with 23 property tests and 14 metric-instrumented generators across investor names, ownership DB migrations, analysis, and upstream parsers. (#126)
 
 ### Notes
 
 - Lints now forbid building an HTTP agent outside `idx-core`'s `http` module and `unwrap()` outside tests. (#108)
 - idx-mcp stays a stdio server unless started with `--transport http`; stdio tool definitions and instructions are unchanged, and the HTTP-only flags are refused without it. (#114)
 - **Breaking** for `idx-core` library users: `IdxError::ProviderUnavailable` carries an optional detail, `ProviderUnavailable(Option<String>)`, and `IdxError::is_upstream_wide()` names the errors that stop a multi-ticker screen. (#116)
+- Modularized the Nix flake with `flake-parts` (`nix/{packages,checks,devshells}.nix`) and a `partitions.dev` flake (`dev/flake.nix`), keeping dev-only inputs (`ephyra`) out of the root `flake.lock` for downstream consumers. (#126)
 
 **Full Changelog**: https://github.com/0xrsydn/idx-cli/compare/v0.5.2...v0.6.0
 
