@@ -142,6 +142,11 @@ to idx.co.id, cached for every stock, and needs
 [curl-impersonate](/start/install/) and a network IDX's Cloudflare lets
 through; even then it can answer 403.
 
+When IPOT is down and you gave no `--source`, `flow` warns and answers from
+IDX's trading summary instead, and the output says `source: idx`.
+`--source ipot` never falls back. `broker` and `bandar` have no other source,
+so they fail with `PROVIDERUNAVAILABLE` until IPOT is back.
+
 ## Bandarmology
 
 ```bash

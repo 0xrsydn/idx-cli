@@ -352,7 +352,7 @@ impl HistoryProvider for MockStockbitProvider {
 
 /// Broker summaries from `tests/fixtures/ipot_brokersummary_<code>_<from>
 /// [_<to>][_<investor>_<board>].html`; a query without a fixture reads as an
-/// unknown code. `IDX_MOCK_BROKER_LOG` names a file each request appends to.
+/// unknown code. `IDX_MOCK_BROKER_LOG` logs requests; `IDX_MOCK_IPOT_ERROR` fails them.
 pub struct MockBrokerProvider;
 
 impl BrokerSummaryProvider for MockBrokerProvider {
@@ -369,6 +369,12 @@ impl BrokerSummaryProvider for MockBrokerProvider {
                 .open(log)
                 .and_then(|mut file| writeln!(file, "{code} {} {}", query.from, query.to))
                 .map_err(|e| IdxError::Io(format!("IDX_MOCK_BROKER_LOG: {e}")))?;
+        }
+        if std::env::var("IDX_MOCK_IPOT_ERROR").is_ok() {
+            return Err(IdxError::ProviderUnavailable(Some(
+                "IPOT answered HTTP 502 on 3 tries; its server is down, try again later"
+                    .to_string(),
+            )));
         }
         if std::env::var("IDX_MOCK_ERROR").is_ok() {
             return Err(IdxError::ProviderUnavailable(None));

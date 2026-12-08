@@ -235,12 +235,7 @@ fn check_echoed_dates(
 }
 
 fn check_range(query: &BrokerQuery, today: NaiveDate) -> Result<(), IdxError> {
-    if query.from > query.to {
-        return Err(IdxError::InvalidInput(format!(
-            "from date {} is after to date {}",
-            query.from, query.to
-        )));
-    }
+    IdxError::check_date_order(query.from, query.to)?;
     if query.to > today {
         return Err(IdxError::InvalidInput(format!(
             "{} is in the future (today is {today} in WIB)",

@@ -1114,6 +1114,41 @@ fn analyze_bandar_and_foreign_flow_ask_a_down_ipot_once() {
 }
 
 #[test]
+fn foreign_flow_without_a_source_falls_back_to_idx_while_ipot_is_down() {
+    let range = json!({"symbol": "BBCA", "from": "2026-10-12", "to": "2026-10-16"});
+    let mut local = Client::start_with_env(&[], false, &[("IDX_MOCK_IPOT_ERROR", "1")]);
+    let flow = local.ok("get_foreign_flow", range.clone());
+    assert_fetched(&flow);
+    assert_eq!(flow["source"], "idx", "{flow}");
+    assert_eq!(flow["data"]["source"], "idx", "{flow}");
+    assert_eq!(flow["data"]["days"][4]["close"], 5175);
+    let warnings = flow["warnings"]
+        .as_array()
+        .expect("a fallback is never silent");
+    assert!(
+        warnings.iter().any(|w| w
+            .as_str()
+            .is_some_and(|w| w.contains("IPOT") && w.contains("IDX"))),
+        "{flow}"
+    );
+
+    let mut explicit = range.clone();
+    explicit["source"] = json!("ipot");
+    let (is_error, body) = local.call("get_foreign_flow", explicit);
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "PROVIDERUNAVAILABLE", "{body}");
+
+    let mut public = Client::start_with_env(&["--public"], false, &[("IDX_MOCK_IPOT_ERROR", "1")]);
+    let (is_error, body) = public.call("get_foreign_flow", range);
+    assert!(is_error, "{body}");
+    assert_eq!(
+        body["code"], "PROVIDERUNAVAILABLE",
+        "a public server never reaches for idx: {body}"
+    );
+    assert!(body.get("warnings").is_none(), "{body}");
+}
+
+#[test]
 fn corporate_actions_need_a_session_and_keep_kinds_apart() {
     let mut client = Client::start(&[], false);
     let (is_error, body) = client.call("get_corporate_actions", json!({"symbol": "BBCA"}));
@@ -1286,7 +1321,7 @@ fn errors_carry_cli_codes() {
 
 #[test]
 fn input_errors_name_tool_arguments_not_cli_flags() {
-    let mut client = Client::start(&[], false);
+    let mut client = Client::start(&[], true);
     let inverted = "from date 2026-10-16 is after to date 2026-10-12";
     for (tool, arguments, expected) in [
         (
@@ -1302,6 +1337,21 @@ fn input_errors_name_tool_arguments_not_cli_flags() {
         (
             "get_foreign_flow",
             json!({"symbol": "BBCA", "from": "2026-10-16", "to": "2026-10-12"}),
+            inverted,
+        ),
+        (
+            "get_corporate_calendar",
+            json!({"from": "2026-10-16", "to": "2026-10-12"}),
+            inverted,
+        ),
+        (
+            "get_shareholder_movements",
+            json!({"symbol": "BBCA", "from": "2026-10-16", "to": "2026-10-12"}),
+            inverted,
+        ),
+        (
+            "get_ownership_changes",
+            json!({"from": "2026-10-16", "to": "2026-10-12"}),
             inverted,
         ),
         (

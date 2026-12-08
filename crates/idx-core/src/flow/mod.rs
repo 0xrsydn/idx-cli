@@ -11,6 +11,7 @@ use crate::api::{today_wib, trading_summary_provider};
 use crate::broker::types::{BrokerBoard, BrokerInvestor, BrokerQuery, BrokerSummary};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
+use crate::runtime;
 use types::{FlowRange, FlowSource, ForeignFlow, ForeignFlowDay, StockDay};
 
 /// Most sessions `FlowRange::Latest` reads.
@@ -140,6 +141,27 @@ impl Flow<'_> {
         })
     }
 
+    pub fn foreign_ipot_or_idx(
+        &self,
+        symbol: &str,
+        range: FlowRange,
+        policy: CachePolicy,
+    ) -> Result<Fetched<ForeignFlow>, IdxError> {
+        match self.foreign(symbol, range, FlowSource::Ipot, policy) {
+            Err(ipot_err) if falls_back_to_idx(&ipot_err, policy) => {
+                runtime::warn(format!(
+                    "foreign flow from IPOT failed ({ipot_err}); falling back to IDX trading summary"
+                ));
+                self.foreign(symbol, range, FlowSource::Idx, policy)
+                    .map_err(|idx_err| {
+                        runtime::warn(format!("IDX trading summary failed too: {idx_err}"));
+                        ipot_err
+                    })
+            }
+            answer => answer,
+        }
+    }
+
     /// One session from IPOT: the all-investor summary for the value traded,
     /// the foreign one for foreign buying, selling and net. Both go through
     /// the broker summary cache.
@@ -240,12 +262,12 @@ impl Flow<'_> {
     }
 }
 
+fn falls_back_to_idx(ipot_err: &IdxError, policy: CachePolicy) -> bool {
+    policy != CachePolicy::Offline && ipot_err.is_upstream_wide()
+}
+
 fn check_range(from: NaiveDate, to: NaiveDate, today: NaiveDate) -> Result<(), IdxError> {
-    if from > to {
-        return Err(IdxError::InvalidInput(format!(
-            "from date {from} is after to date {to}"
-        )));
-    }
+    IdxError::check_date_order(from, to)?;
     if to > today {
         return Err(IdxError::InvalidInput(format!(
             "{to} is in the future (today is {today} in WIB)"
@@ -505,11 +527,52 @@ mod tests {
     }
 
     #[test]
+    fn test_only_an_online_ipot_outage_falls_back_to_idx() {
+        for outage in [
+            IdxError::ProviderUnavailable(None),
+            IdxError::RateLimited,
+            IdxError::UpstreamBlocked(String::new()),
+            IdxError::CloudflareChallenge(String::new()),
+        ] {
+            assert!(
+                falls_back_to_idx(&outage, CachePolicy::Default),
+                "{outage:?}"
+            );
+            assert!(
+                falls_back_to_idx(&outage, CachePolicy::Refresh),
+                "{outage:?}"
+            );
+            assert!(
+                !falls_back_to_idx(&outage, CachePolicy::Offline),
+                "offline never reaches for another source: {outage:?}"
+            );
+        }
+        for one_request in [
+            IdxError::SymbolNotFound("BBCA".to_string()),
+            IdxError::InvalidInput(String::new()),
+            IdxError::CacheMiss(String::new()),
+            IdxError::NoMarketData(String::new()),
+            IdxError::Http(String::new()),
+            IdxError::ParseError(String::new()),
+        ] {
+            assert!(
+                !falls_back_to_idx(&one_request, CachePolicy::Default),
+                "{one_request:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_check_range_bounds() {
         let day = |d| NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
         let today = day(18);
         assert!(check_range(day(1), day(16), today).is_ok());
-        assert!(check_range(day(16), day(12), today).is_err());
+        assert_eq!(
+            check_range(day(16), day(12), today)
+                .unwrap_err()
+                .to_string(),
+            "invalid input: from date 2026-10-16 is after to date 2026-10-12"
+        );
         assert!(check_range(day(16), day(19), today).is_err());
         let long_ago = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
         assert!(check_range(long_ago, day(16), today).is_err());
