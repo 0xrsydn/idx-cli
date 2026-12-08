@@ -1605,6 +1605,23 @@ fn ownership_tools_read_the_local_database() {
     let rows = one["changes"].as_array().unwrap();
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|row| row["ticker_code"] == ticker.as_str()));
+
+    let unchanged = client.ok(
+        "get_ownership_changes",
+        json!({"from": "2026-01-30", "to": "2026-02-27", "ticker": "BBCA"}),
+    );
+    assert_eq!(unchanged["total"], 0, "{unchanged}");
+    assert_eq!(unchanged["changes"], json!([]), "{unchanged}");
+
+    let (is_error, body) = client.call(
+        "get_ownership_changes",
+        json!({"from": "2026-01-30", "to": "2026-02-27", "ticker": "ZZZZ"}),
+    );
+    assert!(
+        is_error,
+        "an unknown ticker is not an empty change list: {body}"
+    );
+    assert_eq!(body["code"], "SYMBOLNOTFOUND", "{body}");
 }
 
 const STOCKBIT_TOOLS: [&str; 7] = [
