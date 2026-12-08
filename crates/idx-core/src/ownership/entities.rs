@@ -101,31 +101,62 @@ pub fn parse_ksei_date(s: &str) -> Result<NaiveDate, IdxError> {
 }
 
 /// Normalize an investor name for entity matching.
-/// Strips: "PT.", "PT ", "TBK", "Tbk", "(PERSERO)", "LIMITED", "PTE", "LTD"
-/// Collapses whitespace, trims, uppercases.
 pub fn normalize_name(raw: &str) -> String {
-    let upper = collapse_whitespace(raw).to_uppercase();
-    if upper.is_empty() {
-        return upper;
+    let chars: Vec<char> = raw.chars().collect();
+    let mut spaced = String::with_capacity(raw.len() + 8);
+    for (i, &ch) in chars.iter().enumerate() {
+        match ch {
+            '.' if is_web_address_dot(&chars, i) => spaced.push('.'),
+            ',' | '.' => spaced.push(' '),
+            '(' => spaced.push_str(" ("),
+            ')' => spaced.push_str(") "),
+            other => spaced.extend(other.to_uppercase()),
+        }
     }
+    let tidy = collapse_whitespace(&spaced)
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .replace("()", "");
 
-    let tokens: Vec<&str> = upper.split_whitespace().collect();
+    let tokens: Vec<&str> = tidy.split_whitespace().collect();
     let mut kept = tokens.as_slice();
     while let [first, rest @ ..] = kept
-        && matches!(*first, "PT" | "PT.")
+        && *first == "PT"
     {
         kept = rest;
     }
     while let [rest @ .., last] = kept
         && matches!(
             *last,
-            "TBK" | "Tbk" | "(PERSERO)" | "LIMITED" | "PTE" | "LTD"
+            "PT" | "TBK" | "PERSERO" | "(PERSERO)" | "LIMITED" | "PTE" | "LTD"
         )
     {
         kept = rest;
     }
 
-    collapse_whitespace(&kept.join(" "))
+    kept.join(" ")
+}
+
+fn is_web_address_dot(chars: &[char], i: usize) -> bool {
+    let joined_to_name = i > 0 && chars[i - 1].is_alphanumeric();
+    let suffix_len = chars[i + 1..]
+        .iter()
+        .take_while(|c| c.is_alphanumeric())
+        .count();
+    let suffix: String = chars[i + 1..i + 1 + suffix_len]
+        .iter()
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    joined_to_name && matches!(suffix.as_str(), "COM" | "NET" | "ORG")
+}
+
+pub fn canonical_entity_name(raw: &str) -> String {
+    let normalized = normalize_name(raw);
+    if normalized.is_empty() {
+        collapse_whitespace(raw).to_uppercase()
+    } else {
+        normalized
+    }
 }
 
 /// Convert a KseiRawRow into a normalized KseiHoldingDraft.
@@ -166,7 +197,7 @@ pub fn resolve_entity(
     }
 
     let exact_normalized = collapse_whitespace(raw_trimmed).to_uppercase();
-    let rule_normalized = normalize_name(raw_trimmed);
+    let rule_normalized = canonical_entity_name(raw_trimmed);
 
     if let Some(entity_id) = find_entity_by_alias(conn, raw_trimmed, source_db)? {
         return Ok(entity_id);
@@ -188,14 +219,7 @@ pub fn resolve_entity(
     conn.execute(
         "INSERT INTO entities (canonical_name, entity_type, country, created_at, updated_at)
          VALUES (?1, NULL, NULL, ?2, ?2)",
-        params![
-            if rule_normalized.is_empty() {
-                &exact_normalized
-            } else {
-                &rule_normalized
-            },
-            now
-        ],
+        params![rule_normalized, now],
     )
     .map_err(|e| IdxError::DatabaseError(format!("insert entity failed: {e}")))?;
 
@@ -375,6 +399,110 @@ mod tests {
             normalize_name("BPJS KETENAGAKERJAAN"),
             "BPJS KETENAGAKERJAAN"
         );
+    }
+
+    #[test]
+    fn normalize_name_ignores_punctuation_variants_seen_in_ksei() {
+        let same = [
+            (
+                "DRS. LO KHENG HONG",
+                "DRS LO KHENG HONG",
+                "DRS LO KHENG HONG",
+            ),
+            ("DRS.JOHNNY", "DRS JOHNNY", "DRS JOHNNY"),
+            ("INTRACO PENTA .", "INTRACO PENTA", "INTRACO PENTA"),
+            (
+                "AGUNG ALAM ANUGRAH, PT",
+                "AGUNG ALAM ANUGRAH PT",
+                "AGUNG ALAM ANUGRAH",
+            ),
+            (
+                "STAR PACIFIC TBK,PT.",
+                "PT STAR PACIFIC Tbk",
+                "STAR PACIFIC",
+            ),
+            (
+                "BANK MESTIKA DHARMA,",
+                "BANK MESTIKA DHARMA TBK, PT",
+                "BANK MESTIKA DHARMA",
+            ),
+            (
+                "MAYBANK SECURITIES PTE. LTD.",
+                "MAYBANK SECURITIES PTE.LTD",
+                "MAYBANK SECURITIES",
+            ),
+            (
+                "FAJAR UNTUNG SDN,BHD",
+                "FAJAR UNTUNG SDN BHD",
+                "FAJAR UNTUNG SDN BHD",
+            ),
+            (
+                "ZICO TRUST (S) LTD.",
+                "ZICO TRUST ( S ) LTD",
+                "ZICO TRUST (S)",
+            ),
+            ("PT.Grafiti Pers", "GRAFITI PERS, PT", "GRAFITI PERS"),
+            (
+                "NY. T.P. RACHMAT L.R. IMANTO",
+                "NY T P RACHMAT L R IMANTO",
+                "NY T P RACHMAT L R IMANTO",
+            ),
+            (
+                "BUMI RESOURCES (PERSERO)",
+                "BUMI RESOURCES PERSERO",
+                "BUMI RESOURCES",
+            ),
+            (
+                "PT. BUKALAPAK.COM TBK",
+                "BUKALAPAK.COM TBK PT",
+                "BUKALAPAK.COM",
+            ),
+        ];
+        for (a, b, expected) in same {
+            assert_eq!(normalize_name(a), expected, "{a}");
+            assert_eq!(normalize_name(b), expected, "{b}");
+        }
+    }
+
+    #[test]
+    fn normalize_name_keeps_web_addresses_and_meaningful_parentheses() {
+        assert_eq!(normalize_name("bukalapak.com"), "BUKALAPAK.COM");
+        assert_eq!(normalize_name("EXAMPLE.NET LTD."), "EXAMPLE.NET");
+        assert_eq!(normalize_name("A.COMPANY"), "A COMPANY");
+        assert_eq!(normalize_name("CO. COM"), "CO COM");
+        assert_eq!(normalize_name(".COM"), "COM");
+        assert_eq!(
+            normalize_name("DJS Ketenagakerjaan (JHT)"),
+            normalize_name("DJS KETENAGAKERJAAN(JHT)")
+        );
+        assert_eq!(normalize_name("ACME ()"), "ACME");
+        assert_eq!(normalize_name(" . , "), "");
+    }
+
+    #[test]
+    fn canonical_entity_name_falls_back_when_normalizing_leaves_nothing() {
+        assert_eq!(super::canonical_entity_name("pt  tbk"), "PT TBK");
+        assert_eq!(
+            super::canonical_entity_name("DRS. LO KHENG HONG"),
+            "DRS LO KHENG HONG"
+        );
+    }
+
+    #[test]
+    fn resolve_entity_reuses_an_entity_across_punctuation_variants() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::ownership::db::ensure_schema(&conn).unwrap();
+        let first = resolve_entity(&conn, "DRS LO KHENG HONG", OwnershipSource::Ksei).unwrap();
+        let second = resolve_entity(&conn, "DRS. LO KHENG HONG", OwnershipSource::Ksei).unwrap();
+        assert_eq!(first, second);
+        let aliases: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM entity_aliases WHERE entity_id = ?1",
+                [first],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(aliases, 2);
     }
 
     #[test]

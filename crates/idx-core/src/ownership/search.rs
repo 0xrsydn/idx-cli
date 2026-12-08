@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 
 use crate::error::IdxError;
+use crate::ownership::entities::canonical_entity_name;
 use crate::ownership::types::Entity;
 
 pub(crate) fn like_literal(text: &str) -> String {
@@ -10,9 +11,9 @@ pub(crate) fn like_literal(text: &str) -> String {
 }
 
 /// Investors whose canonical name or any recorded alias (the raw names KSEI
-/// prints, such as `PT ASTRA INTERNATIONAL TBK`) contains `query`, ignoring
-/// ASCII case. Ranked by an exact name, then an exact alias, then a name
-/// prefix, then shorter names.
+/// prints, such as `PT ASTRA INTERNATIONAL TBK`) contains `query` as typed or normalized, ignoring
+/// case and punctuation. Ranked by an exact name, then an exact alias, then a name
+/// prefix, then investors holding shares in the latest release, then shorter names.
 pub fn search_entities(
     conn: &Connection,
     query: &str,
@@ -27,35 +28,65 @@ pub fn search_entities(
     let escaped = like_literal(q);
     let contains = format!("%{escaped}%");
     let prefix = format!("{escaped}%");
+    let name = canonical_entity_name(q);
+    let escaped_name = like_literal(&name);
+    let name_contains = format!("%{escaped_name}%");
+    let name_prefix = format!("{escaped_name}%");
 
     let mut stmt = conn
         .prepare(
-            "SELECT e.id, e.canonical_name, e.entity_type, e.country,
+            "WITH latest_ksei AS (
+                SELECT sha256 FROM ownership_releases
+                ORDER BY as_of_date DESC, imported_at DESC, id DESC
+                LIMIT 1
+             ),
+             latest_bing AS (
+                SELECT ticker_id, MAX(report_date) AS report_date
+                FROM bing_holdings
+                GROUP BY ticker_id
+             ),
+             current_holders AS (
+                SELECT k.entity_id FROM ksei_holdings k
+                JOIN latest_ksei r ON r.sha256 = k.release_sha256
+                WHERE k.entity_id IS NOT NULL
+                UNION
+                SELECT b.entity_id FROM bing_holdings b
+                JOIN latest_bing lb
+                  ON lb.ticker_id = b.ticker_id AND lb.report_date = b.report_date
+                WHERE b.entity_id IS NOT NULL AND b.signal = 'holder'
+             )
+             SELECT e.id, e.canonical_name, e.entity_type, e.country,
                     MIN(CASE
-                        WHEN UPPER(e.canonical_name) = UPPER(?1) THEN 0
+                        WHEN UPPER(e.canonical_name) IN (UPPER(?1), UPPER(?5)) THEN 0
                         WHEN UPPER(a.raw_name) = UPPER(?1) THEN 1
-                        WHEN e.canonical_name LIKE ?3 ESCAPE '\\' THEN 2
+                        WHEN e.canonical_name LIKE ?3 ESCAPE '\\'
+                          OR e.canonical_name LIKE ?7 ESCAPE '\\' THEN 2
                         ELSE 3
-                    END) AS match_rank
+                    END) AS match_rank,
+                    e.id IN (SELECT entity_id FROM current_holders) AS holds_now
              FROM entities e
              LEFT JOIN entity_aliases a ON a.entity_id = e.id
              WHERE e.canonical_name LIKE ?2 ESCAPE '\\'
                 OR a.raw_name LIKE ?2 ESCAPE '\\'
+                OR e.canonical_name LIKE ?6 ESCAPE '\\'
              GROUP BY e.id
-             ORDER BY match_rank, LENGTH(e.canonical_name), e.canonical_name
+             ORDER BY match_rank, holds_now DESC, LENGTH(e.canonical_name), e.canonical_name
              LIMIT ?4",
         )
         .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
     let rows = stmt
-        .query_map(params![q, contains, prefix, limit], |row| {
-            Ok(Entity {
-                id: row.get(0)?,
-                canonical_name: row.get(1)?,
-                entity_type: row.get(2)?,
-                country: row.get(3)?,
-            })
-        })
+        .query_map(
+            params![q, contains, prefix, limit, name, name_contains, name_prefix],
+            |row| {
+                Ok(Entity {
+                    id: row.get(0)?,
+                    canonical_name: row.get(1)?,
+                    entity_type: row.get(2)?,
+                    country: row.get(3)?,
+                })
+            },
+        )
         .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
     rows.map(|row| row.map_err(|e| IdxError::DatabaseError(e.to_string())))
@@ -157,5 +188,120 @@ mod tests {
         assert_eq!(names(&conn, "alpha_fund"), ["ALPHA_FUND"]);
         assert_eq!(names(&conn, "100%"), ["BETA 100%"]);
         assert!(names(&conn, "  ").is_empty());
+    }
+
+    #[test]
+    fn ignores_punctuation_the_way_entity_names_are_stored() {
+        let conn = conn_with(&[
+            ("DRS LO KHENG HONG", &["DRS. LO KHENG HONG"]),
+            ("AGUNG ALAM ANUGRAH", &[]),
+            ("BUKALAPAK.COM", &[]),
+        ]);
+
+        assert_eq!(names(&conn, "Drs. Lo Kheng Hong"), ["DRS LO KHENG HONG"]);
+        assert_eq!(names(&conn, "DRS.LO KHENG"), ["DRS LO KHENG HONG"]);
+        assert_eq!(names(&conn, "lo kheng hong"), ["DRS LO KHENG HONG"]);
+        assert_eq!(
+            names(&conn, "AGUNG ALAM ANUGRAH, PT"),
+            ["AGUNG ALAM ANUGRAH"]
+        );
+        assert_eq!(names(&conn, "PT. Bukalapak.com Tbk"), ["BUKALAPAK.COM"]);
+    }
+
+    #[test]
+    fn among_equal_matches_prefers_an_investor_holding_shares_now() {
+        use chrono::NaiveDate;
+
+        use crate::ownership::db::{insert_bing_holdings, upsert_ticker, write_ksei_release};
+        use crate::ownership::types::{BingHolding, FlowSignal, KseiHolding, OwnershipRelease};
+
+        let conn = conn_with(&[
+            ("LO KHENG HONG", &[]),
+            ("DRS LO KHENG HONG", &[]),
+            ("THE KHENG HONG FUND", &[]),
+        ]);
+        let id = |name: &str| -> i64 {
+            conn.query_row(
+                "SELECT id FROM entities WHERE canonical_name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let (old, current, fund) = (
+            id("LO KHENG HONG"),
+            id("DRS LO KHENG HONG"),
+            id("THE KHENG HONG FUND"),
+        );
+        let dild = upsert_ticker(&conn, "DILD", None).unwrap();
+        let release = |sha256: &str, date: &str, imported_at: i64, entity_id: i64| {
+            let as_of_date = NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap();
+            let holding = KseiHolding {
+                id: 0,
+                ticker_id: dild,
+                entity_id: Some(entity_id),
+                raw_investor_name: format!("holder {entity_id}"),
+                investor_type: None,
+                locality: None,
+                nationality: None,
+                domicile: None,
+                holdings_scripless: 1,
+                holdings_scrip: 0,
+                total_shares: 1,
+                percentage_bps: 554,
+                report_date: as_of_date,
+                release_sha256: sha256.to_string(),
+            };
+            let release = OwnershipRelease {
+                id: 0,
+                source_url: None,
+                sha256: sha256.to_string(),
+                as_of_date,
+                row_count: 1,
+                imported_at,
+            };
+            write_ksei_release(&conn, &release, &[holding], false).unwrap();
+        };
+        release("sep", "2026-09-30", 1, old);
+        release("oct", "2026-10-31", 2, current);
+
+        assert_eq!(
+            names(&conn, "kheng hong"),
+            ["DRS LO KHENG HONG", "LO KHENG HONG", "THE KHENG HONG FUND"],
+            "the September-only holder ranks with investors that hold nothing now"
+        );
+        assert_eq!(
+            names(&conn, "lo kheng hong")[0],
+            "LO KHENG HONG",
+            "an exact name still ranks first"
+        );
+
+        let holder = |entity_id: i64, date: &str, signal: FlowSignal| BingHolding {
+            id: 0,
+            ticker_id: dild,
+            entity_id: Some(entity_id),
+            raw_investor_name: format!("bing {entity_id} {date}"),
+            investor_type: None,
+            shares_held: Some(1),
+            shares_changed: None,
+            pct_ownership_bps: None,
+            value_usd: None,
+            report_date: NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap(),
+            signal,
+            fetched_at: 0,
+        };
+        insert_bing_holdings(
+            &conn,
+            &[
+                holder(old, "2026-06-30", FlowSignal::Holder),
+                holder(fund, "2026-09-30", FlowSignal::Holder),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            names(&conn, "kheng hong"),
+            ["DRS LO KHENG HONG", "THE KHENG HONG FUND", "LO KHENG HONG"],
+            "a holder in the latest Bing report counts; one in an older report does not"
+        );
     }
 }
