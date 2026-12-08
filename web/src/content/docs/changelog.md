@@ -72,6 +72,8 @@ folded in here at release time.
 - `idx-mcp --transport http` lets tool calls in flight finish, for up to 30 seconds, when it gets SIGINT or SIGTERM, where it answered them with HTTP 500. (#115)
 - `stocks bandar` and `analyze_bandar` over several tickers fail fast when IPOT is down: the first ticker that gets `PROVIDERUNAVAILABLE`, `RATELIMITED`, `UPSTREAMBLOCKED` or `CLOUDFLARECHALLENGE` stops the screen, and the remaining tickers are listed as failures with that error without being requested, where six tickers could each wait out retries and run past 5 minutes. IPOT HTTP 5xx answers are tried twice instead of five times; spurious nginx 404s are still tried five times. (#116)
 - IPOT errors from `stocks flow` and `get_foreign_flow` no longer say `ipot broker summary: timeout: global`: they name `IPOT (indopremier.com)` and say `request timed out` or which HTTP status the server answered. (#116)
+- Ownership investors whose KSEI name varies only in punctuation or a trailing `PT`/`TBK`/`PERSERO`/`PTE`/`LTD` suffix (such as `DRS. LO KHENG HONG` vs `DRS LO KHENG HONG`, `AGUNG ALAM ANUGRAH, PT`, or `INTRACO PENTA .`) now resolve to one entity, and existing databases merge split entities on next open so `ownership changes` and `get_ownership_changes` no longer report false exits and re-entries. (#118)
+- `ownership search`, `ownership entity`, `search_investors` and `get_investor_holdings` ignore punctuation differences and prefer entities with holdings in the latest release when matches tie. (#118)
 
 ### Improvements
 
@@ -129,6 +131,7 @@ folded in here at release time.
 - With `idx-mcp --public`, `get_foreign_flow` with `source: "idx"` is an `UNSUPPORTED` error result; over HTTP with `--rate-limit-per-min`, a client over its limit gets HTTP `429` with `Retry-After` and a `{"error": true, "code": "RATELIMITED", "message"}` body instead of a JSON-RPC reply. (#114)
 - The `get_quotes` description says a quote read with a Stockbit login has `as_of: null`, since Stockbit's order book carries no trade time, and that only `halt` sets its `behind_session`. (#115)
 - An IPOT timeout or HTTP 5xx (`stocks broker`, `stocks bandar`, `stocks flow`, `get_broker_summary`, `analyze_bandar`, `get_foreign_flow`) is `PROVIDERUNAVAILABLE` where it was `HTTP`; the exit code stays `4`. The message adds the detail after `provider unavailable`, for example `provider unavailable: IPOT (indopremier.com) answered HTTP 502 on 2 tries; its server is down, try again later`, and `provider unavailable` without a detail is unchanged. (#116)
+- `ownership flow -o json` with no Bing institutional flow data prints an empty flow object (`{"period":null,"top_buyers":[],"top_sellers":[],"new_positions":[],"exited":[]}`) instead of bare `null`; canonical investor names drop trailing `PT`/`TBK` and replace periods with spaces (`IR T PERMADI RACHMAT`), except in web addresses such as `BUKALAPAK.COM`. (#118)
 
 ### Docs
 

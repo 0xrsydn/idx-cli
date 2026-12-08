@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use chrono::{NaiveDate, Utc};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -133,8 +133,8 @@ impl Investor {
         Ok(data)
     }
 
-    /// Holdings of the entity whose name best matches `name` (shortest
-    /// canonical name containing it).
+    /// Holdings of the entity whose name best matches `name`: the first
+    /// [`search::search_entities`] result.
     pub fn entity(&self, name: &str) -> Result<EntityHoldings, IdxError> {
         let name = name.trim();
         // An empty pattern would match every investor and return an arbitrary one.
@@ -144,17 +144,11 @@ impl Investor {
             ));
         }
         let conn = self.connect()?;
-        let pattern = format!("%{}%", crate::ownership::search::like_literal(name));
-        let entity_id = conn
-            .query_row(
-                "SELECT id FROM entities WHERE canonical_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE ORDER BY LENGTH(canonical_name) ASC LIMIT 1",
-                rusqlite::params![pattern],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(|e| IdxError::DatabaseError(e.to_string()))?
+        let entity = search::search_entities(&conn, name, 1)?
+            .into_iter()
+            .next()
             .ok_or_else(|| IdxError::SymbolNotFound(format!("investor {name}")))?;
-        db::query_entity_holdings(&conn, entity_id)
+        db::query_entity_holdings(&conn, entity.id)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Entity>, IdxError> {

@@ -54,13 +54,13 @@
 26 crates/idx-core/src/movements/mod.rs
 38 crates/idx-core/src/movements/types.rs
 39 crates/idx-core/src/ownership/db.rs
-14 crates/idx-core/src/ownership/entities.rs
+12 crates/idx-core/src/ownership/entities.rs
 4 crates/idx-core/src/ownership/graph.rs
 3 crates/idx-core/src/ownership/mod.rs
 17 crates/idx-core/src/ownership/parser.rs
 38 crates/idx-core/src/ownership/remote.rs
 7 crates/idx-core/src/ownership/search.rs
-50 crates/idx-core/src/ownership/snapshot.rs
+49 crates/idx-core/src/ownership/snapshot.rs
 177 crates/idx-core/src/ownership/types.rs
 32 crates/idx-core/src/ownership/xlsx.rs
 7 crates/idx-core/src/text.rs

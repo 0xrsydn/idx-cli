@@ -604,9 +604,13 @@ fn handle_flow(investor: &Investor, args: &FlowArgs, config: &IdxConfig) -> Resu
     let flow = investor.flow(&symbol)?;
     let Some(flow) = flow else {
         if config.output.is_json() {
-            return json::print_json(
-                &Option::<idx_core::ownership::types::InstitutionalFlow>::None,
-            );
+            return json::print_json(&serde_json::json!({
+                "period": null,
+                "top_buyers": [],
+                "top_sellers": [],
+                "new_positions": [],
+                "exited": [],
+            }));
         }
         println!(
             "No institutional flow data available for {}.",
