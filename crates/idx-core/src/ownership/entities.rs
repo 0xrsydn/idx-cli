@@ -107,6 +107,7 @@ pub fn normalize_name(raw: &str) -> String {
     for (i, &ch) in chars.iter().enumerate() {
         match ch {
             '.' if is_web_address_dot(&chars, i) => spaced.push('.'),
+            '\'' | '\u{2019}' => {}
             ',' | '.' => spaced.push(' '),
             '(' => spaced.push_str(" ("),
             ')' => spaced.push_str(") "),
@@ -462,6 +463,18 @@ mod tests {
             assert_eq!(normalize_name(a), expected, "{a}");
             assert_eq!(normalize_name(b), expected, "{b}");
         }
+    }
+
+    #[test]
+    fn normalize_name_drops_apostrophes_without_splitting_the_word() {
+        assert_eq!(normalize_name("MOHAMAD AS'AD"), "MOHAMAD ASAD");
+        assert_eq!(normalize_name("MOHAMAD AS\u{2019}AD"), "MOHAMAD ASAD");
+        assert_eq!(normalize_name("MOHAMAD ASAD"), "MOHAMAD ASAD");
+        assert_eq!(
+            normalize_name("XIAMEN YAN PALACE BIRD'S NEST INDUSTRY CO LTD"),
+            "XIAMEN YAN PALACE BIRDS NEST INDUSTRY CO"
+        );
+        assert_eq!(normalize_name("' ACME '"), "ACME");
     }
 
     #[test]
