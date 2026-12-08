@@ -243,7 +243,7 @@ impl Flow<'_> {
 fn check_range(from: NaiveDate, to: NaiveDate, today: NaiveDate) -> Result<(), IdxError> {
     if from > to {
         return Err(IdxError::InvalidInput(format!(
-            "--from {from} is after --to {to}"
+            "from date {from} is after to date {to}"
         )));
     }
     if to > today {

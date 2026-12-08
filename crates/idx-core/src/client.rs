@@ -119,6 +119,16 @@ impl Idx {
         crate::api::resolve_symbol(symbol, &self.config.exchange)
     }
 
+    pub(crate) fn resolve_company(&self, symbol: &str, what: &str) -> Result<String, IdxError> {
+        let resolved = self.resolve(symbol)?;
+        if crate::api::is_index_symbol(&resolved) {
+            return Err(IdxError::Unsupported(format!(
+                "{resolved}: indices do not have {what}"
+            )));
+        }
+        Ok(resolved)
+    }
+
     /// The resolved symbol and its bare IDX code, for sources that cover
     /// IDX (`.JK`) stocks only; `what` names the data in the error.
     pub(crate) fn idx_code(&self, symbol: &str, what: &str) -> Result<(String, String), IdxError> {
@@ -388,5 +398,93 @@ mod tests {
             "an entry from a clock slightly ahead is young, not old"
         );
         assert!(StaleFallback::AnyAge.admits(now - Duration::days(10_000), now));
+    }
+
+    fn offline_idx() -> super::Idx {
+        let config = crate::config::CoreConfig::default();
+        super::Idx {
+            provider: crate::api::default_provider(config.provider, false),
+            config,
+            cache: Cache::at(std::env::temp_dir().join(format!(
+                "idx-client-index-{}-{}",
+                std::process::id(),
+                fastrand::u64(..)
+            ))),
+        }
+    }
+
+    fn unsupported_message<T>(result: Result<super::Fetched<T>, IdxError>) -> String {
+        match result {
+            Err(IdxError::Unsupported(message)) => message,
+            Err(err) => panic!("expected UNSUPPORTED, got {err:?}"),
+            Ok(_) => panic!("expected UNSUPPORTED, got data"),
+        }
+    }
+
+    #[test]
+    fn an_index_is_unsupported_for_company_data_before_any_cache_or_fetch() {
+        let idx = offline_idx();
+        let analysis = idx.analysis();
+        let financial = idx.financial();
+        let offline = CachePolicy::Offline;
+        let fundamentals = "^JKSE: indices do not have fundamentals";
+        for symbol in ["IHSG", "^JKSE"] {
+            assert_eq!(
+                unsupported_message(analysis.fundamental(symbol, offline)),
+                fundamentals
+            );
+            assert_eq!(
+                unsupported_message(analysis.growth(symbol, offline)),
+                fundamentals
+            );
+            assert_eq!(
+                unsupported_message(analysis.valuation(symbol, offline)),
+                fundamentals
+            );
+            assert_eq!(
+                unsupported_message(analysis.risk(symbol, offline)),
+                fundamentals
+            );
+        }
+        assert!(matches!(
+            analysis.compare(&["IHSG"], offline),
+            Err(IdxError::Unsupported(_))
+        ));
+        assert_eq!(
+            unsupported_message(financial.profile("IHSG", offline)),
+            "^JKSE: indices do not have profiles"
+        );
+        assert_eq!(
+            unsupported_message(financial.statements(
+                "IHSG",
+                &crate::financial::StatementFilter::all(),
+                offline
+            )),
+            "^JKSE: indices do not have financial statements"
+        );
+        assert_eq!(
+            unsupported_message(financial.earnings(
+                "IHSG",
+                crate::financial::EarningsFilter::default(),
+                offline
+            )),
+            "^JKSE: indices do not have earnings"
+        );
+        assert_eq!(
+            unsupported_message(financial.sentiment("LQ45", offline)),
+            "^JKLQ45: indices do not have sentiment"
+        );
+        assert_eq!(
+            unsupported_message(financial.insights("^JKSE", offline)),
+            "^JKSE: indices do not have insights"
+        );
+
+        assert!(
+            matches!(
+                analysis.fundamental("BBCA", offline),
+                Err(IdxError::CacheMiss(_))
+            ),
+            "a stock still reaches the cache"
+        );
     }
 }

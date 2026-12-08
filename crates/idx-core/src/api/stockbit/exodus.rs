@@ -497,8 +497,8 @@ pub fn history_window(period: &Period, interval: &Interval) -> Option<&'static s
 
 pub fn unsupported_window(period: &Period, interval: &Interval) -> IdxError {
     IdxError::Unsupported(format!(
-        "Stockbit history covers 5d to 1y of daily candles, not {} at {}; use \
-         --history-provider yahoo",
+        "Stockbit history covers 5d to 1y of daily candles, not {} at {}; the yahoo \
+         history provider covers it (IDX_HISTORY_PROVIDER=yahoo)",
         period.as_str(),
         interval.as_str()
     ))

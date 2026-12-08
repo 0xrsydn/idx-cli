@@ -1,4 +1,4 @@
 exit: 5
 --- stdout
 --- stderr
-Error: unsupported: BBCA.JK: command requires --provider msn
+Error: unsupported: BBCA.JK: needs the msn provider (IDX_PROVIDER=msn)

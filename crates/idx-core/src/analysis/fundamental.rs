@@ -34,6 +34,7 @@ pub struct ValuationReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RiskReport {
     pub debt_to_equity: Option<f64>,
+    pub debt_to_equity_pct: Option<f64>,
     pub current_ratio: Option<f64>,
     pub roa: Option<f64>,
     pub roa_pct: Option<f64>,
@@ -163,7 +164,8 @@ pub fn analyze_risk(fundamentals: &Fundamentals) -> RiskReport {
     };
 
     RiskReport {
-        debt_to_equity: fundamentals.debt_to_equity,
+        debt_to_equity: fundamentals.debt_to_equity.map(pct_ratio),
+        debt_to_equity_pct: fundamentals.debt_to_equity.map(round2),
         current_ratio: fundamentals.current_ratio,
         roa: fundamentals.return_on_assets,
         roa_pct: ratio_pct(fundamentals.return_on_assets),
@@ -350,6 +352,10 @@ fn ratio_pct(value: Option<f64>) -> Option<f64> {
     value.map(|value| round2(value * 100.0))
 }
 
+fn pct_ratio(pct: f64) -> f64 {
+    (pct * 10_000.0).round() / 1_000_000.0
+}
+
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
@@ -409,6 +415,36 @@ mod tests {
             "high risk",
             "known heavy leverage decides even with the current ratio missing"
         );
+    }
+
+    #[test]
+    fn debt_to_equity_is_a_ratio_with_a_percent_twin_like_every_other_pair() {
+        let fundamentals = Fundamentals {
+            debt_to_equity: Some(64.6374),
+            return_on_assets: Some(0.0374),
+            ..Fundamentals::default()
+        };
+        let risk = analyze_risk(&fundamentals);
+        assert_eq!(risk.debt_to_equity, Some(0.646374));
+        assert_eq!(risk.debt_to_equity_pct, Some(64.64));
+        assert_eq!(risk.roa_pct, Some(3.74));
+        assert_eq!(risk.de_signal, "moderate");
+
+        let bank = Fundamentals {
+            debt_to_equity: Some(0.5967),
+            ..Fundamentals::default()
+        };
+        let risk = analyze_risk(&bank);
+        assert_eq!(risk.debt_to_equity, Some(0.005967));
+        assert_eq!(risk.debt_to_equity_pct, Some(0.6));
+        assert_eq!(
+            risk.de_signal, "conservative",
+            "0.60% debt to equity is 0.006x, not 0.6x"
+        );
+
+        let missing = analyze_risk(&Fundamentals::default());
+        assert_eq!(missing.debt_to_equity, None);
+        assert_eq!(missing.debt_to_equity_pct, None);
     }
 
     #[test]
@@ -482,6 +518,8 @@ mod tests {
 
         let risk = analyze_risk(&fundamentals);
         assert_eq!(risk.overall_signal, "low risk");
+        assert_eq!(risk.debt_to_equity, Some(0.4));
+        assert_eq!(risk.debt_to_equity_pct, Some(40.0));
 
         let fundamental = analyze_fundamental("BBCA.JK", &fundamentals);
         assert_eq!(fundamental.overall_signal, "healthy");

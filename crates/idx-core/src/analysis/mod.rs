@@ -42,7 +42,7 @@ fn check_scope(investor: BrokerInvestor, board: BrokerBoard) -> Result<(), IdxEr
         Ok(())
     } else {
         Err(IdxError::InvalidInput(format!(
-            "bandar for {} investors needs --board all: the broker summary gives one side's \
+            "bandar for {} investors needs board all: the broker summary gives one side's \
 selling only across all boards",
             investor.as_str()
         )))
@@ -187,7 +187,7 @@ impl Analysis<'_> {
     }
 
     pub fn risk(&self, symbol: &str, policy: CachePolicy) -> Result<Fetched<RiskReport>, IdxError> {
-        self.fundamental_report(symbol, "risk", policy, |_, f| analyze_risk(f))
+        self.fundamental_report(symbol, "risk-v2", policy, |_, f| analyze_risk(f))
     }
 
     pub fn fundamental(
@@ -195,7 +195,7 @@ impl Analysis<'_> {
         symbol: &str,
         policy: CachePolicy,
     ) -> Result<Fetched<FundamentalReport>, IdxError> {
-        self.fundamental_report(symbol, "fundamental", policy, analyze_fundamental)
+        self.fundamental_report(symbol, "fundamental-v2", policy, analyze_fundamental)
     }
 
     /// Fundamental reports for each symbol. Fails only if every symbol fails
@@ -238,7 +238,7 @@ impl Analysis<'_> {
         T: Serialize + DeserializeOwned,
     {
         let idx = self.idx;
-        let resolved = idx.resolve(symbol)?;
+        let resolved = idx.resolve_company(symbol, "fundamentals")?;
         let bucket = idx.bucket(bucket);
         cached_fetch(
             &idx.cache,

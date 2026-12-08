@@ -370,7 +370,9 @@ fn build_selected_provider(
 }
 
 fn msn_capability_error(subject: &str) -> IdxError {
-    IdxError::Unsupported(format!("{subject}: command requires --provider msn"))
+    IdxError::Unsupported(format!(
+        "{subject}: needs the msn provider (IDX_PROVIDER=msn)"
+    ))
 }
 
 pub fn broker_provider() -> Box<dyn BrokerSummaryProvider> {
@@ -581,7 +583,7 @@ mod tests {
         assert!(matches!(err, IdxError::Unsupported(_)));
         assert_eq!(
             err.to_string(),
-            "unsupported: BBCA.JK: command requires --provider msn"
+            "unsupported: BBCA.JK: needs the msn provider (IDX_PROVIDER=msn)"
         );
     }
 
@@ -597,7 +599,7 @@ mod tests {
         assert!(matches!(err, IdxError::Unsupported(_)));
         assert_eq!(
             err.to_string(),
-            "unsupported: screen: command requires --provider msn"
+            "unsupported: screen: needs the msn provider (IDX_PROVIDER=msn)"
         );
     }
 
