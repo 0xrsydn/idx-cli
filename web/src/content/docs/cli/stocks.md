@@ -187,6 +187,10 @@ idx stocks fundamental BBRI
 idx stocks compare BBCA BBRI BMRI
 ```
 
+`technical` reads closed daily sessions only: until today's IDX session closes
+at 16:15 WIB, today's unfinished bar is left out, so `as_of` is the last closed
+session and RSI, MACD and the volume ratio are not skewed by a half-traded day.
+
 ## Screening
 
 ```bash
@@ -203,7 +207,8 @@ idx stocks screen --filter high-dividend --limit 20
 
 A screen nothing matches prints `No stocks matched this screen.` (`[]` in
 JSON). Rows MSN has not updated since an earlier session rank after current
-ones. Screens cover IDX-listed stocks only.
+ones, and rows last traded over a week ago, usually suspended stocks, rank
+last. Screens cover IDX-listed stocks only.
 
 Screen results pipe straight into `compare`:
 

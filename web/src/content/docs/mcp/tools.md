@@ -28,7 +28,7 @@ Bandarmology for one or more IDX tickers from the broker summary: for the top 1,
 
 ## `analyze_stock`
 
-Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over traded sessions only: its `as_of` and `current_price` are the last trade, so a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest closed IDX session (16:15 WIB). Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
+Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over closed sessions the stock traded in: today's unfinished daily bar is left out until the session closes (16:15 WIB), so `as_of`, `current_price` and `volume.ratio20` are those of the last closed session, and a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest closed IDX session. Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -190,7 +190,7 @@ Bring the local ownership database up to the published KSEI snapshot. It reads a
 
 ## `screen_stocks`
 
-Run a stock screen over IDX-listed stocks. `top-performers`/`worst-performers` rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every IDX-listed stock by market cap or volume; `large-cap` leaves out, with a warning, stocks whose market cap MSN states in a currency other than rupiah (named in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures (compare_stocks has them). An empty `data` means no stock matched. Rows carry `as_of` and `behind_session` as in get_quotes; behind rows rank after current ones.
+Run a stock screen over IDX-listed stocks. `top-performers`/`worst-performers` rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every IDX-listed stock by market cap or volume; `large-cap` leaves out, with a warning, stocks whose market cap MSN states in a currency other than rupiah (named in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures (compare_stocks has them). An empty `data` means no stock matched. Rows carry `as_of` and `behind_session` as in get_quotes; behind rows rank after current ones, and rows whose `as_of` is over 7 days old rank last.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |

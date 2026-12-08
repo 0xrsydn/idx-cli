@@ -135,7 +135,7 @@ fn stale_quote_notes(quotes: &[Quote], now: chrono::DateTime<chrono::Utc>) -> Ve
                     )
                 });
             };
-            if now.signed_duration_since(as_of) > chrono::Duration::days(7) {
+            if q.last_traded_over_a_week_before(now) {
                 Some(format!(
                     "Note: {} last traded on {}; this price is not current.",
                     q.symbol,

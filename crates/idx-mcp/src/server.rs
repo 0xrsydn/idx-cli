@@ -488,7 +488,8 @@ bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-div
 high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only \
 this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures \
 (compare_stocks has them). An empty `data` means no stock matched. Rows carry \
-`as_of` and `behind_session` as in get_quotes; behind rows rank after current ones."
+`as_of` and `behind_session` as in get_quotes; behind rows rank after current ones, and rows \
+whose `as_of` is over 7 days old rank last."
     )]
     async fn screen_stocks(&self, params: Parameters<ScreenParams>) -> ToolResult {
         let ScreenParams { filter, limit } = params.0;
@@ -774,10 +775,11 @@ that fail are listed under `errors`; the call fails only if every section fails.
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Analyze one IDX ticker: technical signals (trend, RSI, MACD, \
 moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators \
-run over traded sessions only: its `as_of` and `current_price` are the last trade, so a \
-suspended stock reads as of the day it stopped trading, with `behind_session` true when that \
-day is before the latest closed IDX session (16:15 WIB). Analyses that fail are listed under \
-`errors`; the call fails only if every analysis fails."
+run over closed sessions the stock traded in: today's unfinished daily bar is left out until \
+the session closes (16:15 WIB), so `as_of`, `current_price` and `volume.ratio20` are those of \
+the last closed session, and a suspended stock reads as of the day it stopped trading, with \
+`behind_session` true when that day is before the latest closed IDX session. Analyses that fail \
+are listed under `errors`; the call fails only if every analysis fails."
     )]
     async fn analyze_stock(&self, params: Parameters<AnalyzeParams>) -> ToolResult {
         let AnalyzeParams { symbol, kinds } = params.0;
