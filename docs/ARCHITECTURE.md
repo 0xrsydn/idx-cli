@@ -52,6 +52,14 @@ code keeps are its tests.
   the name `top_concentration_v1` because it changes only readings past 100%.
 - An unknown code is HTTP 200 with `Invalid stock code!`. The server answers
   spurious nginx 404s for seconds at a time, and answered 502 on 2026-10-31.
+- On 2026-12-08 the homepage answered 200 in about 11 ms while the whole
+  `/module/` tree, `data-brokersummary.php` included, answered nginx `502 Bad
+  Gateway` after 2.5 to 3 s, even to Camoufox (Firefox) with the homepage's
+  cookies and `X-Requested-With: XMLHttpRequest`. There was no WAF challenge
+  or 403: the PHP backend behind nginx was down. A 5xx is therefore tried
+  twice and then read as `PROVIDERUNAVAILABLE`, as is a timeout, and a
+  bandar screen or flow stops at the first such error instead of asking for
+  every remaining ticker or session.
 - Data is end of day: IDX hides broker codes during trading.
 - IPOT's foreign net matched IDX's estimate within 0.3 B on BBCA 2026-10-12
   to 16.

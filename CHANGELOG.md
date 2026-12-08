@@ -61,6 +61,8 @@ folded in here at release time.
 - `ownership import` of an XLSX register no longer rejects a sole holder whose `PERCENTAGE` cell Excel stores as `100.00000000000001`; percentages are rounded to basis points before the 0–100% check.
 - After an upgrade, a cache entry written by another idx version, such as one from before 0.6.0 that records none, is a quiet miss: the `... was cached by idx "" (schema 1), treating as miss` line no longer prints at default verbosity, and with `-v` it says `an older version of idx` instead of `idx ""`. `--offline` still leaves such entries untouched, and the next online fetch replaces them. (#115)
 - `idx-mcp --transport http` lets tool calls in flight finish, for up to 30 seconds, when it gets SIGINT or SIGTERM, where it answered them with HTTP 500. (#115)
+- `stocks bandar` and `analyze_bandar` over several tickers fail fast when IPOT is down: the first ticker that gets `PROVIDERUNAVAILABLE`, `RATELIMITED`, `UPSTREAMBLOCKED` or `CLOUDFLARECHALLENGE` stops the screen, and the remaining tickers are listed as failures with that error without being requested, where six tickers could each wait out retries and run past 5 minutes. IPOT HTTP 5xx answers are tried twice instead of five times; spurious nginx 404s are still tried five times. (#116)
+- IPOT errors from `stocks flow` and `get_foreign_flow` no longer say `ipot broker summary: timeout: global`: they name `IPOT (indopremier.com)` and say `request timed out` or which HTTP status the server answered. (#116)
 
 ### Improvements
 
@@ -114,6 +116,7 @@ folded in here at release time.
 - idx-mcp `AUTHERROR` messages and `warnings` about the Stockbit session say `call stockbit_login` where the CLI says ``run `idx stockbit login` ``; the CLI's messages and error codes are unchanged.
 - With `idx-mcp --public`, `get_foreign_flow` with `source: "idx"` is an `UNSUPPORTED` error result; over HTTP with `--rate-limit-per-min`, a client over its limit gets HTTP `429` with `Retry-After` and a `{"error": true, "code": "RATELIMITED", "message"}` body instead of a JSON-RPC reply. (#114)
 - The `get_quotes` description says a quote read with a Stockbit login has `as_of: null`, since Stockbit's order book carries no trade time, and that only `halt` sets its `behind_session`. (#115)
+- An IPOT timeout or HTTP 5xx (`stocks broker`, `stocks bandar`, `stocks flow`, `get_broker_summary`, `analyze_bandar`, `get_foreign_flow`) is `PROVIDERUNAVAILABLE` where it was `HTTP`; the exit code stays `4`. The message adds the detail after `provider unavailable`, for example `provider unavailable: IPOT (indopremier.com) answered HTTP 502 on 2 tries; its server is down, try again later`, and `provider unavailable` without a detail is unchanged. (#116)
 
 ### Docs
 
@@ -125,6 +128,7 @@ folded in here at release time.
 
 - Lints now forbid building an HTTP agent outside `idx-core`'s `http` module and `unwrap()` outside tests. (#108)
 - idx-mcp stays a stdio server unless started with `--transport http`; stdio tool definitions and instructions are unchanged, and the HTTP-only flags are refused without it. (#114)
+- **Breaking** for `idx-core` library users: `IdxError::ProviderUnavailable` carries an optional detail, `ProviderUnavailable(Option<String>)`, and `IdxError::is_upstream_wide()` names the errors that stop a multi-ticker screen. (#116)
 
 **Full Changelog**: https://github.com/0xrsydn/idx-cli/compare/v0.5.2...v0.6.0
 

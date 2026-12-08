@@ -82,7 +82,7 @@ impl Analysis<'_> {
     }
 
     /// [`Self::bandar`] for each symbol, ranked by the headline imbalance.
-    /// Invalid input fails the whole screen; other errors fail one symbol.
+    /// Invalid input fails the screen; an upstream-wide error fails every symbol after it.
     pub fn bandar_screen<S: AsRef<str>>(
         &self,
         symbols: &[S],
@@ -94,21 +94,30 @@ impl Analysis<'_> {
         let mut seen = std::collections::HashSet::with_capacity(symbols.len());
         let mut reports = Vec::new();
         let mut failures = Vec::new();
+        let mut outage: Option<IdxError> = None;
         for symbol in symbols {
             let resolved = self.idx.resolve(symbol.as_ref())?;
             if !seen.insert(resolved.clone()) {
                 continue;
             }
+            if let Some(err) = &outage {
+                failures.push((resolved, err.clone()));
+                continue;
+            }
             match self.bandar(&resolved, query, policy) {
                 Ok(report) => reports.push(report),
                 Err(err @ IdxError::InvalidInput(_)) => return Err(err),
-                Err(err) => failures.push((resolved, err)),
+                Err(err) => {
+                    if err.is_upstream_wide() {
+                        outage = Some(err.clone());
+                    }
+                    failures.push((resolved, err));
+                }
             }
         }
         if reports.is_empty() {
-            return Err(failures
-                .pop()
-                .map(|(_, err)| err)
+            return Err(outage
+                .or_else(|| failures.pop().map(|(_, err)| err))
                 .unwrap_or_else(|| IdxError::InvalidInput("no symbols to screen".to_string())));
         }
         // Strongest accumulation first; readings without an imbalance last.

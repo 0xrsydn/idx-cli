@@ -301,10 +301,10 @@ mod tests {
         let failed = fetch_failing_with(
             &twenty_days_old,
             StaleFallback::LIVE_SESSION,
-            IdxError::ProviderUnavailable,
+            IdxError::ProviderUnavailable(None),
         );
         assert!(
-            matches!(failed, Err(IdxError::ProviderUnavailable)),
+            matches!(failed, Err(IdxError::ProviderUnavailable(_))),
             "a 20-day-old order book must not stand in for today's: {failed:?}"
         );
     }
@@ -316,7 +316,7 @@ mod tests {
             fetch_failing_with(
                 &minutes_old,
                 StaleFallback::LIVE_SESSION,
-                IdxError::ProviderUnavailable
+                IdxError::ProviderUnavailable(None)
             )
             .unwrap(),
             (5500, true)
