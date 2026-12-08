@@ -152,6 +152,14 @@ impl Cache {
         write_whole_or_not_at_all(&path, raw)
     }
 
+    pub fn remove(&self, data_type: &str, symbol: &str) -> Result<(), IdxError> {
+        match fs::remove_file(self.entry_path(data_type, symbol)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(IdxError::Io(e.to_string())),
+        }
+    }
+
     pub fn info(&self) -> Result<CacheInfo, IdxError> {
         let mut files = 0usize;
         let mut total_size = 0u64;

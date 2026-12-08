@@ -60,6 +60,15 @@ code keeps are its tests.
   twice and then read as `PROVIDERUNAVAILABLE`, as is a timeout, and a
   bandar screen or flow stops at the first such error instead of asking for
   every remaining ticker or session.
+- Each such call still cost 5.5 to 9 s (two 502s) or the full timeout, so
+  four IPOT-backed MCP calls in a row ran past a client's 120 s limit. The
+  timeout is 10 s (a healthy answer takes under 1 s), and an upstream-wide
+  IPOT error is recorded in the cache (`ipot-outage/state.json`, 60 s TTL).
+  While it is fresh, `Broker::summary` answers `PROVIDERUNAVAILABLE` with
+  the recorded detail without a request; the cache makes it hold for
+  idx-mcp's later tool calls and for the next CLI command alike.
+  `CachePolicy::Refresh` (`--no-cache`) asks anyway, and a summary deletes
+  the record.
 - Data is end of day: IDX hides broker codes during trading.
 - IPOT's foreign net matched IDX's estimate within 0.3 B on BBCA 2026-10-12
   to 16.

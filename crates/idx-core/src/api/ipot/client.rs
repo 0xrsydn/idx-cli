@@ -11,7 +11,7 @@ const SOURCE: &str = "IPOT (indopremier.com)";
 const ATTEMPTS: u32 = 5;
 const SERVER_ERROR_ATTEMPTS: u32 = 2;
 const FIRST_PAUSE: Duration = Duration::from_millis(250);
-const TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct IpotClient {
     agent: ureq::Agent,

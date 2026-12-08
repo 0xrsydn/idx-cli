@@ -4466,14 +4466,90 @@ fn an_ipot_outage_costs_one_request_not_one_per_symbol_or_session() {
         "issue #1: six tickers over the latest-session search ask a down IPOT once"
     );
 
+    let cooling = run_error_json_for(
+        &mut down(&["flow", "BBCA", "--days", "20", "--source", "ipot"]),
+        "PROVIDERUNAVAILABLE",
+        "flow within a minute of the outage",
+    );
+    assert_eq!(
+        requests(),
+        0,
+        "IPOT failed seconds ago, so the next command does not ask it again"
+    );
+    assert!(
+        cooling["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("idx waits 60 s before asking IPOT again"),
+        "{cooling}"
+    );
+
     run_error_json(
-        &mut down(&["flow", "BBCA", "--days", "20"]),
+        &mut down(&["flow", "BBCA", "--days", "20", "--no-cache"]),
         "PROVIDERUNAVAILABLE",
     );
     assert_eq!(
         requests(),
         1,
+        "--no-cache asks IPOT anyway, and a flow stops at the first unanswered session"
+    );
+
+    let fresh_root = test_env_dir("ipot-outage-flow");
+    let mut flow = mock_bin_with_root(&fresh_root);
+    flow.env("IDX_MOCK_ERROR", "1")
+        .env("IDX_MOCK_BROKER_LOG", &log)
+        .env("IDX_MOCK_TODAY", "2026-10-18")
+        .args(["-o", "json", "stocks", "flow", "BBCA", "--days", "20"]);
+    run_error_json(&mut flow, "PROVIDERUNAVAILABLE");
+    assert_eq!(
+        requests(),
+        1,
         "a flow stops at the first unanswered session"
+    );
+}
+
+#[test]
+fn an_offline_flow_after_an_ipot_outage_reads_the_idx_sessions_the_fallback_cached() {
+    let root = test_env_dir("flow-offline-after-fallback");
+    let flow = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_IPOT_ERROR", "1")
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json"])
+            .args(args);
+        cmd
+    };
+    let online = run_success_json(&mut flow(&["stocks", "flow", "BBRI", "--days", "3"]));
+    assert_eq!(online["source"], "idx", "{online}");
+
+    let output = flow(&["--offline", "stocks", "flow", "BBRI", "--days", "3"])
+        .output()
+        .expect("run the offline flow");
+    assert!(output.status.success(), "{output:?}");
+    let offline: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    assert_eq!(offline["source"], "idx", "{offline}");
+    assert_eq!(offline["days"], online["days"]);
+    let warnings = json_lines(&output.stderr);
+    assert!(
+        warnings.iter().any(|line| line["level"] == "warning"
+            && line["message"]
+                == "no cached IPOT foreign flow for BBRI.JK; serving cached IDX trading summary"),
+        "an offline fallback is never silent: {warnings:?}"
+    );
+
+    run_error_json_for(
+        &mut flow(&[
+            "--offline",
+            "stocks",
+            "flow",
+            "BBRI",
+            "--days",
+            "3",
+            "--source",
+            "ipot",
+        ]),
+        "CACHEMISS",
+        "--offline --source ipot reads IPOT's cache only",
     );
 }
 
@@ -4687,7 +4763,7 @@ fn a_default_flow_falls_back_to_idx_when_ipot_is_down_and_says_so() {
 }
 
 #[test]
-fn an_explicit_ipot_source_and_offline_runs_never_fall_back_to_idx() {
+fn an_explicit_ipot_source_never_falls_back_to_idx() {
     let root = test_env_dir("flow-no-fallback");
     let flow = |args: &[&str]| {
         let mut cmd = mock_bin_with_root(&root);
@@ -4714,9 +4790,18 @@ fn an_explicit_ipot_source_and_offline_runs_never_fall_back_to_idx() {
         "{explicit}"
     );
     run_error_json_for(
-        &mut flow(&["--offline", "stocks", "flow", "BBCA", "--days", "3"]),
+        &mut flow(&[
+            "--offline",
+            "stocks",
+            "flow",
+            "BBCA",
+            "--days",
+            "3",
+            "--source",
+            "ipot",
+        ]),
         "CACHEMISS",
-        "offline: IDX sessions are cached, but an offline run reads IPOT's cache only",
+        "offline: IDX sessions are cached, but --source ipot reads IPOT's cache only",
     );
 
     let mut both_down = flow(&["stocks", "flow", "TLKM", "--days", "3", "--no-cache"]);
