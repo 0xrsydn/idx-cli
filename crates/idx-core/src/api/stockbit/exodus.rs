@@ -436,9 +436,9 @@ pub fn parse_orderbook(
 }
 
 /// A quote from the order book; bid/offer only while the market is open.
-/// Its `market_status` is the public page's vocabulary, `open` or `close`,
-/// so a quote reads the same with or without a login; the order book keeps
-/// Stockbit's state verbatim.
+/// Its `market_status` is the public page's vocabulary, so a quote reads the
+/// same with or without a login; the order book keeps Stockbit's state
+/// verbatim.
 pub fn quote_from_book(book: &OrderBook) -> Quote {
     let open = book.market_status.as_deref().is_some_and(is_trading);
     let best = |levels: &[BookLevel]| {
@@ -462,16 +462,24 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
         behind_session: false,
         bid: best(&book.bids),
         offer: best(&book.offers),
-        market_status: book
-            .market_status
-            .as_ref()
-            .map(|_| if open { "open" } else { "close" }.to_string()),
+        market_status: book.market_status.as_deref().map(public_market_status),
         halt: book.halt,
         session_note: book.session_note.clone(),
         dividend_yield_pct: None,
         currency: None,
         market_cap_currency: None,
     }
+}
+
+fn public_market_status(state: &str) -> String {
+    if is_trading(state) {
+        "open"
+    } else if state == "STATE_NAME_BREAK" {
+        "break"
+    } else {
+        "close"
+    }
+    .to_string()
 }
 
 pub fn parse_market_status(body: &str) -> Option<String> {
@@ -724,13 +732,50 @@ mod tests {
         );
         assert_eq!(open.price, Price::whole(4860));
         assert_eq!(open.market_status.as_deref(), Some("open"));
-        for state in ["market_session_break.json", "market_session.json"] {
+        for (state, status) in [
+            ("market_session_break.json", "break"),
+            ("market_session.json", "close"),
+        ] {
             let shut = quote_from_book(&book(parse_market_status(&fixture(state))));
             assert_eq!((shut.bid, shut.offer), (None, None), "{state}");
-            assert_eq!(shut.market_status.as_deref(), Some("close"), "{state}");
+            assert_eq!(shut.market_status.as_deref(), Some(status), "{state}");
+            assert!(
+                book(parse_market_status(&fixture(state)))
+                    .market_status
+                    .is_some_and(|s| s.starts_with("STATE_NAME_")),
+                "the order book keeps the state verbatim"
+            );
         }
         let unknown = quote_from_book(&book(None));
         assert_eq!((unknown.bid, unknown.market_status), (None, None));
+    }
+
+    #[test]
+    fn a_quote_words_the_session_state_as_the_public_page_did_on_2026_12_08() {
+        for (state, status) in [
+            ("STATE_NAME_SESSION_1", "open"),
+            ("STATE_NAME_SESSION_2", "open"),
+            ("STATE_NAME_BREAK", "break"),
+            ("STATE_NAME_MARKET_CLOSED", "close"),
+            ("STATE_NAME_PRE_CLOSING", "close"),
+            ("STATE_NAME_POST_CLOSING", "close"),
+            ("STATE_NAME_SESSION_PRE_OPENING", "close"),
+        ] {
+            let book = parse_orderbook(
+                "BBCA.JK",
+                &fixture("orderbook_bbca_in_session.json"),
+                Some(state.to_string()),
+            )
+            .unwrap();
+            let quote = quote_from_book(&book);
+            assert_eq!(quote.market_status.as_deref(), Some(status), "{state}");
+            assert_eq!(
+                quote.bid.is_some(),
+                status == "open",
+                "{state}: bid only while trading"
+            );
+            assert_eq!(book.market_status.as_deref(), Some(state));
+        }
     }
 
     #[test]

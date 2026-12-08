@@ -1,12 +1,16 @@
 //! Company financial data: profile, statements, earnings, sentiment,
 //! insights, and news. These require the MSN provider.
 
+use chrono::{DateTime, Utc};
+
 use crate::api::types::{
     CompanyProfile, EarningsData, EarningsReport, FinancialStatements, InsightData, NewsItem,
     SentimentData,
 };
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
+
+const STALE_NEWS_DAYS: i64 = 14;
 
 pub struct Financial<'a> {
     pub(crate) idx: &'a Idx,
@@ -129,6 +133,9 @@ impl Financial<'_> {
         let fetched = self.fetch("news", &key, &resolved, ttl, policy, || {
             provider.news(&resolved, limit)
         })?;
+        if let Some(warning) = stale_news_warning(&resolved, &fetched.data, crate::api::now()) {
+            crate::runtime::warn(warning);
+        }
         Ok(fetched.map(|mut news| {
             for item in &mut news {
                 if item.symbol.is_empty() {
@@ -297,17 +304,86 @@ fn classify_earnings_period(period_type: &str) -> EarningsPeriodKind {
     EarningsPeriodKind::Unknown
 }
 
+fn stale_news_warning(symbol: &str, news: &[NewsItem], now: DateTime<Utc>) -> Option<String> {
+    let newest = news
+        .iter()
+        .filter_map(|item| DateTime::parse_from_rfc3339(&item.published_at).ok())
+        .max()?;
+    let age = now.signed_duration_since(newest).num_days();
+    (age > STALE_NEWS_DAYS).then(|| {
+        format!(
+            "news for {symbol} may be stale: the newest item from MSN is from {} ({age} days old)",
+            newest.with_timezone(&crate::api::idx_offset()).date_naive()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use super::{
         EarningsFilter, EarningsPeriodKind, StatementFilter, StatementKind,
-        classify_earnings_period,
+        classify_earnings_period, stale_news_warning,
     };
     use crate::api::types::{
-        EarningsData, EarningsReport, FinancialStatements, InstrumentInfo, StatementSection,
+        EarningsData, EarningsReport, FinancialStatements, InstrumentInfo, NewsItem, NewsRelevance,
+        StatementSection,
     };
+
+    fn news_at(published_at: &str) -> NewsItem {
+        NewsItem {
+            id: published_at.to_string(),
+            symbol: "TLKM.JK".to_string(),
+            title: "Telkom news".to_string(),
+            url: "https://example.com/news".to_string(),
+            description: String::new(),
+            provider: "Contoso News".to_string(),
+            published_at: published_at.to_string(),
+            read_time_min: None,
+            relevance: NewsRelevance::Company,
+        }
+    }
+
+    fn utc(raw: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(raw).unwrap().to_utc()
+    }
+
+    #[test]
+    fn news_whose_newest_item_is_over_two_weeks_old_is_flagged() {
+        let news = [
+            news_at("2026-10-01T03:00:00Z"),
+            news_at("not a date"),
+            news_at("2026-11-12T02:30:00Z"),
+        ];
+        assert_eq!(
+            stale_news_warning("TLKM.JK", &news, utc("2026-12-08T05:00:00Z")).as_deref(),
+            Some(
+                "news for TLKM.JK may be stale: the newest item from MSN is from 2026-11-12 (26 days old)"
+            ),
+            "TLKM's MSN feed on 2026-12-08 had nothing newer than 2026-11-12"
+        );
+    }
+
+    #[test]
+    fn recent_empty_or_undated_news_is_not_flagged() {
+        let now = utc("2026-12-08T05:00:00Z");
+        for news in [
+            vec![
+                news_at("2026-10-01T03:00:00Z"),
+                news_at("2026-12-07T09:00:00Z"),
+            ],
+            vec![news_at("2026-11-24T05:00:00Z")],
+            vec![],
+            vec![news_at(""), news_at("yesterday")],
+        ] {
+            assert_eq!(stale_news_warning("TLKM.JK", &news, now), None, "{news:?}");
+        }
+        assert!(
+            stale_news_warning("TLKM.JK", &[news_at("2026-11-23T05:00:00Z")], now).is_some(),
+            "fifteen days old"
+        );
+    }
 
     fn section(key: &str, value: f64) -> Option<StatementSection> {
         Some(StatementSection {

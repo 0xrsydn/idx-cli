@@ -173,6 +173,12 @@ args = ["stocks", "insights", "BBCA"]
 [[case]]
 name = "stocks-news"
 args = ["stocks", "news", "BBCA", "--limit", "5"]
+env = { IDX_MOCK_TODAY = "2026-03-26" }
+
+[[case]]
+name = "stocks-news-stale"
+args = ["stocks", "news", "BBCA", "--limit", "5"]
+env = { IDX_MOCK_TODAY = "2026-12-08" }
 
 [[case]]
 name = "stocks-screen"
