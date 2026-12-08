@@ -3423,4 +3423,328 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    mod properties {
+        use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+        use chrono::NaiveDate;
+        use proptest::prelude::*;
+        use rusqlite::{Connection, OptionalExtension, params};
+
+        use super::{
+            alias, entity, entity_names, store_release_as_v3_did, user_version, v1_database,
+        };
+        use crate::ownership::db::{
+            ensure_schema, query_changes, upsert_ticker, write_ksei_release,
+        };
+        use crate::ownership::entities::resolve_entity;
+        use crate::ownership::types::{
+            ChangeRow, ChangeType, KseiHolding, OwnershipRelease, OwnershipSource,
+        };
+
+        const FROM: &str = "2026-09-30";
+        const TO: &str = "2026-10-31";
+        const TICKERS: &[&str] = &["DILD", "OBMD", "DMAS"];
+        const HOLDERS: &[&str] = &[
+            "LO KHENG HONG",
+            "AGUNG ALAM ANUGRAH",
+            "SUMBER ARUSMULIA",
+            "MOHAMAD ASAD",
+            "BUKALAPAK.COM",
+            "AJB BUMIPUTERA 1912",
+        ];
+
+        #[derive(Debug, Clone)]
+        struct Row {
+            ticker: &'static str,
+            raw: String,
+            bps: i64,
+        }
+
+        struct Release<'a> {
+            sha256: &'static str,
+            date: &'static str,
+            imported_at: i64,
+            rows: &'a [Row],
+        }
+
+        fn spelling() -> impl Strategy<Value = String> {
+            (
+                prop::sample::select(HOLDERS),
+                prop::sample::select(vec!["", "PT ", "PT. "]),
+                prop::sample::select(vec!["", " TBK", ", PT", " TBK,PT.", " .", ","]),
+                prop::option::weighted(0.3, any::<prop::sample::Index>()),
+                prop::option::weighted(0.3, any::<prop::sample::Index>()),
+                any::<bool>(),
+            )
+                .prop_map(|(holder, prefix, suffix, apostrophe, space, lowercase)| {
+                    let mut chars: Vec<char> = holder.chars().collect();
+                    if let Some(at) = apostrophe {
+                        chars.insert(at.index(chars.len() + 1), '\'');
+                    }
+                    if let Some(at) = space {
+                        let at = 1 + at.index(chars.len() - 1);
+                        chars.insert(at, ' ');
+                    }
+                    let name: String = chars.into_iter().collect();
+                    let raw = format!("{prefix}{name}{suffix}");
+                    let raw = if lowercase { raw.to_lowercase() } else { raw };
+                    raw.trim().to_string()
+                })
+        }
+
+        fn release_rows() -> impl Strategy<Value = Vec<Row>> {
+            prop::collection::vec(
+                (prop::sample::select(TICKERS), spelling(), 0..=2_000i64),
+                1..10,
+            )
+            .prop_map(|rows| {
+                let mut seen = HashSet::new();
+                rows.into_iter()
+                    .filter(|(ticker, raw, _)| seen.insert((*ticker, raw.clone())))
+                    .map(|(ticker, raw, bps)| Row { ticker, raw, bps })
+                    .collect()
+            })
+        }
+
+        fn holding(ticker_id: i64, entity_id: i64, row: &Row, release: &Release) -> KseiHolding {
+            KseiHolding {
+                id: 0,
+                ticker_id,
+                entity_id: Some(entity_id),
+                raw_investor_name: row.raw.clone(),
+                investor_type: None,
+                locality: None,
+                nationality: None,
+                domicile: None,
+                holdings_scripless: 1,
+                holdings_scrip: 0,
+                total_shares: 1,
+                percentage_bps: row.bps,
+                report_date: NaiveDate::parse_from_str(release.date, "%Y-%m-%d").unwrap(),
+                release_sha256: release.sha256.to_string(),
+            }
+        }
+
+        fn import_fresh(conn: &Connection, releases: &[Release]) {
+            ensure_schema(conn).unwrap();
+            for release in releases {
+                let holdings: Vec<KseiHolding> = release
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let ticker = upsert_ticker(conn, row.ticker, None).unwrap();
+                        let entity = resolve_entity(conn, &row.raw, OwnershipSource::Ksei).unwrap();
+                        holding(ticker, entity, row, release)
+                    })
+                    .collect();
+                let stored = OwnershipRelease {
+                    id: 0,
+                    source_url: None,
+                    sha256: release.sha256.to_string(),
+                    as_of_date: NaiveDate::parse_from_str(release.date, "%Y-%m-%d").unwrap(),
+                    row_count: holdings.len(),
+                    imported_at: release.imported_at,
+                };
+                write_ksei_release(conn, &stored, &holdings, false).unwrap();
+            }
+        }
+
+        fn entity_as_v1_resolved_it(conn: &Connection, raw: &str) -> i64 {
+            let by_alias: Option<i64> = conn
+                .query_row(
+                    "SELECT entity_id FROM entity_aliases WHERE raw_name = ?1",
+                    params![raw],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            if let Some(id) = by_alias {
+                return id;
+            }
+            let exact = raw
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_uppercase();
+            let by_name: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM entities WHERE canonical_name = ?1",
+                    params![exact],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            let id = by_name.unwrap_or_else(|| entity(conn, &exact));
+            alias(conn, id, raw);
+            id
+        }
+
+        fn import_as_v1(conn: &Connection, releases: &[Release]) {
+            v1_database(conn);
+            for release in releases {
+                let rows: Vec<(i64, i64, &str, i64)> = release
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let ticker = upsert_ticker(conn, row.ticker, None).unwrap();
+                        let entity = entity_as_v1_resolved_it(conn, &row.raw);
+                        (ticker, entity, row.raw.as_str(), row.bps)
+                    })
+                    .collect();
+                store_release_as_v3_did(
+                    conn,
+                    release.sha256,
+                    release.date,
+                    release.imported_at,
+                    &rows,
+                );
+            }
+        }
+
+        fn bps_by_ticker(conn: &Connection, sha256: &str) -> BTreeMap<String, i64> {
+            conn.prepare(
+                "SELECT t.code, SUM(k.percentage_bps) FROM ksei_holdings k
+                 JOIN tickers t ON t.id = k.ticker_id
+                 WHERE k.release_sha256 = ?1 GROUP BY t.code",
+            )
+            .unwrap()
+            .query_map(params![sha256], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        }
+
+        type Summary = Vec<(String, String, ChangeType, Option<i64>, Option<i64>, i64)>;
+
+        fn summary(rows: &[ChangeRow]) -> Summary {
+            rows.iter()
+                .map(|r| {
+                    (
+                        r.ticker_code.clone(),
+                        r.entity_name.clone(),
+                        r.change_type,
+                        r.old_bps,
+                        r.new_bps,
+                        r.delta_bps,
+                    )
+                })
+                .collect()
+        }
+
+        fn changes_conserve_each_tickers_stake(
+            conn: &Connection,
+            state: &str,
+        ) -> Result<Vec<ChangeRow>, TestCaseError> {
+            let changes = query_changes(conn, FROM, TO).unwrap();
+            let (old, new) = (bps_by_ticker(conn, "from"), bps_by_ticker(conn, "to"));
+            let tickers: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+            for ticker in tickers {
+                let delta: i64 = changes
+                    .iter()
+                    .filter(|row| &row.ticker_code == ticker)
+                    .map(|row| row.delta_bps)
+                    .sum();
+                prop_assert_eq!(
+                    old.get(ticker).copied().unwrap_or(0) + delta,
+                    new.get(ticker).copied().unwrap_or(0),
+                    "{}: {}'s changes do not add up to its new stake: {:?}",
+                    state,
+                    ticker,
+                    changes
+                );
+            }
+            for row in &changes {
+                let consistent = match row.change_type {
+                    ChangeType::New => row.old_bps.is_none() && row.new_bps == Some(row.delta_bps),
+                    ChangeType::Exited => {
+                        row.new_bps.is_none() && row.old_bps == Some(-row.delta_bps)
+                    }
+                    ChangeType::Increased | ChangeType::Decreased => {
+                        row.old_bps.zip(row.new_bps).is_some_and(|(old, new)| {
+                            new - old == row.delta_bps
+                                && (row.delta_bps > 0) == (row.change_type == ChangeType::Increased)
+                                && row.delta_bps != 0
+                        })
+                    }
+                };
+                prop_assert!(
+                    consistent,
+                    "{}: change type disagrees with its figures: {:?}",
+                    state,
+                    row
+                );
+            }
+            Ok(changes)
+        }
+
+        fn releases<'a>(from: &'a [Row], to: &'a [Row]) -> [Release<'a>; 2] {
+            [
+                Release {
+                    sha256: "from",
+                    date: FROM,
+                    imported_at: 1,
+                    rows: from,
+                },
+                Release {
+                    sha256: "to",
+                    date: TO,
+                    imported_at: 2,
+                    rows: to,
+                },
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(48))]
+
+            #[test]
+            fn changes_conserve_every_tickers_stake_and_match_their_type(
+                from in release_rows(),
+                to in release_rows(),
+            ) {
+                let conn = Connection::open_in_memory().unwrap();
+                import_fresh(&conn, &releases(&from, &to));
+                changes_conserve_each_tickers_stake(&conn, "fresh import")?;
+            }
+
+            #[test]
+            fn migrating_a_split_v1_database_reads_like_a_fresh_import_and_runs_once(
+                from in release_rows(),
+                to in release_rows(),
+            ) {
+                let fresh = Connection::open_in_memory().unwrap();
+                import_fresh(&fresh, &releases(&from, &to));
+                let fresh_changes = summary(&changes_conserve_each_tickers_stake(&fresh, "fresh import")?);
+
+                let migrated = Connection::open_in_memory().unwrap();
+                import_as_v1(&migrated, &releases(&from, &to));
+                changes_conserve_each_tickers_stake(&migrated, "unmigrated v1")?;
+                ensure_schema(&migrated).unwrap();
+                prop_assert_eq!(user_version(&migrated), 4);
+                let migrated_changes = summary(&changes_conserve_each_tickers_stake(&migrated, "migrated v1")?);
+                prop_assert_eq!(
+                    &migrated_changes,
+                    &fresh_changes,
+                    "a migrated v1 database reports the changes a fresh import does"
+                );
+                prop_assert_eq!(bps_by_ticker(&migrated, "to"), bps_by_ticker(&fresh, "to"));
+                let fresh_names: BTreeSet<String> =
+                    entity_names(&fresh).into_iter().map(|(_, name)| name).collect();
+                let migrated_names: BTreeSet<String> =
+                    entity_names(&migrated).into_iter().map(|(_, name)| name).collect();
+                prop_assert_eq!(&migrated_names, &fresh_names, "the same holders survive under the same names");
+
+                let entities = entity_names(&migrated);
+                ensure_schema(&migrated).unwrap();
+                prop_assert_eq!(user_version(&migrated), 4);
+                prop_assert_eq!(entity_names(&migrated), entities, "a second ensure_schema changes no entity");
+                prop_assert_eq!(
+                    summary(&query_changes(&migrated, FROM, TO).unwrap()),
+                    migrated_changes,
+                    "a second ensure_schema changes no change row"
+                );
+            }
+        }
+    }
 }

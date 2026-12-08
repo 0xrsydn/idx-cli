@@ -71,6 +71,10 @@ folded in here at release time.
 - Weekly and monthly history from Yahoo starts on a whole week (Monday 00:00 WIB) or month (1st 00:00 WIB) instead of clipping the leading bar to the range start (`--period 5d --interval 1wk` now gives the full week's open and volume rather than a partial week, and `1y` monthly no longer drops its first month). (#119)
 - `ownership changes` and `get_ownership_changes` no longer report false exit/re-entry pairs when two KSEI releases differ only by an apostrophe (`MOHAMAD AS'AD`) or an inner space (`AJB BUMI PUTERA 1912`, `SUMBER ARUS MULIA`, `BUDIMAN TJAHYADI KARTA`): apostrophes are stripped in canonical names (schema v3, migrated automatically on open) and unambiguous per-ticker space-variant exits/entries are paired into one change (or dropped when unchanged). (#121)
 - Investors that KSEI respells only by an inner space on the same ticker between releases (such as `AJB BUMI PUTERA 1912` → `AJB BUMIPUTERA 1912`) are now merged into one entity in the ownership database (schema v4, migrated on write-access open and on future imports), so `ownership search`, `ownership entity`, `search_investors` and `get_investor_holdings` resolve either spelling to the investor's current holdings. (#123)
+- Investor names with an apostrophe after a web address (`FOO.COM'S`) or nested empty parentheses now normalize idempotently across repeated passes, so they no longer split into separate holders. (#125)
+- Fundamental reports treat non-finite or overflowing provider ratios as missing (`no data`) instead of `contracting` growth or `highly leveraged` debt. (#125)
+- IPOT broker summaries treat negative broker lots, values, averages, and totals as missing, and IDX foreign flow treats negative or overflowing figures as missing instead of saturating to `i64::MAX`. (#125)
+- CLI tables print counts above `i64::MAX` cleanly instead of wrapping to `-1`, print very large financial-statement values without capping, and print `-` instead of `0` for `NaN` amounts. (#125)
 
 ### Improvements
 
@@ -149,6 +153,10 @@ folded in here at release time.
 - The Stockbit page covers cookie-only accounts: copying the session from DevTools, the separate-window advice, and Stockbit's coming official OAuth sign-in.
 - `get_shareholder_movements` lists every `action` and says `price` is as disclosed: option exercises and employee-plan transfers can read the exercise or par price (GOTO's 2). The Stockbit page says a logged-in `--provider stockbit` quote has no `as_of`.
 - The website has a [changelog page](https://idx.rasyidanaf.com/changelog/), generated from `CHANGELOG.md`. (#113)
+
+### Testing
+
+- Property tests (`proptest`) now cover investor-name normalization idempotence/equivalence, Indonesian number and percentage round-trips, KSEI ownership change conservation and v1→v4 migration equivalence, fundamental/technical/bandar analysis invariants, IPOT HTML and IDX JSON fixture mutation, and CLI formatting (`table`, `text`, JSONL). (#125)
 
 ### Notes
 

@@ -102,22 +102,22 @@ pub fn parse_ksei_date(s: &str) -> Result<NaiveDate, IdxError> {
 
 /// Normalize an investor name for entity matching.
 pub fn normalize_name(raw: &str) -> String {
-    let chars: Vec<char> = raw.chars().collect();
+    let chars: Vec<char> = raw
+        .to_uppercase()
+        .chars()
+        .filter(|ch| !matches!(ch, '\'' | '\u{2019}'))
+        .collect();
     let mut spaced = String::with_capacity(raw.len() + 8);
     for (i, &ch) in chars.iter().enumerate() {
         match ch {
             '.' if is_web_address_dot(&chars, i) => spaced.push('.'),
-            '\'' | '\u{2019}' => {}
             ',' | '.' => spaced.push(' '),
             '(' => spaced.push_str(" ("),
             ')' => spaced.push_str(") "),
-            other => spaced.extend(other.to_uppercase()),
+            other => spaced.push(other),
         }
     }
-    let tidy = collapse_whitespace(&spaced)
-        .replace("( ", "(")
-        .replace(" )", ")")
-        .replace("()", "");
+    let tidy = hug_parentheses_dropping_empty_ones(&collapse_whitespace(&spaced));
 
     let tokens: Vec<&str> = tidy.split_whitespace().collect();
     let mut kept = tokens.as_slice();
@@ -144,11 +144,29 @@ fn is_web_address_dot(chars: &[char], i: usize) -> bool {
         .iter()
         .take_while(|c| c.is_alphanumeric())
         .count();
-    let suffix: String = chars[i + 1..i + 1 + suffix_len]
-        .iter()
-        .flat_map(|c| c.to_uppercase())
-        .collect();
+    let suffix: String = chars[i + 1..i + 1 + suffix_len].iter().collect();
     joined_to_name && matches!(suffix.as_str(), "COM" | "NET" | "ORG")
+}
+
+fn hug_parentheses_dropping_empty_ones(single_spaced: &str) -> String {
+    let mut out = String::with_capacity(single_spaced.len());
+    for ch in single_spaced.chars() {
+        match ch {
+            ' ' if out.is_empty() || out.ends_with(['(', ' ']) => {}
+            ')' => {
+                if out.ends_with(' ') {
+                    out.pop();
+                }
+                if out.ends_with('(') {
+                    out.pop();
+                } else {
+                    out.push(')');
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 pub fn canonical_entity_name(raw: &str) -> String {
@@ -475,6 +493,13 @@ mod tests {
             "XIAMEN YAN PALACE BIRDS NEST INDUSTRY CO"
         );
         assert_eq!(normalize_name("' ACME '"), "ACME");
+        assert_eq!(
+            normalize_name("FOO.COM'S"),
+            normalize_name("FOO.COMS"),
+            "an apostrophe after a web suffix does not keep the dot"
+        );
+        assert_eq!(normalize_name("FOO.COM'S"), "FOO COMS");
+        assert_eq!(normalize_name("A'.COM"), normalize_name("A.COM"));
     }
 
     #[test]
@@ -489,6 +514,12 @@ mod tests {
             normalize_name("DJS KETENAGAKERJAAN(JHT)")
         );
         assert_eq!(normalize_name("ACME ()"), "ACME");
+        assert_eq!(
+            normalize_name("ACME (())"),
+            "ACME",
+            "nested empty parentheses go too"
+        );
+        assert_eq!(normalize_name("ACME ( ( ) )"), "ACME");
         assert_eq!(normalize_name(" . , "), "");
     }
 
@@ -601,5 +632,271 @@ mod tests {
         assert!(super::parse_id_percentage("40000000,00").is_err());
         assert_eq!(super::parse_id_percentage("100,00").unwrap(), 10_000);
         assert_eq!(super::parse_id_percentage("54,94").unwrap(), 5494);
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::{
+            canonical_entity_name, normalize_name, parse_id_number, parse_id_percentage,
+        };
+
+        const RESERVED: &[&str] = &[
+            "PT", "TBK", "PERSERO", "LIMITED", "PTE", "LTD", "COM", "NET", "ORG",
+        ];
+        const NAME_PIECES: &[&str] = &[
+            "PT",
+            "PT.",
+            "TBK",
+            "Tbk",
+            "(PERSERO)",
+            "PERSERO",
+            "LIMITED",
+            "PTE.",
+            "LTD.",
+            ".",
+            ",",
+            "'",
+            "\u{2019}",
+            "(",
+            ")",
+            "()",
+            "((",
+            "))",
+            ".COM",
+            ".com",
+            ".NET",
+            ".org",
+            "COM",
+            "A",
+            "BANK",
+            "AS'AD",
+            "ß",
+            "ǰ",
+            "ǅ",
+            "ﬀ",
+            "İ",
+            "\u{345}",
+            "Ⓐ",
+            " ",
+            "  ",
+            "\t",
+            "\u{a0}",
+            "\u{3000}",
+            "1912",
+            "S",
+        ];
+
+        fn investor_like_name() -> impl Strategy<Value = String> {
+            prop::collection::vec(prop::sample::select(NAME_PIECES), 0..12)
+                .prop_map(|pieces| pieces.concat())
+        }
+
+        fn any_name() -> impl Strategy<Value = String> {
+            prop_oneof![any::<String>(), investor_like_name()]
+        }
+
+        fn word() -> impl Strategy<Value = String> {
+            "[A-Z][A-Z0-9]{0,7}".prop_filter("a legal-form or web suffix is not a name word", |w| {
+                !RESERVED.contains(&w.as_str())
+            })
+        }
+
+        fn apostrophe_inside(word: &str, at: prop::sample::Index, curly: bool) -> String {
+            let mut chars: Vec<char> = word.chars().collect();
+            chars.insert(
+                at.index(chars.len() + 1),
+                if curly { '\u{2019}' } else { '\'' },
+            );
+            chars.into_iter().collect()
+        }
+
+        #[derive(Debug, Clone)]
+        struct Respelling {
+            separators: Vec<&'static str>,
+            apostrophes: Vec<Option<(prop::sample::Index, bool)>>,
+            prefix: &'static str,
+            suffix: &'static str,
+            lowercase: bool,
+        }
+
+        fn respelling(words: usize) -> impl Strategy<Value = Respelling> {
+            (
+                prop::collection::vec(
+                    prop::sample::select(vec![
+                        " ", "  ", ", ", ".", ". ", " . ", ",", " ,", "\t", " .,",
+                    ]),
+                    words.saturating_sub(1),
+                ),
+                prop::collection::vec(
+                    prop::option::weighted(0.3, (any::<prop::sample::Index>(), any::<bool>())),
+                    words,
+                ),
+                prop::sample::select(vec![
+                    "", "PT ", "PT. ", "PT.", "PT, ", "PT PT ", "Pt. ", " PT  ",
+                ]),
+                prop::sample::select(vec![
+                    "",
+                    " TBK",
+                    " Tbk",
+                    ", PT",
+                    " PT.",
+                    " TBK, PT",
+                    " TBK,PT.",
+                    " (PERSERO)",
+                    " (Persero) Tbk",
+                    " PERSERO",
+                    " LIMITED",
+                    " PTE. LTD.",
+                    " PTE.LTD",
+                    " PTE LTD",
+                    " LTD.",
+                    ",PT.",
+                    " ,",
+                    " .",
+                ]),
+                any::<bool>(),
+            )
+                .prop_map(|(separators, apostrophes, prefix, suffix, lowercase)| {
+                    Respelling {
+                        separators,
+                        apostrophes,
+                        prefix,
+                        suffix,
+                        lowercase,
+                    }
+                })
+        }
+
+        fn respell(words: &[String], how: &Respelling) -> String {
+            let mut out = how.prefix.to_string();
+            for (i, word) in words.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(how.separators[i - 1]);
+                }
+                match how.apostrophes[i] {
+                    Some((at, curly)) => out.push_str(&apostrophe_inside(word, at, curly)),
+                    None => out.push_str(word),
+                }
+            }
+            out.push_str(how.suffix);
+            if how.lowercase {
+                out.to_lowercase()
+            } else {
+                out
+            }
+        }
+
+        fn name_and_respelling() -> impl Strategy<Value = (Vec<String>, Respelling)> {
+            prop::collection::vec(word(), 1..5).prop_flat_map(|words| {
+                let n = words.len();
+                (Just(words), respelling(n))
+            })
+        }
+
+        fn id_thousands(n: u64) -> String {
+            let digits = n.to_string();
+            let mut out = String::new();
+            for (i, digit) in digits.chars().enumerate() {
+                if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                    out.push('.');
+                }
+                out.push(digit);
+            }
+            out
+        }
+
+        proptest! {
+            #[test]
+            fn normalizing_a_normalized_name_changes_nothing(raw in any_name()) {
+                let once = normalize_name(&raw);
+                let twice = normalize_name(&once);
+                prop_assert_eq!(&twice, &once, "normalize_name is not idempotent for {:?}", raw);
+                prop_assert_eq!(
+                    canonical_entity_name(&canonical_entity_name(&raw)),
+                    canonical_entity_name(&raw),
+                    "canonical_entity_name is not idempotent for {:?}",
+                    raw
+                );
+            }
+
+            #[test]
+            fn punctuation_legal_forms_case_and_spacing_never_split_a_holder(
+                (words, how) in name_and_respelling(),
+            ) {
+                let plain = words.join(" ");
+                let respelled = respell(&words, &how);
+                prop_assert_eq!(normalize_name(&plain), plain.clone(), "a plain name is its own canonical form");
+                prop_assert_eq!(
+                    normalize_name(&respelled),
+                    plain,
+                    "{:?} is the same holder respelled as {:?}",
+                    words,
+                    respelled
+                );
+            }
+
+            #[test]
+            fn a_web_address_keeps_its_dot_inside_legal_forms(
+                before in prop::collection::vec(word(), 0..3),
+                label in word(),
+                tld in prop::sample::select(vec!["COM", "com", "Com", "NET", "net", "ORG", "org"]),
+                prefix in prop::sample::select(vec!["", "PT ", "PT. ", "PT."]),
+                suffix in prop::sample::select(vec!["", " TBK", " Tbk", " TBK, PT", ", PT", " PT.", " LTD."]),
+            ) {
+                let mut expected: Vec<String> = before.clone();
+                expected.push(format!("{label}.{}", tld.to_uppercase()));
+                let raw = format!("{prefix}{}{suffix}", {
+                    let mut parts = before;
+                    parts.push(format!("{label}.{tld}"));
+                    parts.join(" ")
+                });
+                prop_assert_eq!(normalize_name(&raw), expected.join(" "), "{:?}", raw);
+            }
+
+            #[test]
+            fn a_name_with_any_visible_character_has_a_nonempty_canonical_name(raw in any_name()) {
+                let visible = raw.chars().any(|c| !c.is_whitespace());
+                prop_assert_eq!(
+                    !canonical_entity_name(&raw).is_empty(),
+                    visible,
+                    "{:?} has a canonical name exactly when it shows a character",
+                    raw
+                );
+            }
+
+            #[test]
+            fn indonesian_thousands_round_trip(
+                n in prop_oneof![0..1_000_000u64, any::<u64>().prop_map(|n| n % (i64::MAX as u64 + 1))],
+                pad in "[ ]{0,2}",
+            ) {
+                let formatted = format!("{pad}{}{pad}", id_thousands(n));
+                prop_assert_eq!(parse_id_number(&formatted).ok(), Some(n as i64), "{:?}", formatted);
+            }
+
+            #[test]
+            fn indonesian_percentages_round_trip_to_basis_points(bps in 0..=10_000i64) {
+                let two_places = format!("{},{:02}", bps / 100, bps % 100);
+                prop_assert_eq!(parse_id_percentage(&two_places).ok(), Some(bps), "{:?}", two_places);
+                if bps % 10 == 0 {
+                    let one_place = format!("{},{}", bps / 100, (bps % 100) / 10);
+                    prop_assert_eq!(parse_id_percentage(&one_place).ok(), Some(bps), "{:?}", one_place);
+                }
+                if bps % 100 == 0 {
+                    let whole = (bps / 100).to_string();
+                    prop_assert_eq!(parse_id_percentage(&whole).ok(), Some(bps), "{:?}", whole);
+                }
+            }
+
+            #[test]
+            fn number_and_percentage_parsers_answer_any_text_within_range(raw in any_name()) {
+                if let Ok(n) = parse_id_number(&raw) {
+                    prop_assert!(n >= 0, "{:?} parsed to a negative share count {}", raw, n);
+                }
+                if let Ok(bps) = parse_id_percentage(&raw) {
+                    prop_assert!((0..=10_000).contains(&bps), "{:?} parsed to {} bps", raw, bps);
+                }
+            }
+        }
     }
 }
