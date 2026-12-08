@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use directories::ProjectDirs;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, DatabaseName, OptionalExtension, params};
 
 use crate::config::get_config_value;
 use crate::error::IdxError;
+use crate::ownership::entities::canonical_entity_name;
 use crate::ownership::types::{
     BingHolding, ChangeRow, ChangeType, ConcentrationMetrics, CrossHolderRow, Entity,
     EntityHoldings, EntityTickerRow, FlowSignal, HolderRow, InstitutionalFlow, KseiHolding,
@@ -115,6 +116,84 @@ pub fn ensure_schema(conn: &Connection) -> Result<(), IdxError> {
             .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
     }
 
+    let writable = !conn
+        .is_readonly(DatabaseName::Main)
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+    if user_version < 2 && writable {
+        merge_entities_split_by_punctuation(conn)?;
+    }
+
+    Ok(())
+}
+
+fn merge_entities_split_by_punctuation(conn: &Connection) -> Result<(), IdxError> {
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+    let result = (|| {
+        let version_after_waiting_for_other_writers: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+        if version_after_waiting_for_other_writers >= 2 {
+            return Ok(());
+        }
+        canonicalize_entities_keeping_lowest_id(conn)?;
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_entities_canonical ON entities(canonical_name);",
+        )
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+        conn.pragma_update(None, "user_version", 2)
+            .map_err(|e| IdxError::DatabaseError(e.to_string()))
+    })();
+    match result {
+        Ok(()) => conn
+            .execute_batch("COMMIT")
+            .map_err(|e| IdxError::DatabaseError(e.to_string())),
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(err)
+        }
+    }
+}
+
+fn canonicalize_entities_keeping_lowest_id(conn: &Connection) -> Result<(), IdxError> {
+    let db_err = |e: rusqlite::Error| IdxError::DatabaseError(e.to_string());
+    let entities = {
+        let mut stmt = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
+    };
+
+    let now = chrono::Utc::now().timestamp();
+    let mut keep_by_name: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for (id, name) in entities {
+        let canonical = canonical_entity_name(&name);
+        if let Some(&keep) = keep_by_name.get(&canonical) {
+            for table in ["entity_aliases", "ksei_holdings", "bing_holdings"] {
+                conn.execute(
+                    &format!("UPDATE {table} SET entity_id = ?1 WHERE entity_id = ?2"),
+                    params![keep, id],
+                )
+                .map_err(db_err)?;
+            }
+            conn.execute("DELETE FROM entities WHERE id = ?1", params![id])
+                .map_err(db_err)?;
+        } else {
+            if canonical != name {
+                conn.execute(
+                    "UPDATE entities SET canonical_name = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![canonical, now, id],
+                )
+                .map_err(db_err)?;
+            }
+            keep_by_name.insert(canonical, id);
+        }
+    }
     Ok(())
 }
 
@@ -1114,9 +1193,11 @@ pub fn manual_map(conn: &Connection, raw_name: &str, canonical_name: &str) -> Re
         .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
     let tx_result: Result<(), IdxError> = (|| {
+        let normalized = canonical_entity_name(canonical_name);
         let entity_id: i64 = match conn.query_row(
-            "SELECT id FROM entities WHERE canonical_name = ?1",
-            params![canonical_name],
+            "SELECT id FROM entities WHERE canonical_name IN (?1, ?2)
+             ORDER BY canonical_name = ?1 DESC, id LIMIT 1",
+            params![canonical_name, normalized],
             |row| row.get(0),
         ) {
             Ok(id) => id,
@@ -1125,7 +1206,7 @@ pub fn manual_map(conn: &Connection, raw_name: &str, canonical_name: &str) -> Re
                 conn.execute(
                     "INSERT INTO entities (canonical_name, entity_type, country, created_at, updated_at)
                      VALUES (?1, NULL, NULL, ?2, ?2)",
-                    params![canonical_name, now],
+                    params![normalized, now],
                 )
                 .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
                 conn.last_insert_rowid()
@@ -1481,6 +1562,230 @@ mod tests {
         )
         .unwrap();
         conn.last_insert_rowid()
+    }
+
+    fn v1_database(conn: &Connection) {
+        conn.execute_batch(super::SCHEMA_V1).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    fn alias(conn: &Connection, entity_id: i64, raw_name: &str) {
+        conn.execute(
+            "INSERT INTO entity_aliases (entity_id, raw_name, source, confidence, method)
+             VALUES (?1, ?2, 'ksei', 1.0, 'exact')",
+            params![entity_id, raw_name],
+        )
+        .unwrap();
+    }
+
+    fn split_entities_across_two_releases(conn: &Connection) -> [i64; 6] {
+        let dild = upsert_ticker(conn, "DILD", None).unwrap();
+        let lkh_sep = entity(conn, "DRS LO KHENG HONG");
+        let agung_sep = entity(conn, "AGUNG ALAM ANUGRAH PT");
+        let intraco_sep = entity(conn, "INTRACO PENTA .");
+        let lkh_oct = entity(conn, "DRS. LO KHENG HONG");
+        let agung_oct = entity(conn, "AGUNG ALAM ANUGRAH, PT");
+        let intraco_oct = entity(conn, "INTRACO PENTA");
+        for (id, raw) in [
+            (lkh_sep, "DRS LO KHENG HONG"),
+            (agung_sep, "AGUNG ALAM ANUGRAH PT"),
+            (intraco_sep, "INTRACO PENTA ."),
+            (lkh_oct, "DRS. LO KHENG HONG"),
+            (agung_oct, "AGUNG ALAM ANUGRAH, PT"),
+            (intraco_oct, "INTRACO PENTA"),
+        ] {
+            alias(conn, id, raw);
+        }
+        write_release(
+            conn,
+            "sep",
+            "2026-09-30",
+            1,
+            dild,
+            &[
+                (Some(lkh_sep), "DRS LO KHENG HONG", 545),
+                (Some(agung_sep), "AGUNG ALAM ANUGRAH PT", 1200),
+                (Some(intraco_sep), "INTRACO PENTA .", 700),
+            ],
+        );
+        write_release(
+            conn,
+            "oct",
+            "2026-10-31",
+            2,
+            dild,
+            &[
+                (Some(lkh_oct), "DRS. LO KHENG HONG", 554),
+                (Some(agung_oct), "AGUNG ALAM ANUGRAH, PT", 1200),
+                (Some(intraco_oct), "INTRACO PENTA", 650),
+            ],
+        );
+        [
+            lkh_sep,
+            agung_sep,
+            intraco_sep,
+            lkh_oct,
+            agung_oct,
+            intraco_oct,
+        ]
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_merges_entities_split_by_punctuation() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1_database(&conn);
+        let [lkh, agung, intraco, lkh_oct, ..] = split_entities_across_two_releases(&conn);
+        let dild = get_ticker_id(&conn, "DILD").unwrap().unwrap();
+        insert_bing_holdings(
+            &conn,
+            &[BingHolding {
+                id: 0,
+                ticker_id: dild,
+                entity_id: Some(lkh_oct),
+                raw_investor_name: "Lo Kheng Hong".to_string(),
+                investor_type: None,
+                shares_held: Some(1),
+                shares_changed: None,
+                pct_ownership_bps: Some(554),
+                value_usd: None,
+                report_date: NaiveDate::from_ymd_opt(2026, 10, 31).unwrap(),
+                signal: FlowSignal::Holder,
+                fetched_at: 0,
+            }],
+        )
+        .unwrap();
+
+        let before = query_changes(&conn, "2026-09-30", "2026-10-31").unwrap();
+        assert_eq!(
+            before.len(),
+            6,
+            "v1 reports false exits and entries: {before:?}"
+        );
+
+        ensure_schema(&conn).unwrap();
+
+        assert_eq!(user_version(&conn), 2);
+        let names: Vec<(i64, String)> = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            names,
+            vec![
+                (lkh, "DRS LO KHENG HONG".to_string()),
+                (agung, "AGUNG ALAM ANUGRAH".to_string()),
+                (intraco, "INTRACO PENTA".to_string()),
+            ],
+            "the oldest entity of each spelling survives under the normalized name"
+        );
+        let repointed = |sql: &str| -> Vec<i64> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            repointed("SELECT DISTINCT entity_id FROM ksei_holdings ORDER BY 1"),
+            vec![lkh, agung, intraco]
+        );
+        assert_eq!(
+            repointed("SELECT entity_id FROM entity_aliases WHERE raw_name LIKE 'DRS%' ORDER BY 1"),
+            vec![lkh, lkh]
+        );
+        assert_eq!(repointed("SELECT entity_id FROM bing_holdings"), vec![lkh]);
+
+        let after = query_changes(&conn, "2026-09-30", "2026-10-31").unwrap();
+        let summary: Vec<_> = after
+            .iter()
+            .map(|r| (r.entity_name.as_str(), r.change_type, r.delta_bps))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("INTRACO PENTA", ChangeType::Decreased, -50),
+                ("DRS LO KHENG HONG", ChangeType::Increased, 9),
+            ],
+            "DILD, 2026-10: Lo Kheng Hong added 9 bps; he did not exit and re-enter"
+        );
+
+        let duplicate = conn.execute(
+            "INSERT INTO entities (canonical_name, created_at, updated_at)
+             VALUES ('INTRACO PENTA', 0, 0)",
+            [],
+        );
+        assert!(duplicate.is_err(), "canonical names are unique from v2 on");
+
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 2, "the migration runs once");
+    }
+
+    #[test]
+    fn new_spellings_join_the_merged_entity_after_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1_database(&conn);
+        let [lkh, ..] = split_entities_across_two_releases(&conn);
+        ensure_schema(&conn).unwrap();
+
+        let resolved = crate::ownership::entities::resolve_entity(
+            &conn,
+            "DRS.LO KHENG HONG,",
+            crate::ownership::types::OwnershipSource::Ksei,
+        )
+        .unwrap();
+        assert_eq!(resolved, lkh);
+    }
+
+    #[test]
+    fn a_read_only_v1_database_is_read_without_migrating() {
+        let dir = std::env::temp_dir().join(format!(
+            "idx-ownership-ro-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ownership.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            v1_database(&conn);
+            split_entities_across_two_releases(&conn);
+        }
+        let before = std::fs::read(&path).unwrap();
+
+        let conn =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 1);
+        assert_eq!(
+            query_changes(&conn, "2026-09-30", "2026-10-31")
+                .unwrap()
+                .len(),
+            6,
+            "queries still work on the unmigrated data"
+        );
+        drop(conn);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let conn = Connection::open(&path).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 2);
+        assert_eq!(
+            query_changes(&conn, "2026-09-30", "2026-10-31")
+                .unwrap()
+                .len(),
+            2
+        );
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
