@@ -3715,6 +3715,34 @@ fn yahoo_provider_rejects_msn_only_stock_commands() {
 }
 
 #[test]
+fn company_data_commands_report_an_index_as_unsupported() {
+    for (command, what) in [
+        ("profile", "profiles"),
+        ("financials", "financial statements"),
+        ("earnings", "earnings"),
+        ("sentiment", "sentiment"),
+        ("insights", "insights"),
+        ("news", "news"),
+    ] {
+        for (symbol, resolved) in [("IHSG", "^JKSE"), ("^JKSE", "^JKSE"), ("LQ45", "^JKLQ45")] {
+            let case = format!("stocks {command} {symbol}");
+            let error = run_error_json_for(
+                test_bin(&format!("index-{command}-unsupported"))
+                    .env("IDX_USE_MOCK_PROVIDER", "1")
+                    .args(["-o", "json", "stocks", command, symbol]),
+                "UNSUPPORTED",
+                &case,
+            );
+            assert_eq!(
+                error["message"],
+                format!("unsupported: {resolved}: indices do not have {what}"),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
 fn industry_only_msn_mock_fundamentals_are_rejected_for_analysis_commands() {
     let fixture = fixture_path("msn_keyratios_industry_only.json");
     let fixture_str = fixture

@@ -125,7 +125,7 @@ impl Financial<'_> {
         limit: usize,
         policy: CachePolicy,
     ) -> Result<Fetched<Vec<NewsItem>>, IdxError> {
-        let resolved = self.idx.resolve(symbol)?;
+        let resolved = self.idx.resolve_company(symbol, "news")?;
         // "ranked": entries cached before relevance ranking lack the field.
         let key = format!("{resolved}-{limit}-ranked");
         let provider = self.idx.provider.news_provider(&resolved)?;

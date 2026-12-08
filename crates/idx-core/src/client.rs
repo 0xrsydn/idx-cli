@@ -478,6 +478,13 @@ mod tests {
             unsupported_message(financial.insights("^JKSE", offline)),
             "^JKSE: indices do not have insights"
         );
+        for (symbol, resolved) in [("IHSG", "^JKSE"), ("^JKSE", "^JKSE"), ("LQ45", "^JKLQ45")] {
+            assert_eq!(
+                unsupported_message(financial.news(symbol, 10, offline)),
+                format!("{resolved}: indices do not have news"),
+                "{symbol}"
+            );
+        }
 
         assert!(
             matches!(
@@ -485,6 +492,13 @@ mod tests {
                 Err(IdxError::CacheMiss(_))
             ),
             "a stock still reaches the cache"
+        );
+        assert!(
+            matches!(
+                financial.news("BBCA", 10, offline),
+                Err(IdxError::CacheMiss(_))
+            ),
+            "a stock's news still reaches the cache"
         );
     }
 }
