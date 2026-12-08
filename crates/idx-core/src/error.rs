@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -115,6 +116,15 @@ impl IdxError {
         }
     }
 
+    pub fn check_date_order(from: NaiveDate, to: NaiveDate) -> Result<(), Self> {
+        if from > to {
+            return Err(Self::InvalidInput(format!(
+                "from date {from} is after to date {to}"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn is_upstream_wide(&self) -> bool {
         matches!(
             self,
@@ -187,6 +197,27 @@ mod tests {
         ] {
             assert!(!one_request.is_upstream_wide(), "{one_request:?}");
         }
+    }
+
+    #[test]
+    fn every_inverted_date_range_reads_the_same() {
+        use crate::corporate::types::CalendarRange;
+        use crate::movements::types::MovementQuery;
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
+        let inverted = [
+            IdxError::check_date_order(day(16), day(12)).unwrap_err(),
+            CalendarRange::from_args(Some("2026-10-16"), Some("2026-10-12"), day(18)).unwrap_err(),
+            MovementQuery::from_args(None, Some("2026-10-16"), Some("2026-10-12"), None, 1)
+                .unwrap_err(),
+        ];
+        for err in inverted {
+            assert_eq!(err.code(), ErrorCode::InvalidInput);
+            assert_eq!(
+                err.to_string(),
+                "invalid input: from date 2026-10-16 is after to date 2026-10-12"
+            );
+        }
+        assert!(IdxError::check_date_order(day(12), day(12)).is_ok());
     }
 
     const EVERY_CODE: [ErrorCode; 17] = [

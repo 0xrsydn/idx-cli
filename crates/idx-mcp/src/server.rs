@@ -518,7 +518,9 @@ broker's own status (local, foreign, state_owned), not its clients'. With `inves
 or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is \
 null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs \
 `board` all). `rounded` = true means figures of a million and more carry one decimal of \
-precision."
+precision. Indo Premier (IPOT) is the only source: PROVIDERUNAVAILABLE means it is down for \
+every ticker, so do not retry other tickers; get_foreign_flow (and get_orderbook, with a \
+Stockbit session) do not need IPOT."
     )]
     async fn get_broker_summary(&self, params: Parameters<BrokerParams>) -> ToolResult {
         let BrokerParams { symbol, scope } = params.0;
@@ -554,7 +556,9 @@ gross figures overstate their direction. `method` names the rules applied. With 
 foreign or domestic, shares are of that side's own buying (`buy_value`) and selling \
 (`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at \
 10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, \
-and `imbalance_bps` weighs the capped shares."
+and `imbalance_bps` weighs the capped shares. The broker summary comes from Indo Premier \
+(IPOT) only: PROVIDERUNAVAILABLE means it is down for every ticker; get_foreign_flow does \
+not need it."
     )]
     async fn analyze_bandar(&self, params: Parameters<BandarParams>) -> ToolResult {
         let BandarParams {
@@ -596,7 +600,9 @@ session (oldest first), with range totals; end of day. With `source` \"ipot\" (d
 `value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and \
 `non_regular_bps` are null, and `rounded` = true means one decimal of precision. With \
 \"idx\": exact foreign share counts on the regular board, values estimated at the session's \
-average price, the close, `change_bps` and `non_regular_bps`."
+average price, the close, `change_bps` and `non_regular_bps`. When `source` is omitted and \
+IPOT is down, a local server answers from \"idx\" instead, with `source` \"idx\" and a \
+`warnings` entry; a public server, or `source` \"ipot\", answers IPOT's error."
     )]
     async fn get_foreign_flow(&self, params: Parameters<FlowParams>) -> ToolResult {
         let FlowParams {
@@ -610,13 +616,19 @@ average price, the close, `change_bps` and `non_regular_bps`."
         self.live(move |idx| {
             let flow = idx.flow();
             let range = FlowRange::from_args(days, from.as_deref(), to.as_deref(), flow.today())?;
-            let source = source.as_deref().unwrap_or("ipot").parse()?;
-            if public && source == FlowSource::Idx {
-                return Err(IdxError::Unsupported(
+            let source = source.as_deref().map(str::parse).transpose()?;
+            match source {
+                Some(FlowSource::Idx) if public => Err(IdxError::Unsupported(
                     "source idx is not served by this public server; use ipot".to_string(),
-                ));
+                )),
+                None if !public => flow.foreign_ipot_or_idx(&symbol, range, CachePolicy::Default),
+                source => flow.foreign(
+                    &symbol,
+                    range,
+                    source.unwrap_or(FlowSource::Ipot),
+                    CachePolicy::Default,
+                ),
             }
-            flow.foreign(&symbol, range, source, CachePolicy::Default)
         })
         .await
     }

@@ -227,7 +227,8 @@ pub struct FlowParams {
     pub to: Option<String>,
     /// Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net
     /// value across all boards; "idx" gives exact share counts, the close and the non-regular
-    /// share, but needs curl-impersonate and may be blocked (HTTP 403).
+    /// share, but needs curl-impersonate and may be blocked (HTTP 403). Omit it to let a local
+    /// server fall back to "idx" when IPOT is down; "ipot" never falls back.
     #[serde(default)]
     #[schemars(schema_with = "flow_source_schema")]
     pub source: Option<String>,

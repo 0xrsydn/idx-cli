@@ -14,7 +14,7 @@ any.
 
 ## `analyze_bandar`
 
-Bandarmology for one or more IDX tickers from the broker summary: for the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral (within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose gross figures overstate their direction. `method` names the rules applied. With `investor` foreign or domestic, shares are of that side's own buying (`buy_value`) and selling (`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at 10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, and `imbalance_bps` weighs the capped shares.
+Bandarmology for one or more IDX tickers from the broker summary: for the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral (within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose gross figures overstate their direction. `method` names the rules applied. With `investor` foreign or domestic, shares are of that side's own buying (`buy_value`) and selling (`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at 10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, and `imbalance_bps` weighs the capped shares. The broker summary comes from Indo Premier (IPOT) only: PROVIDERUNAVAILABLE means it is down for every ticker; get_foreign_flow does not need it.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ Compare fundamental reports (growth, valuation, risk) across IDX tickers. Ticker
 
 ## `get_broker_summary`
 
-Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots over a session or date range, each with lots (1 lot = 100 shares), value and average price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs `board` all). `rounded` = true means figures of a million and more carry one decimal of precision.
+Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots over a session or date range, each with lots (1 lot = 100 shares), value and average price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs `board` all). `rounded` = true means figures of a million and more carry one decimal of precision. Indo Premier (IPOT) is the only source: PROVIDERUNAVAILABLE means it is down for every ticker, so do not retry other tickers; get_foreign_flow (and get_orderbook, with a Stockbit session) do not need IPOT.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -86,13 +86,13 @@ Corporate actions across IDX from the user's own Stockbit session, oldest first,
 
 ## `get_foreign_flow`
 
-Foreign investors' buying and selling of one IDX ticker, session by session (oldest first), with range totals; end of day. With `source` "ipot" (default): `foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, `value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and `non_regular_bps` are null, and `rounded` = true means one decimal of precision. With "idx": exact foreign share counts on the regular board, values estimated at the session's average price, the close, `change_bps` and `non_regular_bps`.
+Foreign investors' buying and selling of one IDX ticker, session by session (oldest first), with range totals; end of day. With `source` "ipot" (default): `foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, `value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and `non_regular_bps` are null, and `rounded` = true means one decimal of precision. With "idx": exact foreign share counts on the regular board, values estimated at the session's average price, the close, `change_bps` and `non_regular_bps`. When `source` is omitted and IPOT is down, a local server answers from "idx" instead, with `source` "idx" and a `warnings` entry; a public server, or `source` "ipot", answers IPOT's error.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `days` | integer | no | Latest sessions (default 10, at most 60). Omit when giving from/to. |
 | `from` | string | no | First session of a range, YYYY-MM-DD (at most 92 days). |
-| `source` | `ipot` / `idx` | no | Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net value across all boards; "idx" gives exact share counts, the close and the non-regular share, but needs curl-impersonate and may be blocked (HTTP 403). |
+| `source` | `ipot` / `idx` | no | Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net value across all boards; "idx" gives exact share counts, the close and the non-regular share, but needs curl-impersonate and may be blocked (HTTP 403). Omit it to let a local server fall back to "idx" when IPOT is down; "ipot" never falls back. |
 | `symbol` | string | yes | IDX ticker, e.g. "BBCA". |
 | `to` | string | no | Last session of the range, YYYY-MM-DD (default today). |
 

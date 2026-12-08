@@ -196,9 +196,10 @@ impl Investor {
             })
         };
         let (from_date, to_date) = (date("from", from)?, date("to", to)?);
-        if from_date >= to_date {
+        IdxError::check_date_order(from_date, to_date)?;
+        if from_date == to_date {
             return Err(IdxError::InvalidInput(format!(
-                "from ({from_date}) must be earlier than to ({to_date})"
+                "from and to are both {from_date}; changes need two different release dates"
             )));
         }
         let (from, to) = (from_date.to_string(), to_date.to_string());

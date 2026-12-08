@@ -167,10 +167,25 @@ fn run_error_json_for(cmd: &mut Command, code: &str, case: &str) -> Value {
         output.stdout.is_empty(),
         "{case}: error polluted stdout: {output:?}"
     );
-    let error: Value = serde_json::from_slice(&output.stderr).expect("stderr contains JSON error");
+    let mut lines = json_lines(&output.stderr);
+    let error = lines.pop().expect("stderr contains JSON error");
+    for diagnostic in &lines {
+        assert!(
+            ["info", "warning"].contains(&diagnostic["level"].as_str().unwrap_or_default()),
+            "{case}: only diagnostics come before the error: {diagnostic}"
+        );
+    }
     assert_eq!(error["error"], true, "{case}");
     assert_eq!(error["code"], code, "{case}");
     error
+}
+
+fn json_lines(stderr: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("every stderr line is JSON"))
+        .collect()
 }
 
 fn spawn_single_response_server(content_type: &str, body: impl Into<Vec<u8>>) -> String {
@@ -4622,6 +4637,125 @@ fn foreign_flow_from_ipot_by_default_gives_values_across_all_boards() {
     );
     assert!(table.contains("(1 session, IPOT)"), "{table}");
     assert!(table.contains("FOREIGN %"), "{table}");
+}
+
+#[test]
+fn a_default_flow_falls_back_to_idx_when_ipot_is_down_and_says_so() {
+    let output = mock_bin("flow-fallback")
+        .env("IDX_MOCK_IPOT_ERROR", "1")
+        .env("IDX_MOCK_TODAY", "2026-10-18")
+        .args(["-o", "json", "stocks", "flow", "BBCA", "--days", "3"])
+        .output()
+        .expect("run idx");
+    assert!(output.status.success(), "{output:?}");
+    let flow: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    assert_eq!(
+        flow["source"], "idx",
+        "the answer names the source that answered"
+    );
+    assert_eq!(flow["rounded"], false);
+    assert_eq!(flow["days"][2]["date"], "2026-10-16");
+    assert_eq!(flow["days"][2]["close"], 5175);
+    let warnings: Vec<Value> = json_lines(&output.stderr)
+        .into_iter()
+        .filter(|line| line["level"] == "warning")
+        .collect();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "a fallback is never silent: {warnings:?}"
+    );
+    let warning = warnings[0]["message"].as_str().unwrap_or_default();
+    assert!(
+        warning.contains("IPOT") && warning.contains("IDX"),
+        "{warning}"
+    );
+
+    let table = mock_bin("flow-fallback-table")
+        .env("IDX_MOCK_IPOT_ERROR", "1")
+        .env("IDX_MOCK_TODAY", "2026-10-18")
+        .args(["-o", "table", "stocks", "flow", "BBCA", "--days", "1"])
+        .output()
+        .expect("run idx");
+    assert!(table.status.success(), "{table:?}");
+    let stdout = String::from_utf8_lossy(&table.stdout);
+    assert!(stdout.contains("(1 session, IDX)"), "{stdout}");
+    assert!(
+        String::from_utf8_lossy(&table.stderr).starts_with("warning:"),
+        "{table:?}"
+    );
+}
+
+#[test]
+fn an_explicit_ipot_source_and_offline_runs_never_fall_back_to_idx() {
+    let root = test_env_dir("flow-no-fallback");
+    let flow = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_IPOT_ERROR", "1")
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json"])
+            .args(args);
+        cmd
+    };
+    run_success_json(&mut flow(&[
+        "stocks", "flow", "BBCA", "--days", "3", "--source", "idx",
+    ]));
+
+    let explicit = run_error_json_for(
+        &mut flow(&["stocks", "flow", "BBCA", "--days", "3", "--source", "ipot"]),
+        "PROVIDERUNAVAILABLE",
+        "--source ipot",
+    );
+    assert!(
+        explicit["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("IPOT"),
+        "{explicit}"
+    );
+    run_error_json_for(
+        &mut flow(&["--offline", "stocks", "flow", "BBCA", "--days", "3"]),
+        "CACHEMISS",
+        "offline: IDX sessions are cached, but an offline run reads IPOT's cache only",
+    );
+
+    let mut both_down = flow(&["stocks", "flow", "TLKM", "--days", "3", "--no-cache"]);
+    both_down.env("IDX_MOCK_ERROR", "1");
+    let error = run_error_json_for(&mut both_down, "PROVIDERUNAVAILABLE", "both down");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("IPOT"),
+        "with IDX down too, the error is IPOT's, the source asked for: {error}"
+    );
+}
+
+#[test]
+fn inverted_date_ranges_read_the_same_in_every_command() {
+    let inverted = "from date 2026-10-16 is after to date 2026-10-12";
+    for args in [
+        vec!["stocks", "broker", "BBCA"],
+        vec!["stocks", "bandar", "BBCA"],
+        vec!["stocks", "flow", "BBCA"],
+        vec!["stocks", "flow", "BBCA", "--source", "idx"],
+        vec!["stocks", "calendar"],
+        vec!["ownership", "movements", "BBCA"],
+        vec!["ownership", "changes"],
+    ] {
+        let case = args.join(" ");
+        let mut cmd = mock_bin("inverted-range");
+        cmd.env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json"])
+            .args(&args)
+            .args(["--from", "2026-10-16", "--to", "2026-10-12"]);
+        let error = run_error_json_for(&mut cmd, "INVALIDINPUT", &case);
+        assert_eq!(
+            error["message"],
+            format!("invalid input: {inverted}"),
+            "{case}"
+        );
+    }
 }
 
 #[test]
