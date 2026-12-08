@@ -226,6 +226,10 @@ cmd_prepare() {
       replace_literal "${root}/${file}" "\`${current}\`" "\`${version}\`"
     fi
   done
+  if [[ -f "${root}/web/scripts/gen-changelog.sh" ]]; then
+    bash "${root}/web/scripts/gen-changelog.sh" "${root}/CHANGELOG.md" \
+      >"${root}/web/src/content/docs/changelog.md"
+  fi
   (cd "$root" && cargo update --workspace --offline --quiet)
   trap - ERR
 

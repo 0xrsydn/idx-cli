@@ -90,6 +90,10 @@ EOF
   cat >"$checkout/web/src/content/docs/start/install.mdx" <<'EOF'
 Package version `0.4.0` downloads from the `v0.4.0` release.
 EOF
+  mkdir -p "$checkout/web/scripts"
+  cp "$repo_root/web/scripts/gen-changelog.sh" "$checkout/web/scripts/gen-changelog.sh"
+  bash "$checkout/web/scripts/gen-changelog.sh" "$checkout/CHANGELOG.md" \
+    >"$checkout/web/src/content/docs/changelog.md"
   cp "$repo_root/.github/workflows/release.yml" "$checkout/.github/workflows/release.yml"
   touch "$checkout/changes/unreleased/.gitkeep"
   (cd "$checkout" && cargo generate-lockfile --offline --quiet)
@@ -205,6 +209,11 @@ Package version `0.5.0` downloads from the `v0.5.0` release.
 EOF
 grep -q '^## \[0.5.0\] - ' "$checkout/CHANGELOG.md" || fail "prepare did not fold the changelog"
 grep -qF -- '- A fix. (#2)' "$checkout/CHANGELOG.md" || fail "prepare lost the entry's bullet"
+bash "$checkout/web/scripts/gen-changelog.sh" "$checkout/CHANGELOG.md" |
+  diff -u - "$checkout/web/src/content/docs/changelog.md" ||
+  fail "prepare left the web changelog page out of date"
+grep -q '^## \[0.5.0\] - ' "$checkout/web/src/content/docs/changelog.md" ||
+  fail "prepare did not add 0.5.0 to the web changelog page"
 [[ -f "$checkout/changes/unreleased/fix.md" ]] && fail "prepare left the folded entry"
 for line in \
   "  nix flake check -L" \
@@ -222,6 +231,13 @@ reset
 in_checkout checkout --quiet -b release/v0.4.1
 out="$(release prepare 0.4.1 2>&1)" || fail "prepare on a branch failed: ${out}"
 grep -q 'this is branch release/v0.4.1, not main' <<<"$out" || fail "prepare off main did not say so: ${out}"
+
+reset
+in_checkout rm --quiet -r web/scripts web/src/content/docs/changelog.md
+in_checkout commit --quiet -m "no web changelog page"
+out="$(release prepare 0.5.0 2>&1)" || fail "prepare without web/scripts/gen-changelog.sh failed: ${out}"
+[[ -e "$checkout/web/src/content/docs/changelog.md" ]] &&
+  fail "prepare wrote a web changelog page without web/scripts/gen-changelog.sh"
 
 # --- verify ----------------------------------------------------------------------
 
