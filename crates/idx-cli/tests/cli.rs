@@ -2819,6 +2819,41 @@ fn ownership_import_file_zip_archive_supports_releases_ticker_and_changes() {
     for ticker in ["AADI", "aadi", " aadi.jk "] {
         assert_eq!(changes_for(ticker), changes, "--ticker {ticker:?}");
     }
+    let unknown = bin_with_root(&root)
+        .args([
+            "-o",
+            "json",
+            "ownership",
+            "changes",
+            "--from",
+            "2026-01-30",
+            "--to",
+            "2026-02-27",
+            "--ticker",
+            "bbca",
+        ])
+        .output()
+        .expect("run changes");
+    assert_eq!(unknown.status.code(), Some(3), "{unknown:?}");
+    run_error_json(
+        bin_with_root(&root).args([
+            "-o",
+            "json",
+            "ownership",
+            "changes",
+            "--from",
+            "2026-01-30",
+            "--to",
+            "2026-02-27",
+            "--ticker",
+            "zzzz.jk",
+        ]),
+        "SYMBOLNOTFOUND",
+    );
+    Connection::open(&db_path)
+        .expect("open ownership db")
+        .execute("INSERT INTO tickers (code) VALUES ('BBCA')", [])
+        .expect("a ticker from another import");
     assert_eq!(changes_for("BBCA"), serde_json::json!([]));
     bin_with_root(&root)
         .args([

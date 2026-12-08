@@ -203,11 +203,15 @@ impl Investor {
             )));
         }
         let (from, to) = (from_date.to_string(), to_date.to_string());
-        let mut rows = db::query_changes(&*self.connect()?, &from, &to)?;
+        let conn = self.connect()?;
+        let mut rows = db::query_changes(&conn, &from, &to)?;
         if let Some(ticker) = ticker {
             let ticker = ticker.trim().to_uppercase();
-            let ticker = ticker.strip_suffix(".JK").unwrap_or(&ticker);
-            rows.retain(|row| row.ticker_code == ticker);
+            let code = ticker.strip_suffix(".JK").unwrap_or(&ticker);
+            if db::get_ticker_id(&conn, code)?.is_none() {
+                return Err(IdxError::SymbolNotFound(code.to_string()));
+            }
+            rows.retain(|row| row.ticker_code == code);
         }
         Ok(rows)
     }

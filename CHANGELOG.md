@@ -70,6 +70,7 @@ folded in here at release time.
 - `ownership search`, `ownership entity`, `search_investors` and `get_investor_holdings` ignore punctuation differences and prefer entities with holdings in the latest release when matches tie. (#118)
 - Weekly and monthly history from Yahoo starts on a whole week (Monday 00:00 WIB) or month (1st 00:00 WIB) instead of clipping the leading bar to the range start (`--period 5d --interval 1wk` now gives the full week's open and volume rather than a partial week, and `1y` monthly no longer drops its first month). (#119)
 - `ownership changes` and `get_ownership_changes` no longer report false exit/re-entry pairs when two KSEI releases differ only by an apostrophe (`MOHAMAD AS'AD`) or an inner space (`AJB BUMI PUTERA 1912`, `SUMBER ARUS MULIA`, `BUDIMAN TJAHYADI KARTA`): apostrophes are stripped in canonical names (schema v3, migrated automatically on open) and unambiguous per-ticker space-variant exits/entries are paired into one change (or dropped when unchanged). (#121)
+- Investors that KSEI respells only by an inner space on the same ticker between releases (such as `AJB BUMI PUTERA 1912` → `AJB BUMIPUTERA 1912`) are now merged into one entity in the ownership database (schema v4, migrated on write-access open and on future imports), so `ownership search`, `ownership entity`, `search_investors` and `get_investor_holdings` resolve either spelling to the investor's current holdings. (#123)
 
 ### Improvements
 
@@ -81,6 +82,8 @@ folded in here at release time.
 - idx-mcp's `/healthz` reads the ownership database at most every 5 seconds, so a flood of health checks cannot tie up its blocking threads. (#115)
 - `idx ownership changes --ticker <SYMBOL>` filters the diff to a single ticker, matching MCP `get_ownership_changes`. (#121)
 - `idx stocks flow` without `--source` now falls back automatically to IDX's trading summary when IPOT is down (warning on stderr and reporting `source: idx`); `--source ipot` and `--offline` never fall back. `stocks broker` and `stocks bandar` help now notes that IPOT is their only source while `stocks flow` and `stocks orderbook` keep working during an IPOT outage. (#122)
+- After IPOT fails with an upstream-wide outage (5xx, timeout or rate limit), `stocks broker`, `stocks bandar` and `stocks flow` remember the outage in the cache for 60 seconds (across commands too), failing fast or falling back to IDX without re-probing IPOT; `--no-cache` bypasses the pause and clears it on recovery, and IPOT's HTTP timeout drops from 20 s to 10 s. (#124)
+- `idx --offline stocks flow` without `--source` serves cached IDX trading summary sessions (with a warning and `source: idx`) when no IPOT sessions are cached; `--offline --source ipot` still fails with `CACHEMISS`. (#124)
 
 ### Output Changes
 
@@ -138,6 +141,8 @@ folded in here at release time.
 - `get_ownership_changes` accepts tickers with a `.JK` suffix (e.g. `bbca.jk`), and `ownership changes` / `get_ownership_changes` fold exit/entry pairs whose names differ only by an apostrophe or inner space. (#121)
 - MCP `get_foreign_flow` with `source` omitted falls back to `idx` on a local server when IPOT is down (reporting `source: "idx"` and a `warnings` entry); `--public` servers and explicit `source: "ipot"` still return `PROVIDERUNAVAILABLE`. `get_foreign_flow`, `get_broker_summary` and `analyze_bandar` descriptions note this fallback and what still works during an IPOT outage. (#122)
 - Inverted date ranges now return the same `INVALIDINPUT` wording (`from date X is after to date Y`) across `broker`, `bandar`, `flow`, `calendar`, `movements`, and `ownership changes` (CLI and MCP). (#122)
+- `idx ownership changes --ticker <SYMBOL>` and MCP `get_ownership_changes` now fail with `SYMBOLNOTFOUND` (exit `3`) when `ticker` is unknown, while a known ticker with no changes still returns `[]`. (#123)
+- MCP `get_foreign_flow`, `get_broker_summary` and `analyze_bandar` skip re-probing IPOT for 60 seconds after an outage, answering `PROVIDERUNAVAILABLE` immediately with `(N s ago; idx waits 60 s before asking IPOT again)` (or falling back to `idx` immediately for `get_foreign_flow` on a local server). (#124)
 
 ### Docs
 
