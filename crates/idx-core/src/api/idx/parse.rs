@@ -32,7 +32,7 @@ struct StockSummaryRawRow {
 
 fn whole(value: Option<f64>) -> Option<i64> {
     value
-        .filter(|value| value.is_finite())
+        .filter(|value| (0.0..i64::MAX as f64).contains(value))
         .map(|value| value.round() as i64)
 }
 
@@ -103,6 +103,16 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_stock_summary_reads_negative_or_overflowing_figures_as_missing() {
+        let raw = r#"{"data":[{"Date":"2026-10-16T00:00:00","StockCode":"bbca ","Close":-1,"Volume":1e300,"Value":5.6,"High":-0.0}]}"#;
+        let rows = parse_stock_summary(raw, date(2026, 10, 16)).unwrap();
+        assert_eq!(rows[0].code, "BBCA");
+        assert_eq!(rows[0].close, None, "no stock closes below zero");
+        assert_eq!(rows[0].volume, None, "1e300 shares is not i64::MAX shares");
+        assert_eq!((rows[0].value, rows[0].high), (Some(6), Some(0)));
+    }
+
+    #[test]
     fn test_parse_stock_summary_keeps_only_the_requested_session() {
         assert!(
             parse_stock_summary(SATURDAY, date(2026, 10, 17))
@@ -117,5 +127,77 @@ mod tests {
             parse_stock_summary("<html>Just a moment...</html>", date(2026, 10, 16)),
             Err(IdxError::ParseError(_))
         ));
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+        use crate::mutation;
+
+        const SESSIONS: &[(&str, (i32, u32, u32))] = &[
+            (
+                include_str!("../../../tests/fixtures/idx_stocksummary_20261012.json"),
+                (2026, 10, 12),
+            ),
+            (
+                include_str!("../../../tests/fixtures/idx_stocksummary_20261013.json"),
+                (2026, 10, 13),
+            ),
+            (
+                include_str!("../../../tests/fixtures/idx_stocksummary_20261014.json"),
+                (2026, 10, 14),
+            ),
+            (
+                include_str!("../../../tests/fixtures/idx_stocksummary_20261015.json"),
+                (2026, 10, 15),
+            ),
+            (
+                include_str!("../../../tests/fixtures/idx_stocksummary_20261016.json"),
+                (2026, 10, 16),
+            ),
+            (
+                include_str!("../../../tests/fixtures/idx_stocksummary_20261017.json"),
+                (2026, 10, 17),
+            ),
+        ];
+
+        proptest! {
+            #[test]
+            fn a_mutated_stock_summary_is_that_sessions_rows_within_bounds_or_an_error(
+                (fixture, (y, m, d)) in prop::sample::select(SESSIONS),
+                edits in mutation::json_edits(),
+            ) {
+                let date = NaiveDate::from_ymd_opt(y, m, d).unwrap();
+                let Ok(rows) = parse_stock_summary(&mutation::apply_json(fixture, &edits), date) else {
+                    return Ok(());
+                };
+                for row in rows {
+                    prop_assert_eq!(row.date, date, "another session's row passed as this one's");
+                    prop_assert_eq!(&row.code, &row.code.trim().to_ascii_uppercase(), "codes are trimmed and upper case");
+                    for (name, figure) in [
+                        ("previous", row.previous),
+                        ("high", row.high),
+                        ("low", row.low),
+                        ("close", row.close),
+                        ("volume", row.volume),
+                        ("value", row.value),
+                        ("frequency", row.frequency),
+                        ("foreign_buy", row.foreign_buy),
+                        ("foreign_sell", row.foreign_sell),
+                        ("non_regular_volume", row.non_regular_volume),
+                        ("non_regular_value", row.non_regular_value),
+                    ] {
+                        prop_assert!(
+                            figure.is_none_or(|figure| (0..i64::MAX).contains(&figure)),
+                            "{} {} {:?} is negative or saturated",
+                            row.code,
+                            name,
+                            figure
+                        );
+                    }
+                }
+            }
+        }
     }
 }

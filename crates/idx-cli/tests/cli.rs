@@ -167,10 +167,25 @@ fn run_error_json_for(cmd: &mut Command, code: &str, case: &str) -> Value {
         output.stdout.is_empty(),
         "{case}: error polluted stdout: {output:?}"
     );
-    let error: Value = serde_json::from_slice(&output.stderr).expect("stderr contains JSON error");
+    let mut lines = json_lines(&output.stderr);
+    let error = lines.pop().expect("stderr contains JSON error");
+    for diagnostic in &lines {
+        assert!(
+            ["info", "warning"].contains(&diagnostic["level"].as_str().unwrap_or_default()),
+            "{case}: only diagnostics come before the error: {diagnostic}"
+        );
+    }
     assert_eq!(error["error"], true, "{case}");
     assert_eq!(error["code"], code, "{case}");
     error
+}
+
+fn json_lines(stderr: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("every stderr line is JSON"))
+        .collect()
 }
 
 fn spawn_single_response_server(content_type: &str, body: impl Into<Vec<u8>>) -> String {
@@ -677,6 +692,63 @@ fn msn_financials_offline_ignores_statements_cached_before_scale_normalization()
             .env("IDX_USE_MOCK_PROVIDER", "1")
             .args(["-o", "json", "--offline", "stocks", "financials", "BBCA"]),
         "CACHEMISS",
+    );
+}
+
+#[test]
+fn a_quote_cached_before_idx_versions_were_recorded_misses_quietly_unless_verbose() {
+    let root = test_env_dir("quote-cached-without-idx-version");
+    let bucket = root.join("cache").join("idx").join("yahoo-quote");
+    fs::create_dir_all(&bucket).expect("create quote bucket");
+    let entry = bucket.join("BBCA.JK.json");
+    let cached_by_an_older_idx = serde_json::json!({
+        "fetched_at": chrono::Utc::now().to_rfc3339(),
+        "ttl_secs": 3600,
+        "schema_version": 1,
+        "data": {"symbol": "BBCA.JK", "price": 1}
+    })
+    .to_string();
+    fs::write(&entry, &cached_by_an_older_idx).expect("write pre-0.6.0 entry");
+    let quote = |args: &[&str]| {
+        bin_with_root(&root)
+            .env("IDX_PROVIDER", "yahoo")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(args)
+            .output()
+            .expect("run quote")
+    };
+
+    run_error_json_for(
+        bin_with_root(&root)
+            .env("IDX_PROVIDER", "yahoo")
+            .env("IDX_USE_MOCK_PROVIDER", "1")
+            .args(["-o", "json", "--offline", "stocks", "quote", "BBCA"]),
+        "CACHEMISS",
+        "offline, the old entry is a miss and stderr holds only the error",
+    );
+    let verbose = quote(&["-v", "--offline", "stocks", "quote", "BBCA"]);
+    let said = String::from_utf8_lossy(&verbose.stderr);
+    assert!(
+        said.contains("was cached by an older version of idx (schema 1), treating as miss"),
+        "{said}"
+    );
+    assert!(!said.contains("idx \"\""), "{said}");
+    assert_eq!(
+        fs::read_to_string(&entry).expect("read entry"),
+        cached_by_an_older_idx,
+        "--offline never rewrites the cache"
+    );
+
+    let online = quote(&["stocks", "quote", "BBCA"]);
+    assert!(online.status.success(), "{online:?}");
+    let said = String::from_utf8_lossy(&online.stderr);
+    assert!(!said.contains("cached by"), "{said}");
+    let rewritten: Value =
+        serde_json::from_str(&fs::read_to_string(&entry).expect("read entry")).expect("json");
+    assert_eq!(
+        rewritten["idx_version"],
+        env!("CARGO_PKG_VERSION"),
+        "the next fetch overwrites the old entry"
     );
 }
 
@@ -2729,6 +2801,76 @@ fn ownership_import_file_zip_archive_supports_releases_ticker_and_changes() {
     assert_eq!(local_cp["old_bps"].as_i64(), Some(6481));
     assert_eq!(local_cp["new_bps"].as_i64(), Some(6467));
     assert_eq!(local_cp["delta_bps"].as_i64(), Some(-14));
+
+    let changes_for = |ticker: &str| {
+        run_success_json(bin_with_root(&root).args([
+            "-o",
+            "json",
+            "ownership",
+            "changes",
+            "--from",
+            "2026-01-30",
+            "--to",
+            "2026-02-27",
+            "--ticker",
+            ticker,
+        ]))
+    };
+    for ticker in ["AADI", "aadi", " aadi.jk "] {
+        assert_eq!(changes_for(ticker), changes, "--ticker {ticker:?}");
+    }
+    let unknown = bin_with_root(&root)
+        .args([
+            "-o",
+            "json",
+            "ownership",
+            "changes",
+            "--from",
+            "2026-01-30",
+            "--to",
+            "2026-02-27",
+            "--ticker",
+            "bbca",
+        ])
+        .output()
+        .expect("run changes");
+    assert_eq!(unknown.status.code(), Some(3), "{unknown:?}");
+    run_error_json(
+        bin_with_root(&root).args([
+            "-o",
+            "json",
+            "ownership",
+            "changes",
+            "--from",
+            "2026-01-30",
+            "--to",
+            "2026-02-27",
+            "--ticker",
+            "zzzz.jk",
+        ]),
+        "SYMBOLNOTFOUND",
+    );
+    Connection::open(&db_path)
+        .expect("open ownership db")
+        .execute("INSERT INTO tickers (code) VALUES ('BBCA')", [])
+        .expect("a ticker from another import");
+    assert_eq!(changes_for("BBCA"), serde_json::json!([]));
+    bin_with_root(&root)
+        .args([
+            "ownership",
+            "changes",
+            "--from",
+            "2026-01-30",
+            "--to",
+            "2026-02-27",
+            "--ticker",
+            "bbca",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "No changes found for BBCA between 2026-01-30 and 2026-02-27.",
+        ));
 }
 
 #[test]
@@ -3815,7 +3957,11 @@ fn msn_screen_with_no_matching_stocks_is_an_empty_result() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("MSN's low-pe list currently has no IDX entries"),
+        "{output:?}"
+    );
     let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(rows, serde_json::json!([]));
 
@@ -4327,6 +4473,122 @@ fn bandar_errors_follow_the_output_contract() {
 }
 
 #[test]
+fn an_ipot_outage_costs_one_request_not_one_per_symbol_or_session() {
+    let root = test_env_dir("ipot-outage");
+    let log = root.join("broker-requests.log");
+    let requests = || {
+        let count = fs::read_to_string(&log).unwrap_or_default().lines().count();
+        let _ = fs::remove_file(&log);
+        count
+    };
+    let down = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_ERROR", "1")
+            .env("IDX_MOCK_BROKER_LOG", &log)
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json", "stocks"])
+            .args(args);
+        cmd
+    };
+
+    run_error_json(
+        &mut down(&["bandar", "BBCA,BBRI,TLKM,ASII,BMRI,GOTO"]),
+        "PROVIDERUNAVAILABLE",
+    );
+    assert_eq!(
+        requests(),
+        1,
+        "issue #1: six tickers over the latest-session search ask a down IPOT once"
+    );
+
+    let cooling = run_error_json_for(
+        &mut down(&["flow", "BBCA", "--days", "20", "--source", "ipot"]),
+        "PROVIDERUNAVAILABLE",
+        "flow within a minute of the outage",
+    );
+    assert_eq!(
+        requests(),
+        0,
+        "IPOT failed seconds ago, so the next command does not ask it again"
+    );
+    assert!(
+        cooling["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("idx waits 60 s before asking IPOT again"),
+        "{cooling}"
+    );
+
+    run_error_json(
+        &mut down(&["flow", "BBCA", "--days", "20", "--no-cache"]),
+        "PROVIDERUNAVAILABLE",
+    );
+    assert_eq!(
+        requests(),
+        1,
+        "--no-cache asks IPOT anyway, and a flow stops at the first unanswered session"
+    );
+
+    let fresh_root = test_env_dir("ipot-outage-flow");
+    let mut flow = mock_bin_with_root(&fresh_root);
+    flow.env("IDX_MOCK_ERROR", "1")
+        .env("IDX_MOCK_BROKER_LOG", &log)
+        .env("IDX_MOCK_TODAY", "2026-10-18")
+        .args(["-o", "json", "stocks", "flow", "BBCA", "--days", "20"]);
+    run_error_json(&mut flow, "PROVIDERUNAVAILABLE");
+    assert_eq!(
+        requests(),
+        1,
+        "a flow stops at the first unanswered session"
+    );
+}
+
+#[test]
+fn an_offline_flow_after_an_ipot_outage_reads_the_idx_sessions_the_fallback_cached() {
+    let root = test_env_dir("flow-offline-after-fallback");
+    let flow = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_IPOT_ERROR", "1")
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json"])
+            .args(args);
+        cmd
+    };
+    let online = run_success_json(&mut flow(&["stocks", "flow", "BBRI", "--days", "3"]));
+    assert_eq!(online["source"], "idx", "{online}");
+
+    let output = flow(&["--offline", "stocks", "flow", "BBRI", "--days", "3"])
+        .output()
+        .expect("run the offline flow");
+    assert!(output.status.success(), "{output:?}");
+    let offline: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    assert_eq!(offline["source"], "idx", "{offline}");
+    assert_eq!(offline["days"], online["days"]);
+    let warnings = json_lines(&output.stderr);
+    assert!(
+        warnings.iter().any(|line| line["level"] == "warning"
+            && line["message"]
+                == "no cached IPOT foreign flow for BBRI.JK; serving cached IDX trading summary"),
+        "an offline fallback is never silent: {warnings:?}"
+    );
+
+    run_error_json_for(
+        &mut flow(&[
+            "--offline",
+            "stocks",
+            "flow",
+            "BBRI",
+            "--days",
+            "3",
+            "--source",
+            "ipot",
+        ]),
+        "CACHEMISS",
+        "--offline --source ipot reads IPOT's cache only",
+    );
+}
+
+#[test]
 fn foreign_flow_from_idx_reads_sessions_oldest_first() {
     let flow = run_success_json(
         mock_bin("flow-json")
@@ -4486,6 +4748,134 @@ fn foreign_flow_from_ipot_by_default_gives_values_across_all_boards() {
     );
     assert!(table.contains("(1 session, IPOT)"), "{table}");
     assert!(table.contains("FOREIGN %"), "{table}");
+}
+
+#[test]
+fn a_default_flow_falls_back_to_idx_when_ipot_is_down_and_says_so() {
+    let output = mock_bin("flow-fallback")
+        .env("IDX_MOCK_IPOT_ERROR", "1")
+        .env("IDX_MOCK_TODAY", "2026-10-18")
+        .args(["-o", "json", "stocks", "flow", "BBCA", "--days", "3"])
+        .output()
+        .expect("run idx");
+    assert!(output.status.success(), "{output:?}");
+    let flow: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    assert_eq!(
+        flow["source"], "idx",
+        "the answer names the source that answered"
+    );
+    assert_eq!(flow["rounded"], false);
+    assert_eq!(flow["days"][2]["date"], "2026-10-16");
+    assert_eq!(flow["days"][2]["close"], 5175);
+    let warnings: Vec<Value> = json_lines(&output.stderr)
+        .into_iter()
+        .filter(|line| line["level"] == "warning")
+        .collect();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "a fallback is never silent: {warnings:?}"
+    );
+    let warning = warnings[0]["message"].as_str().unwrap_or_default();
+    assert!(
+        warning.contains("IPOT") && warning.contains("IDX"),
+        "{warning}"
+    );
+
+    let table = mock_bin("flow-fallback-table")
+        .env("IDX_MOCK_IPOT_ERROR", "1")
+        .env("IDX_MOCK_TODAY", "2026-10-18")
+        .args(["-o", "table", "stocks", "flow", "BBCA", "--days", "1"])
+        .output()
+        .expect("run idx");
+    assert!(table.status.success(), "{table:?}");
+    let stdout = String::from_utf8_lossy(&table.stdout);
+    assert!(stdout.contains("(1 session, IDX)"), "{stdout}");
+    assert!(
+        String::from_utf8_lossy(&table.stderr).starts_with("warning:"),
+        "{table:?}"
+    );
+}
+
+#[test]
+fn an_explicit_ipot_source_never_falls_back_to_idx() {
+    let root = test_env_dir("flow-no-fallback");
+    let flow = |args: &[&str]| {
+        let mut cmd = mock_bin_with_root(&root);
+        cmd.env("IDX_MOCK_IPOT_ERROR", "1")
+            .env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json"])
+            .args(args);
+        cmd
+    };
+    run_success_json(&mut flow(&[
+        "stocks", "flow", "BBCA", "--days", "3", "--source", "idx",
+    ]));
+
+    let explicit = run_error_json_for(
+        &mut flow(&["stocks", "flow", "BBCA", "--days", "3", "--source", "ipot"]),
+        "PROVIDERUNAVAILABLE",
+        "--source ipot",
+    );
+    assert!(
+        explicit["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("IPOT"),
+        "{explicit}"
+    );
+    run_error_json_for(
+        &mut flow(&[
+            "--offline",
+            "stocks",
+            "flow",
+            "BBCA",
+            "--days",
+            "3",
+            "--source",
+            "ipot",
+        ]),
+        "CACHEMISS",
+        "offline: IDX sessions are cached, but --source ipot reads IPOT's cache only",
+    );
+
+    let mut both_down = flow(&["stocks", "flow", "TLKM", "--days", "3", "--no-cache"]);
+    both_down.env("IDX_MOCK_ERROR", "1");
+    let error = run_error_json_for(&mut both_down, "PROVIDERUNAVAILABLE", "both down");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("IPOT"),
+        "with IDX down too, the error is IPOT's, the source asked for: {error}"
+    );
+}
+
+#[test]
+fn inverted_date_ranges_read_the_same_in_every_command() {
+    let inverted = "from date 2026-10-16 is after to date 2026-10-12";
+    for args in [
+        vec!["stocks", "broker", "BBCA"],
+        vec!["stocks", "bandar", "BBCA"],
+        vec!["stocks", "flow", "BBCA"],
+        vec!["stocks", "flow", "BBCA", "--source", "idx"],
+        vec!["stocks", "calendar"],
+        vec!["ownership", "movements", "BBCA"],
+        vec!["ownership", "changes"],
+    ] {
+        let case = args.join(" ");
+        let mut cmd = mock_bin("inverted-range");
+        cmd.env("IDX_MOCK_TODAY", "2026-10-18")
+            .args(["-o", "json"])
+            .args(&args)
+            .args(["--from", "2026-10-16", "--to", "2026-10-12"]);
+        let error = run_error_json_for(&mut cmd, "INVALIDINPUT", &case);
+        assert_eq!(
+            error["message"],
+            format!("invalid input: {inverted}"),
+            "{case}"
+        );
+    }
 }
 
 #[test]

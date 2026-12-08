@@ -5,9 +5,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, Utc, Weekday};
+
+use crate::api::idx_offset;
 use crate::api::types::{Interval, Period};
 use crate::curl_impersonate;
 use crate::error::IdxError;
+use crate::market::quote_session;
 use crate::runtime;
 
 use super::raw_types::{ChartResponse, QuoteSummaryResponse};
@@ -54,6 +58,14 @@ impl YahooClient {
         format!(
             "{BASE_URL}/v8/finance/chart/{symbol}?range={}&interval={}",
             period.as_str(),
+            interval.as_str()
+        )
+    }
+
+    fn chart_url_between(symbol: &str, (start, end): (i64, i64), interval: &Interval) -> String {
+        let symbol = Self::yahoo_symbol(symbol);
+        format!(
+            "{BASE_URL}/v8/finance/chart/{symbol}?period1={start}&period2={end}&interval={}",
             interval.as_str()
         )
     }
@@ -233,9 +245,21 @@ impl YahooClient {
         period: &Period,
         interval: &Interval,
     ) -> Result<ChartResponse, IdxError> {
-        let url = Self::chart_url(symbol, period, interval);
+        self.fetch_chart_url(symbol, &Self::chart_url(symbol, period, interval))
+    }
+
+    pub(super) fn fetch_chart_between(
+        &self,
+        symbol: &str,
+        bounds: (i64, i64),
+        interval: &Interval,
+    ) -> Result<ChartResponse, IdxError> {
+        self.fetch_chart_url(symbol, &Self::chart_url_between(symbol, bounds, interval))
+    }
+
+    fn fetch_chart_url(&self, symbol: &str, url: &str) -> Result<ChartResponse, IdxError> {
         let response = self
-            .retry_rate_limited(|| self.agent.get(&url).header("User-Agent", USER_AGENT).call())?;
+            .retry_rate_limited(|| self.agent.get(url).header("User-Agent", USER_AGENT).call())?;
 
         match response {
             Ok(ok) => ok
@@ -298,6 +322,57 @@ impl YahooClient {
     }
 }
 
+pub(super) fn whole_period_bounds(
+    period: &Period,
+    interval: &Interval,
+    now: DateTime<Utc>,
+) -> Option<(i64, i64)> {
+    if matches!(interval, Interval::Day) {
+        return None;
+    }
+    let start = interval
+        .period_start(first_day_of(period, now))
+        .and_time(NaiveTime::MIN)
+        .and_local_timezone(idx_offset())
+        .single()?;
+    Some((start.timestamp(), now.timestamp()))
+}
+
+fn first_day_of(period: &Period, now: DateTime<Utc>) -> NaiveDate {
+    let months = match period {
+        Period::OneDay => return quote_session(now),
+        Period::FiveDays => return weekdays_before(quote_session(now), 4),
+        Period::OneMonth => 1,
+        Period::ThreeMonths => 3,
+        Period::SixMonths => 6,
+        Period::OneYear => 12,
+        Period::TwoYears => 24,
+        Period::FiveYears => 60,
+    };
+    let today = now.with_timezone(&idx_offset()).date_naive();
+    let mut day = today
+        .checked_sub_months(Months::new(months))
+        .unwrap_or(today);
+    while is_weekend(day) {
+        day = day + Days::new(1);
+    }
+    day
+}
+
+fn weekdays_before(mut day: NaiveDate, count: usize) -> NaiveDate {
+    for _ in 0..count {
+        day = day - Days::new(1);
+        while is_weekend(day) {
+            day = day - Days::new(1);
+        }
+    }
+    day
+}
+
+fn is_weekend(day: NaiveDate) -> bool {
+    matches!(day.weekday(), Weekday::Sat | Weekday::Sun)
+}
+
 fn jitter() -> Duration {
     Duration::from_millis(fastrand::u64(0..100))
 }
@@ -310,8 +385,148 @@ impl Drop for YahooClient {
 
 #[cfg(test)]
 mod tests {
-    use super::YahooClient;
+    use super::{YahooClient, whole_period_bounds};
+    use crate::api::types::{Interval, Period};
     use std::time::Duration;
+
+    fn wib(raw: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(&format!("{raw}+07:00"))
+            .unwrap()
+            .to_utc()
+    }
+
+    fn start_in_wib(period: &Period, interval: &Interval, now: &str) -> Option<String> {
+        whole_period_bounds(period, interval, wib(now)).map(|(start, end)| {
+            assert_eq!(end, wib(now).timestamp(), "the window runs up to now");
+            chrono::DateTime::from_timestamp(start, 0)
+                .unwrap()
+                .with_timezone(&crate::api::idx_offset())
+                .format("%Y-%m-%dT%H:%M:%S")
+                .to_string()
+        })
+    }
+
+    #[test]
+    fn weekly_and_monthly_windows_start_on_a_monday_or_the_first() {
+        let now = "2026-12-08T12:00:00";
+        for (period, week, month) in [
+            (Period::OneDay, "2026-12-07", "2026-12-01"),
+            (Period::FiveDays, "2026-11-30", "2026-12-01"),
+            (Period::OneMonth, "2026-11-09", "2026-11-01"),
+            (Period::ThreeMonths, "2026-09-07", "2026-09-01"),
+            (Period::SixMonths, "2026-06-08", "2026-06-01"),
+            (Period::OneYear, "2025-12-08", "2025-12-01"),
+            (Period::TwoYears, "2024-12-09", "2024-12-01"),
+            (Period::FiveYears, "2021-12-06", "2021-12-01"),
+        ] {
+            for (interval, start) in [(Interval::Week, week), (Interval::Month, month)] {
+                assert_eq!(
+                    start_in_wib(&period, &interval, now).as_deref(),
+                    Some(format!("{start}T00:00:00").as_str()),
+                    "{period:?} of {interval:?} bars at {now} WIB: Yahoo's range=5d&interval=1wk summed \
+                     the week of 2026-11-30 only from Wednesday, range=1y&interval=1mo left out 2025-12"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn daily_bars_keep_yahoo_range() {
+        for period in Period::ALL {
+            assert_eq!(
+                whole_period_bounds(&period, &Interval::Day, wib("2026-12-08T12:00:00")),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn short_windows_count_sessions_and_long_ones_skip_a_starting_weekend() {
+        for (period, interval, now, start) in [
+            (
+                Period::OneDay,
+                Interval::Week,
+                "2026-12-07T08:59:59",
+                "2026-11-30",
+            ),
+            (
+                Period::OneDay,
+                Interval::Week,
+                "2026-12-07T09:00:00",
+                "2026-12-07",
+            ),
+            (
+                Period::FiveDays,
+                Interval::Week,
+                "2026-12-05T10:00:00",
+                "2026-11-30",
+            ),
+            (
+                Period::FiveDays,
+                Interval::Week,
+                "2026-12-04T17:00:00",
+                "2026-11-30",
+            ),
+            (
+                Period::FiveDays,
+                Interval::Week,
+                "2026-12-03T17:00:00",
+                "2026-11-23",
+            ),
+            (
+                Period::FiveDays,
+                Interval::Month,
+                "2026-12-03T17:00:00",
+                "2026-11-01",
+            ),
+            (
+                Period::OneDay,
+                Interval::Month,
+                "2026-12-01T08:00:00",
+                "2026-11-01",
+            ),
+            (
+                Period::OneMonth,
+                Interval::Month,
+                "2026-03-31T12:00:00",
+                "2026-03-01",
+            ),
+            (
+                Period::OneMonth,
+                Interval::Week,
+                "2026-03-31T12:00:00",
+                "2026-03-02",
+            ),
+            (
+                Period::OneMonth,
+                Interval::Month,
+                "2026-03-27T12:00:00",
+                "2026-02-01",
+            ),
+        ] {
+            assert_eq!(
+                start_in_wib(&period, &interval, now).as_deref(),
+                Some(format!("{start}T00:00:00").as_str()),
+                "{period:?} of {interval:?} bars at {now} WIB (2026-12-04 is a Friday, 2026-02-28 a Saturday)"
+            );
+        }
+    }
+
+    #[test]
+    fn chart_urls_name_a_range_or_explicit_bounds() {
+        assert_eq!(
+            YahooClient::chart_url("BBCA.JK", &Period::FiveDays, &Interval::Day),
+            "https://query2.finance.yahoo.com/v8/finance/chart/BBCA.JK?range=5d&interval=1d"
+        );
+        assert_eq!(
+            YahooClient::chart_url_between(
+                "^JKSE",
+                (1_796_403_600, 1_796_709_600),
+                &Interval::Week
+            ),
+            "https://query2.finance.yahoo.com/v8/finance/chart/%5EJKSE?period1=1796403600&period2=1796709600&interval=1wk"
+        );
+    }
 
     /// Yahoo lists an index without the exchange suffix idx resolves it to.
     #[test]

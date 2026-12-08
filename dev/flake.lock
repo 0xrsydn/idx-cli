@@ -1,0 +1,28 @@
+{
+  "nodes": {
+    "ephyra": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793306410,
+        "narHash": "sha256-e0TEEsXPk1LhK5y6Of4rUOikXv5dPLra9DDNiyKq2o4=",
+        "owner": "datadog-labs",
+        "repo": "ephyra",
+        "rev": "3a50d838248f7ae4858e0a4c1127b3ea4f2b938b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "datadog-labs",
+        "ref": "v0.0.1",
+        "repo": "ephyra",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "ephyra": "ephyra"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

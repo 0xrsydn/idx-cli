@@ -14,7 +14,7 @@ any.
 
 ## `analyze_bandar`
 
-Bandarmology for one or more IDX tickers from the broker summary: for the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral (within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose gross figures overstate their direction. `method` names the rules applied. With `investor` foreign or domestic, shares are of that side's own buying (`buy_value`) and selling (`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at 10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, and `imbalance_bps` weighs the capped shares.
+Bandarmology for one or more IDX tickers from the broker summary: for the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral (within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose gross figures overstate their direction. `method` names the rules applied. With `investor` foreign or domestic, shares are of that side's own buying (`buy_value`) and selling (`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at 10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, and `imbalance_bps` weighs the capped shares. The broker summary comes from Indo Premier (IPOT) only: PROVIDERUNAVAILABLE means it is down for every ticker; get_foreign_flow does not need it.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ Bandarmology for one or more IDX tickers from the broker summary: for the top 1,
 
 ## `analyze_stock`
 
-Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over traded sessions only: its `as_of` and `current_price` are the last trade, so a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest IDX session. Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
+Analyze one IDX ticker: technical signals (trend, RSI, MACD, moving averages) and fundamental growth, valuation, and risk ratings. Technical indicators run over closed sessions the stock traded in: today's unfinished daily bar is left out until the session closes (16:15 WIB), so `as_of`, `current_price` and `volume.ratio20` are those of the last closed session, and a suspended stock reads as of the day it stopped trading, with `behind_session` true when that day is before the latest closed IDX session. Analyses that fail are listed under `errors`; the call fails only if every analysis fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -41,11 +41,11 @@ Compare fundamental reports (growth, valuation, risk) across IDX tickers. Ticker
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20. |
+| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20. |
 
 ## `get_broker_summary`
 
-Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots over a session or date range, each with lots (1 lot = 100 shares), value and average price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs `board` all). `rounded` = true means figures of a million and more carry one decimal of precision.
+Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots over a session or date range, each with lots (1 lot = 100 shares), value and average price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs `board` all). `rounded` = true means figures of a million and more carry one decimal of precision. Indo Premier (IPOT) is the only source: PROVIDERUNAVAILABLE means it is down for every ticker, so do not retry other tickers; get_foreign_flow (and get_orderbook, with a Stockbit session) do not need IPOT.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers by lots 
 
 ## `get_company`
 
-Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news). Earnings `eps_year_ago_quarter` and `revenue_year_ago_quarter` are the actuals of the same quarter a year before the next quarter to report (with Q4 2026 next, Q4 2025's), null when MSN has none; full-year actuals are the `history` rows whose `period_type` is a year, such as `2025`. Sections that fail are listed under `errors`; the call fails only if every section fails.
+Company data for one IDX ticker: profile, financial statements, earnings, analyst sentiment, insights, and news. News items carry `relevance`: `company` (about this ticker) first, then `market` (general market news); a warning says when the newest item is over 14 days old, as MSN's feed for a stock can stop updating. Earnings `eps_year_ago_quarter` and `revenue_year_ago_quarter` are the actuals of the same quarter a year before the next quarter to report (with Q4 2026 next, Q4 2025's), null when MSN has none; full-year actuals are the `history` rows whose `period_type` is a year, such as `2025`. Sections that fail are listed under `errors`; the call fails only if every section fails.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -86,23 +86,23 @@ Corporate actions across IDX from the user's own Stockbit session, oldest first,
 
 ## `get_foreign_flow`
 
-Foreign investors' buying and selling of one IDX ticker, session by session (oldest first), with range totals; end of day. With `source` "ipot" (default): `foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, `value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and `non_regular_bps` are null, and `rounded` = true means one decimal of precision. With "idx": exact foreign share counts on the regular board, values estimated at the session's average price, the close, `change_bps` and `non_regular_bps`.
+Foreign investors' buying and selling of one IDX ticker, session by session (oldest first), with range totals; end of day. With `source` "ipot" (default): `foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, `value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and `non_regular_bps` are null, and `rounded` = true means one decimal of precision. With "idx": exact foreign share counts on the regular board, values estimated at the session's average price, the close, `change_bps` and `non_regular_bps`. When `source` is omitted and IPOT is down, a local server answers from "idx" instead, with `source` "idx" and a `warnings` entry; a public server, or `source` "ipot", answers IPOT's error.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `days` | integer | no | Latest sessions (default 10, at most 60). Omit when giving from/to. |
 | `from` | string | no | First session of a range, YYYY-MM-DD (at most 92 days). |
-| `source` | `ipot` / `idx` | no | Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net value across all boards; "idx" gives exact share counts, the close and the non-regular share, but needs curl-impersonate and may be blocked (HTTP 403). |
+| `source` | `ipot` / `idx` | no | Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net value across all boards; "idx" gives exact share counts, the close and the non-regular share, but needs curl-impersonate and may be blocked (HTTP 403). Omit it to let a local server fall back to "idx" when IPOT is down; "ipot" never falls back. |
 | `symbol` | string | yes | IDX ticker, e.g. "BBCA". |
 | `to` | string | no | Last session of the range, YYYY-MM-DD (default today). |
 
 ## `get_intraday`
 
-Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the latest IDX session (a holiday, or Stockbit lagging), when `quote.halt` says the listing is suspended or delisted, or when `points` is empty and there is no last-trade time. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.
+Today's session of one IDX stock or index from Stockbit's public page (no login), whichever provider the server uses: `quote` (price, change, volume, `market_status`, `bid`/`offer` only while the market is open, `halt`, `session_note`) and `points`, the price per minute in WIB, oldest first. Delayed at least 10 minutes; no per-minute volume. Empty `points` means the stock did not trade this session (see `session_note`), not an error. `quote.behind_session` is true when the chart is from before the current or latest IDX session (from 09:00 WIB on weekdays; a holiday, or Stockbit lagging), when `quote.halt` says the listing is suspended or delisted, or when `points` is empty and there is no last-trade time. UPSTREAMBLOCKED means stockbit.com refused this machine (HTTP 403): do not retry at once.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 | `tail` | integer | no | Only the latest N minutes (default: the whole session, at most 400). |
 
 ## `get_investor_holdings`
@@ -120,7 +120,7 @@ Order book of one IDX stock from the user's own Stockbit session: `bids` and `of
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `depth` | integer | no | Price levels per side (default 10, at most 50). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 
 ## `get_ownership_changes`
 
@@ -142,15 +142,15 @@ OHLCV price history for one IDX ticker. A bar is dated by the start of its day, 
 | --- | --- | --- | --- |
 | `interval` | `1d` / `1wk` / `1mo` | no | Candle size (default "1d"). |
 | `period` | `1d` / `5d` / `1mo` / `3mo` / `6mo` / `1y` / `2y` / `5y` | no | Lookback window (default "3mo"). |
-| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG". |
+| `symbol` | string | yes | IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". |
 
 ## `get_quotes`
 
-Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the latest IDX session, so the price is not that session's close: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open), `halt` (`suspended` or `delisted`, which also sets `behind_session`) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
+Latest quotes (price, change, volume, 52-week range, market cap) for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the price is not from that session: the provider lags, the stock did not trade, or the day was an exchange holiday. When the server runs with the stockbit provider, quotes also carry `market_status` ("open" while the regular market trades, "break" over the midday break, else "close", with or without a login), `bid`/`offer` (best price, only while the market is open), `halt` (`suspended` or `delisted`, which also sets `behind_session`) and `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 minutes. With a Stockbit login, quotes come from Stockbit's order book, which carries no trade time: `as_of` is null and only `halt` sets `behind_session`. Tickers that fail are listed under `failures`; the call fails only if every ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or AUTHERROR).
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20. |
+| `symbols` | array of string | yes | IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20. |
 
 ## `get_shareholder_movements`
 
@@ -190,7 +190,7 @@ Bring the local ownership database up to the published KSEI snapshot. It reads a
 
 ## `screen_stocks`
 
-Run a stock screen over IDX-listed stocks. `top-performers`/`worst-performers` rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every IDX-listed stock by market cap or volume; `large-cap` leaves out, with a warning, stocks whose market cap MSN states in a currency other than rupiah (named in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures (compare_stocks has them). An empty `data` means no stock matched. Rows carry `as_of` and `behind_session` as in get_quotes; behind rows rank after current ones.
+Run a stock screen over IDX-listed stocks. `top-performers`/`worst-performers` rank MSN's performer lists by day change. `large-cap` and `high-volume` rank every IDX-listed stock by market cap or volume; `large-cap` leaves out, with a warning, stocks whose market cap MSN states in a currency other than rupiah (named in `market_cap_currency`). `52w-high` and `52w-low` return every listed stock in the top or bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures (compare_stocks has them); MSN's list currently has no IDX entries, so it comes back empty with a warning. An empty `data` means no stock matched. Rows carry `as_of` and `behind_session` as in get_quotes; behind rows rank after current ones, and rows whose `as_of` is over 7 days old rank last.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |

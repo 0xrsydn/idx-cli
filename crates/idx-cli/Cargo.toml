@@ -39,6 +39,7 @@ chrono.workspace = true
 idx-core = { workspace = true, features = ["testing"] }
 assert_cmd = "2"
 predicates = "3"
+proptest = "1"
 rusqlite.workspace = true
 sha2.workspace = true
 zip.workspace = true

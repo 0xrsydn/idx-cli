@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use directories::ProjectDirs;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, DatabaseName, OptionalExtension, params};
 
 use crate::config::get_config_value;
 use crate::error::IdxError;
+use crate::ownership::entities::canonical_entity_name;
 use crate::ownership::types::{
     BingHolding, ChangeRow, ChangeType, ConcentrationMetrics, CrossHolderRow, Entity,
     EntityHoldings, EntityTickerRow, FlowSignal, HolderRow, InstitutionalFlow, KseiHolding,
@@ -115,7 +116,256 @@ pub fn ensure_schema(conn: &Connection) -> Result<(), IdxError> {
             .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
     }
 
+    let writable = !conn
+        .is_readonly(DatabaseName::Main)
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+    if user_version < SPACE_VARIANTS_MERGED_VERSION && writable {
+        migrate_entities(conn)?;
+    }
+
     Ok(())
+}
+
+const CANONICAL_NAMES_VERSION: i64 = 3;
+const SPACE_VARIANTS_MERGED_VERSION: i64 = 4;
+
+fn migrate_entities(conn: &Connection) -> Result<(), IdxError> {
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+    let result = (|| {
+        let version_after_waiting_for_other_writers: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+        if version_after_waiting_for_other_writers >= SPACE_VARIANTS_MERGED_VERSION {
+            return Ok(());
+        }
+        if version_after_waiting_for_other_writers < CANONICAL_NAMES_VERSION {
+            conn.execute_batch("DROP INDEX IF EXISTS idx_entities_canonical;")
+                .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+            canonicalize_entities_keeping_lowest_id(conn)?;
+            conn.execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_entities_canonical ON entities(canonical_name);",
+            )
+            .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+        }
+        merge_same_ticker_space_variants(conn)?;
+        conn.pragma_update(None, "user_version", SPACE_VARIANTS_MERGED_VERSION)
+            .map_err(|e| IdxError::DatabaseError(e.to_string()))
+    })();
+    match result {
+        Ok(()) => conn
+            .execute_batch("COMMIT")
+            .map_err(|e| IdxError::DatabaseError(e.to_string())),
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(err)
+        }
+    }
+}
+
+fn canonicalize_entities_keeping_lowest_id(conn: &Connection) -> Result<(), IdxError> {
+    let db_err = |e: rusqlite::Error| IdxError::DatabaseError(e.to_string());
+    let entities = {
+        let mut stmt = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
+    };
+
+    let now = chrono::Utc::now().timestamp();
+    let mut keep_by_name: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for (id, name) in entities {
+        let canonical = canonical_entity_name(&name);
+        if let Some(&keep) = keep_by_name.get(&canonical) {
+            for table in ["entity_aliases", "ksei_holdings", "bing_holdings"] {
+                conn.execute(
+                    &format!("UPDATE {table} SET entity_id = ?1 WHERE entity_id = ?2"),
+                    params![keep, id],
+                )
+                .map_err(db_err)?;
+            }
+            conn.execute("DELETE FROM entities WHERE id = ?1", params![id])
+                .map_err(db_err)?;
+        } else {
+            if canonical != name {
+                conn.execute(
+                    "UPDATE entities SET canonical_name = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![canonical, now, id],
+                )
+                .map_err(db_err)?;
+            }
+            keep_by_name.insert(canonical, id);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct SpaceVariant {
+    name: String,
+    holdings: std::collections::HashSet<(i64, String)>,
+    latest: Option<(Option<(i64, i64)>, String)>,
+}
+
+impl SpaceVariant {
+    fn tickers(&self) -> std::collections::HashSet<i64> {
+        self.holdings.iter().map(|(ticker, _)| *ticker).collect()
+    }
+
+    fn succeeds_on_a_shared_ticker(&self, other: &SpaceVariant) -> bool {
+        !self.tickers().is_disjoint(&other.tickers()) && self.holdings.is_disjoint(&other.holdings)
+    }
+}
+
+fn merge_same_ticker_space_variants(conn: &Connection) -> Result<usize, IdxError> {
+    let db_err = |e: rusqlite::Error| IdxError::DatabaseError(e.to_string());
+    let spaceless =
+        |name: &str| -> String { name.chars().filter(|c| !c.is_whitespace()).collect() };
+
+    let mut by_spaceless: std::collections::HashMap<String, Vec<(i64, String)>> =
+        std::collections::HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(db_err)?;
+        for row in rows {
+            let (id, name) = row.map_err(db_err)?;
+            by_spaceless
+                .entry(spaceless(&name))
+                .or_default()
+                .push((id, name));
+        }
+    }
+    let mut groups: Vec<Vec<(i64, String)>> = by_spaceless
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect();
+    if groups.is_empty() {
+        return Ok(0);
+    }
+    groups.sort();
+
+    let mut holdings_stmt = conn
+        .prepare(
+            "SELECT k.ticker_id, k.release_sha256, k.report_date, r.imported_at, r.id
+             FROM ksei_holdings k
+             LEFT JOIN ownership_releases r ON r.sha256 = k.release_sha256
+             WHERE k.entity_id = ?1",
+        )
+        .map_err(db_err)?;
+    let now = chrono::Utc::now().timestamp();
+    let mut merged = 0usize;
+    for group in groups {
+        let mut variants = Vec::with_capacity(group.len());
+        for (id, name) in group {
+            let mut variant = SpaceVariant {
+                name,
+                ..SpaceVariant::default()
+            };
+            let rows = holdings_stmt
+                .query_map(params![id], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            for row in rows {
+                let (ticker_id, sha256, report_date, imported_at, release_id) =
+                    row.map_err(db_err)?;
+                let release = imported_at.zip(release_id);
+                let candidate = (release, report_date);
+                if variant.latest.as_ref().is_none_or(|best| candidate > *best) {
+                    variant.latest = Some(candidate);
+                }
+                variant.holdings.insert((ticker_id, sha256));
+            }
+            variants.push((id, variant));
+        }
+
+        let mut component: Vec<usize> = (0..variants.len()).collect();
+        for i in 0..variants.len() {
+            for j in i + 1..variants.len() {
+                if variants[i].1.succeeds_on_a_shared_ticker(&variants[j].1) {
+                    let (from, to) = (component[j], component[i]);
+                    for c in component.iter_mut() {
+                        if *c == from {
+                            *c = to;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut roots: Vec<usize> = component.clone();
+        roots.sort_unstable();
+        roots.dedup();
+        for root in roots {
+            let members: Vec<&(i64, SpaceVariant)> = variants
+                .iter()
+                .zip(&component)
+                .filter(|(_, c)| **c == root)
+                .map(|(variant, _)| variant)
+                .collect();
+            if members.len() < 2 {
+                continue;
+            }
+            let held_together = members.iter().enumerate().any(|(i, a)| {
+                members[i + 1..]
+                    .iter()
+                    .any(|b| !a.1.holdings.is_disjoint(&b.1.holdings))
+            });
+            if held_together {
+                continue;
+            }
+
+            let Some(keep) = members.iter().map(|(id, _)| *id).min() else {
+                continue;
+            };
+            let Some((_, current)) = members
+                .iter()
+                .max_by(|(a_id, a), (b_id, b)| a.latest.cmp(&b.latest).then(a_id.cmp(b_id)))
+            else {
+                continue;
+            };
+            let name = current.name.clone();
+            for (id, _) in &members {
+                if *id == keep {
+                    continue;
+                }
+                for table in ["entity_aliases", "ksei_holdings", "bing_holdings"] {
+                    conn.execute(
+                        &format!("UPDATE {table} SET entity_id = ?1 WHERE entity_id = ?2"),
+                        params![keep, id],
+                    )
+                    .map_err(db_err)?;
+                }
+                conn.execute("DELETE FROM entities WHERE id = ?1", params![id])
+                    .map_err(db_err)?;
+                merged += 1;
+            }
+            conn.execute(
+                "UPDATE entities SET canonical_name = ?1, updated_at = ?2
+                 WHERE id = ?3 AND canonical_name <> ?1",
+                params![name, now, keep],
+            )
+            .map_err(db_err)?;
+        }
+    }
+    Ok(merged)
 }
 
 /// Open ownership database connection and run idempotent schema migration.
@@ -360,6 +610,7 @@ pub fn write_ksei_release(
             ..release.clone()
         };
         let _ = insert_release(conn, &stored)?;
+        merge_same_ticker_space_variants(conn)?;
         Ok(inserted)
     })();
 
@@ -1047,7 +1298,66 @@ pub fn query_changes(
         });
     }
 
-    Ok(out)
+    Ok(pair_exits_with_entries_spelled_apart_by_spaces(out))
+}
+
+fn pair_exits_with_entries_spelled_apart_by_spaces(rows: Vec<ChangeRow>) -> Vec<ChangeRow> {
+    let spaceless =
+        |name: &str| -> String { name.chars().filter(|c| !c.is_whitespace()).collect() };
+    let mut candidates: std::collections::HashMap<(String, String), (Vec<usize>, Vec<usize>)> =
+        std::collections::HashMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        let key = (row.ticker_code.clone(), spaceless(&row.entity_name));
+        match row.change_type {
+            ChangeType::Exited => candidates.entry(key).or_default().0.push(i),
+            ChangeType::New => candidates.entry(key).or_default().1.push(i),
+            ChangeType::Increased | ChangeType::Decreased => {}
+        }
+    }
+
+    let mut paired_entry_for_exit = std::collections::HashMap::new();
+    let mut paired = std::collections::HashSet::new();
+    for (exits, entries) in candidates.values() {
+        if let ([exit], [entry]) = (exits.as_slice(), entries.as_slice()) {
+            paired_entry_for_exit.insert(*exit, *entry);
+            paired.insert(*exit);
+            paired.insert(*entry);
+        }
+    }
+    if paired.is_empty() {
+        return rows;
+    }
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(&entry) = paired_entry_for_exit.get(&i) {
+            let entry = &rows[entry];
+            let (old, new) = (row.old_bps.unwrap_or(0), entry.new_bps.unwrap_or(0));
+            if old != new {
+                out.push(ChangeRow {
+                    ticker_code: entry.ticker_code.clone(),
+                    entity_name: entry.entity_name.clone(),
+                    change_type: if new > old {
+                        ChangeType::Increased
+                    } else {
+                        ChangeType::Decreased
+                    },
+                    old_bps: Some(old),
+                    new_bps: Some(new),
+                    delta_bps: new - old,
+                });
+            }
+        } else if !paired.contains(&i) {
+            out.push(row.clone());
+        }
+    }
+    out.sort_by(|a, b| {
+        a.ticker_code
+            .cmp(&b.ticker_code)
+            .then_with(|| b.delta_bps.abs().cmp(&a.delta_bps.abs()))
+            .then_with(|| a.entity_name.cmp(&b.entity_name))
+    });
+    out
 }
 
 /// List aliases that are unresolved in holdings or have low-confidence mappings.
@@ -1114,9 +1424,11 @@ pub fn manual_map(conn: &Connection, raw_name: &str, canonical_name: &str) -> Re
         .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
 
     let tx_result: Result<(), IdxError> = (|| {
+        let normalized = canonical_entity_name(canonical_name);
         let entity_id: i64 = match conn.query_row(
-            "SELECT id FROM entities WHERE canonical_name = ?1",
-            params![canonical_name],
+            "SELECT id FROM entities WHERE canonical_name IN (?1, ?2)
+             ORDER BY canonical_name = ?1 DESC, id LIMIT 1",
+            params![canonical_name, normalized],
             |row| row.get(0),
         ) {
             Ok(id) => id,
@@ -1125,7 +1437,7 @@ pub fn manual_map(conn: &Connection, raw_name: &str, canonical_name: &str) -> Re
                 conn.execute(
                     "INSERT INTO entities (canonical_name, entity_type, country, created_at, updated_at)
                      VALUES (?1, NULL, NULL, ?2, ?2)",
-                    params![canonical_name, now],
+                    params![normalized, now],
                 )
                 .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
                 conn.last_insert_rowid()
@@ -1481,6 +1793,786 @@ mod tests {
         )
         .unwrap();
         conn.last_insert_rowid()
+    }
+
+    fn v1_database(conn: &Connection) {
+        conn.execute_batch(super::SCHEMA_V1).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    fn alias(conn: &Connection, entity_id: i64, raw_name: &str) {
+        conn.execute(
+            "INSERT INTO entity_aliases (entity_id, raw_name, source, confidence, method)
+             VALUES (?1, ?2, 'ksei', 1.0, 'exact')",
+            params![entity_id, raw_name],
+        )
+        .unwrap();
+    }
+
+    fn split_entities_across_two_releases(conn: &Connection) -> [i64; 6] {
+        let dild = upsert_ticker(conn, "DILD", None).unwrap();
+        let lkh_sep = entity(conn, "DRS LO KHENG HONG");
+        let agung_sep = entity(conn, "AGUNG ALAM ANUGRAH PT");
+        let intraco_sep = entity(conn, "INTRACO PENTA .");
+        let lkh_oct = entity(conn, "DRS. LO KHENG HONG");
+        let agung_oct = entity(conn, "AGUNG ALAM ANUGRAH, PT");
+        let intraco_oct = entity(conn, "INTRACO PENTA");
+        for (id, raw) in [
+            (lkh_sep, "DRS LO KHENG HONG"),
+            (agung_sep, "AGUNG ALAM ANUGRAH PT"),
+            (intraco_sep, "INTRACO PENTA ."),
+            (lkh_oct, "DRS. LO KHENG HONG"),
+            (agung_oct, "AGUNG ALAM ANUGRAH, PT"),
+            (intraco_oct, "INTRACO PENTA"),
+        ] {
+            alias(conn, id, raw);
+        }
+        write_release(
+            conn,
+            "sep",
+            "2026-09-30",
+            1,
+            dild,
+            &[
+                (Some(lkh_sep), "DRS LO KHENG HONG", 545),
+                (Some(agung_sep), "AGUNG ALAM ANUGRAH PT", 1200),
+                (Some(intraco_sep), "INTRACO PENTA .", 700),
+            ],
+        );
+        write_release(
+            conn,
+            "oct",
+            "2026-10-31",
+            2,
+            dild,
+            &[
+                (Some(lkh_oct), "DRS. LO KHENG HONG", 554),
+                (Some(agung_oct), "AGUNG ALAM ANUGRAH, PT", 1200),
+                (Some(intraco_oct), "INTRACO PENTA", 650),
+            ],
+        );
+        [
+            lkh_sep,
+            agung_sep,
+            intraco_sep,
+            lkh_oct,
+            agung_oct,
+            intraco_oct,
+        ]
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_merges_entities_split_by_punctuation() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1_database(&conn);
+        let [lkh, agung, intraco, lkh_oct, ..] = split_entities_across_two_releases(&conn);
+        let dild = get_ticker_id(&conn, "DILD").unwrap().unwrap();
+        insert_bing_holdings(
+            &conn,
+            &[BingHolding {
+                id: 0,
+                ticker_id: dild,
+                entity_id: Some(lkh_oct),
+                raw_investor_name: "Lo Kheng Hong".to_string(),
+                investor_type: None,
+                shares_held: Some(1),
+                shares_changed: None,
+                pct_ownership_bps: Some(554),
+                value_usd: None,
+                report_date: NaiveDate::from_ymd_opt(2026, 10, 31).unwrap(),
+                signal: FlowSignal::Holder,
+                fetched_at: 0,
+            }],
+        )
+        .unwrap();
+
+        let before = query_changes(&conn, "2026-09-30", "2026-10-31").unwrap();
+        assert_eq!(
+            before.len(),
+            6,
+            "v1 reports false exits and entries: {before:?}"
+        );
+
+        ensure_schema(&conn).unwrap();
+
+        assert_eq!(user_version(&conn), 4);
+        let names: Vec<(i64, String)> = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            names,
+            vec![
+                (lkh, "DRS LO KHENG HONG".to_string()),
+                (agung, "AGUNG ALAM ANUGRAH".to_string()),
+                (intraco, "INTRACO PENTA".to_string()),
+            ],
+            "the oldest entity of each spelling survives under the normalized name"
+        );
+        let repointed = |sql: &str| -> Vec<i64> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            repointed("SELECT DISTINCT entity_id FROM ksei_holdings ORDER BY 1"),
+            vec![lkh, agung, intraco]
+        );
+        assert_eq!(
+            repointed("SELECT entity_id FROM entity_aliases WHERE raw_name LIKE 'DRS%' ORDER BY 1"),
+            vec![lkh, lkh]
+        );
+        assert_eq!(repointed("SELECT entity_id FROM bing_holdings"), vec![lkh]);
+
+        let after = query_changes(&conn, "2026-09-30", "2026-10-31").unwrap();
+        let summary: Vec<_> = after
+            .iter()
+            .map(|r| (r.entity_name.as_str(), r.change_type, r.delta_bps))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("INTRACO PENTA", ChangeType::Decreased, -50),
+                ("DRS LO KHENG HONG", ChangeType::Increased, 9),
+            ],
+            "DILD, 2026-10: Lo Kheng Hong added 9 bps; he did not exit and re-enter"
+        );
+
+        let duplicate = conn.execute(
+            "INSERT INTO entities (canonical_name, created_at, updated_at)
+             VALUES ('INTRACO PENTA', 0, 0)",
+            [],
+        );
+        assert!(duplicate.is_err(), "canonical names are unique from v2 on");
+
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 4, "the migration runs once");
+    }
+
+    #[test]
+    fn new_spellings_join_the_merged_entity_after_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1_database(&conn);
+        let [lkh, ..] = split_entities_across_two_releases(&conn);
+        ensure_schema(&conn).unwrap();
+
+        let resolved = crate::ownership::entities::resolve_entity(
+            &conn,
+            "DRS.LO KHENG HONG,",
+            crate::ownership::types::OwnershipSource::Ksei,
+        )
+        .unwrap();
+        assert_eq!(resolved, lkh);
+    }
+
+    #[test]
+    fn a_read_only_v1_database_is_read_without_migrating() {
+        let dir = std::env::temp_dir().join(format!(
+            "idx-ownership-ro-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ownership.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            v1_database(&conn);
+            split_entities_across_two_releases(&conn);
+        }
+        let before = std::fs::read(&path).unwrap();
+
+        let conn =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 1);
+        assert_eq!(
+            query_changes(&conn, "2026-09-30", "2026-10-31")
+                .unwrap()
+                .len(),
+            6,
+            "queries still work on the unmigrated data"
+        );
+        drop(conn);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let conn = Connection::open(&path).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 4);
+        assert_eq!(
+            query_changes(&conn, "2026-09-30", "2026-10-31")
+                .unwrap()
+                .len(),
+            2
+        );
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn v2_database_split_by_an_apostrophe(conn: &Connection) -> (i64, i64) {
+        v1_database(conn);
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX idx_entities_canonical ON entities(canonical_name);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        let obmd = upsert_ticker(conn, "OBMD", None).unwrap();
+        let quoted = entity(conn, "MOHAMAD AS'AD");
+        let plain = entity(conn, "MOHAMAD ASAD");
+        alias(conn, quoted, "MOHAMAD AS'AD");
+        alias(conn, plain, "MOHAMAD ASAD");
+        write_release(
+            conn,
+            "sep",
+            "2026-09-30",
+            1,
+            obmd,
+            &[(Some(quoted), "MOHAMAD AS'AD", 1200)],
+        );
+        write_release(
+            conn,
+            "oct",
+            "2026-10-30",
+            2,
+            obmd,
+            &[(Some(plain), "MOHAMAD ASAD", 1250)],
+        );
+        (quoted, plain)
+    }
+
+    #[test]
+    fn migration_from_v2_merges_entities_split_by_an_apostrophe() {
+        let conn = Connection::open_in_memory().unwrap();
+        let (quoted, plain) = v2_database_split_by_an_apostrophe(&conn);
+
+        ensure_schema(&conn).unwrap();
+
+        assert_eq!(user_version(&conn), 4);
+        let names: Vec<(i64, String)> = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(names, vec![(quoted, "MOHAMAD ASAD".to_string())]);
+        let holders: Vec<i64> = conn
+            .prepare("SELECT DISTINCT entity_id FROM ksei_holdings")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(holders, vec![quoted]);
+        assert_ne!(quoted, plain);
+
+        let rows = query_changes(&conn, "2026-09-30", "2026-10-30").unwrap();
+        let summary: Vec<_> = rows
+            .iter()
+            .map(|r| (r.entity_name.as_str(), r.change_type, r.delta_bps))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("MOHAMAD ASAD", ChangeType::Increased, 50)],
+            "OBMD: MOHAMAD AS'AD and MOHAMAD ASAD are one holder"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO entities (canonical_name, created_at, updated_at)
+                 VALUES ('MOHAMAD ASAD', 0, 0)",
+                [],
+            )
+            .is_err(),
+            "the unique index is rebuilt"
+        );
+    }
+
+    #[test]
+    fn a_read_only_v2_database_is_read_without_migrating() {
+        let dir = std::env::temp_dir().join(format!(
+            "idx-ownership-ro-v2-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ownership.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            v2_database_split_by_an_apostrophe(&conn);
+        }
+        let before = std::fs::read(&path).unwrap();
+
+        let conn =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 2);
+        assert_eq!(
+            query_changes(&conn, "2026-09-30", "2026-10-30")
+                .unwrap()
+                .len(),
+            2,
+            "an exit and an entry until the database is migrated"
+        );
+        drop(conn);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn store_release_as_v3_did(
+        conn: &Connection,
+        sha256: &str,
+        date: &str,
+        imported_at: i64,
+        rows: &[(i64, i64, &str, i64)],
+    ) {
+        let as_of_date = NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap();
+        let holdings: Vec<KseiHolding> = rows
+            .iter()
+            .map(|&(ticker_id, entity_id, raw, bps)| KseiHolding {
+                id: 0,
+                ticker_id,
+                entity_id: Some(entity_id),
+                raw_investor_name: raw.to_string(),
+                investor_type: None,
+                locality: None,
+                nationality: None,
+                domicile: None,
+                holdings_scripless: 1,
+                holdings_scrip: 0,
+                total_shares: 1,
+                percentage_bps: bps,
+                report_date: as_of_date,
+                release_sha256: sha256.to_string(),
+            })
+            .collect();
+        insert_ksei_holdings(conn, &holdings).unwrap();
+        insert_release(
+            conn,
+            &OwnershipRelease {
+                id: 0,
+                source_url: None,
+                sha256: sha256.to_string(),
+                as_of_date,
+                row_count: holdings.len(),
+                imported_at,
+            },
+        )
+        .unwrap();
+    }
+
+    fn v3_database_split_by_spaces(conn: &Connection) -> [i64; 8] {
+        v1_database(conn);
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX idx_entities_canonical ON entities(canonical_name);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        let [ibfn, mrei, sugi, dada, bike, other] =
+            ["IBFN", "MREI", "SUGI", "DADA", "BIKE", "OTHR"]
+                .map(|code| upsert_ticker(conn, code, None).unwrap());
+        let ajb_spaced = entity(conn, "AJB BUMI PUTERA 1912");
+        let sutia = entity(conn, "SUTIA NA");
+        let boquete = entity(conn, "BOQUETE GROUP SA");
+        let first = entity(conn, "AB C");
+        let second = entity(conn, "A BC");
+        let ajb = entity(conn, "AJB BUMIPUTERA 1912");
+        let sutiana = entity(conn, "SUTIANA");
+        let boquete_spaced = entity(conn, "BOQUETE GROUP S A");
+        for (id, raw) in [
+            (ajb_spaced, "AJB BUMI PUTERA 1912"),
+            (sutia, "SUTIA NA"),
+            (boquete, "BOQUETE GROUP SA"),
+            (first, "AB C"),
+            (second, "A BC"),
+            (ajb, "AJB BUMIPUTERA 1912"),
+            (sutiana, "SUTIANA"),
+            (boquete_spaced, "BOQUETE GROUP S A"),
+        ] {
+            alias(conn, id, raw);
+        }
+        store_release_as_v3_did(
+            conn,
+            "oct",
+            "2026-10-30",
+            1,
+            &[
+                (ibfn, ajb_spaced, "AJB BUMI PUTERA 1912", 132),
+                (mrei, ajb_spaced, "AJB BUMI PUTERA 1912", 1484),
+                (sugi, ajb_spaced, "AJB BUMI PUTERA 1912", 250),
+                (dada, sutia, "SUTIA NA", 110),
+                (bike, boquete, "BOQUETE GROUP SA", 300),
+                (other, first, "AB C", 300),
+                (other, second, "A BC", 200),
+            ],
+        );
+        store_release_as_v3_did(
+            conn,
+            "nov",
+            "2026-11-30",
+            2,
+            &[
+                (ibfn, ajb, "AJB BUMIPUTERA 1912", 132),
+                (mrei, ajb, "AJB BUMIPUTERA 1912", 1484),
+                (dada, sutiana, "SUTIANA", 110),
+                (other, boquete_spaced, "BOQUETE GROUP S A", 300),
+                (other, first, "AB C", 300),
+                (other, second, "A BC", 200),
+            ],
+        );
+        [
+            ajb_spaced,
+            sutia,
+            boquete,
+            first,
+            second,
+            ajb,
+            sutiana,
+            boquete_spaced,
+        ]
+    }
+
+    fn entity_names(conn: &Connection) -> Vec<(i64, String)> {
+        conn.prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_to_v4_merges_space_variants_that_replaced_each_other_in_a_ticker() {
+        let conn = Connection::open_in_memory().unwrap();
+        let [ajb, sutia, boquete, first, second, _, _, boquete_spaced] =
+            v3_database_split_by_spaces(&conn);
+
+        ensure_schema(&conn).unwrap();
+
+        assert_eq!(user_version(&conn), 4);
+        assert_eq!(
+            entity_names(&conn),
+            vec![
+                (ajb, "AJB BUMIPUTERA 1912".to_string()),
+                (sutia, "SUTIANA".to_string()),
+                (boquete, "BOQUETE GROUP SA".to_string()),
+                (first, "AB C".to_string()),
+                (second, "A BC".to_string()),
+                (boquete_spaced, "BOQUETE GROUP S A".to_string()),
+            ],
+            "the oldest id survives under the latest spelling; variants on different tickers or held side by side stay apart"
+        );
+        let aliases: Vec<String> = conn
+            .prepare("SELECT raw_name FROM entity_aliases WHERE entity_id = ?1 ORDER BY raw_name")
+            .unwrap()
+            .query_map([ajb], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(aliases, vec!["AJB BUMI PUTERA 1912", "AJB BUMIPUTERA 1912"]);
+
+        let found = crate::ownership::search::search_entities(&conn, "AJB BUMI", 10).unwrap();
+        let found: Vec<_> = found.iter().map(|e| e.canonical_name.as_str()).collect();
+        assert_eq!(found, vec!["AJB BUMIPUTERA 1912"]);
+        for spelling in ["AJB BUMI PUTERA 1912", "AJB BUMIPUTERA 1912"] {
+            let entity = crate::ownership::search::search_entities(&conn, spelling, 1)
+                .unwrap()
+                .remove(0);
+            let holdings = super::query_entity_holdings(&conn, entity.id).unwrap();
+            assert_eq!(holdings.entity.canonical_name, "AJB BUMIPUTERA 1912");
+            let mut tickers: Vec<_> = holdings
+                .holdings
+                .iter()
+                .map(|row| (row.ticker.code.as_str(), row.percentage_bps))
+                .collect();
+            tickers.sort();
+            assert_eq!(tickers, vec![("IBFN", 132), ("MREI", 1484)], "{spelling}");
+        }
+
+        let changes = query_changes(&conn, "2026-10-30", "2026-11-30").unwrap();
+        let summary: Vec<_> = changes
+            .iter()
+            .map(|r| {
+                (
+                    r.ticker_code.as_str(),
+                    r.entity_name.as_str(),
+                    r.change_type,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("BIKE", "BOQUETE GROUP SA", ChangeType::Exited),
+                ("OTHR", "BOQUETE GROUP S A", ChangeType::New),
+                ("SUGI", "AJB BUMIPUTERA 1912", ChangeType::Exited),
+            ]
+        );
+
+        ensure_schema(&conn).unwrap();
+        assert_eq!(entity_names(&conn).len(), 6, "the migration runs once");
+    }
+
+    #[test]
+    fn a_read_only_v3_database_is_read_without_migrating() {
+        let dir = std::env::temp_dir().join(format!(
+            "idx-ownership-ro-v3-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ownership.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            v3_database_split_by_spaces(&conn);
+        }
+        let before = std::fs::read(&path).unwrap();
+
+        let conn =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 3);
+        assert_eq!(entity_names(&conn).len(), 8);
+        let ajb: Vec<_> = query_changes(&conn, "2026-10-30", "2026-11-30")
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.entity_name.starts_with("AJB"))
+            .map(|r| (r.ticker_code, r.entity_name, r.change_type))
+            .collect();
+        assert_eq!(
+            ajb,
+            vec![(
+                "SUGI".to_string(),
+                "AJB BUMI PUTERA 1912".to_string(),
+                ChangeType::Exited
+            )],
+            "changes still pair the respelled holder per ticker until the database is migrated"
+        );
+        drop(conn);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let conn = Connection::open(&path).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 4);
+        assert_eq!(entity_names(&conn).len(), 6);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn importing_a_release_merges_a_holder_respelled_with_a_space() {
+        let conn = setup();
+        let dmas = upsert_ticker(&conn, "DMAS", None).unwrap();
+        let resolve = |raw: &str| {
+            crate::ownership::entities::resolve_entity(
+                &conn,
+                raw,
+                crate::ownership::types::OwnershipSource::Ksei,
+            )
+            .unwrap()
+        };
+        let spaced = resolve("SUMBER ARUS MULIA, PT");
+        write_release(
+            &conn,
+            "oct",
+            "2026-10-30",
+            1,
+            dmas,
+            &[(Some(spaced), "SUMBER ARUS MULIA, PT", 5728)],
+        );
+        let joined = resolve("PT SUMBER ARUSMULIA");
+        assert_ne!(joined, spaced);
+        write_release(
+            &conn,
+            "nov",
+            "2026-11-30",
+            2,
+            dmas,
+            &[(Some(joined), "PT SUMBER ARUSMULIA", 5728)],
+        );
+
+        assert_eq!(
+            entity_names(&conn),
+            vec![(spaced, "SUMBER ARUSMULIA".to_string())]
+        );
+        assert_eq!(resolve("SUMBER ARUS MULIA, PT"), spaced);
+        assert_eq!(resolve("PT SUMBER ARUSMULIA"), spaced);
+        assert!(
+            query_changes(&conn, "2026-10-30", "2026-11-30")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn changes_pair_an_exit_and_entry_spelled_apart_by_a_space() {
+        let conn = setup();
+        let dmas = upsert_ticker(&conn, "DMAS", None).unwrap();
+        let cash = upsert_ticker(&conn, "CASH", None).unwrap();
+        let spaced = entity(&conn, "SUMBER ARUS MULIA");
+        let joined = entity(&conn, "SUMBER ARUSMULIA");
+        let budiman = entity(&conn, "BUDIMAN TJAHYADIKARTA");
+        let budiman_spaced = entity(&conn, "BUDIMAN TJAHYADI KARTA");
+        let other = entity(&conn, "OTHER HOLDER");
+        for (sha, date, at, dmas_rows, cash_rows) in [
+            (
+                "sep",
+                "2026-09-30",
+                1,
+                vec![
+                    (Some(spaced), "SUMBER ARUS MULIA", 3000),
+                    (Some(other), "OTHER HOLDER", 500),
+                ],
+                vec![(Some(budiman), "BUDIMAN TJAHYADIKARTA", 800)],
+            ),
+            (
+                "oct",
+                "2026-10-30",
+                2,
+                vec![(Some(joined), "SUMBER ARUSMULIA", 3000)],
+                vec![(Some(budiman_spaced), "BUDIMAN TJAHYADI KARTA", 750)],
+            ),
+        ] {
+            let holdings: Vec<_> = dmas_rows
+                .iter()
+                .map(|&(id, raw, bps)| (dmas, id, raw, bps))
+                .chain(cash_rows.iter().map(|&(id, raw, bps)| (cash, id, raw, bps)))
+                .collect();
+            let as_of_date = NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap();
+            let holdings: Vec<KseiHolding> = holdings
+                .into_iter()
+                .map(|(ticker_id, entity_id, raw, bps)| KseiHolding {
+                    id: 0,
+                    ticker_id,
+                    entity_id,
+                    raw_investor_name: raw.to_string(),
+                    investor_type: None,
+                    locality: None,
+                    nationality: None,
+                    domicile: None,
+                    holdings_scripless: 1,
+                    holdings_scrip: 0,
+                    total_shares: 1,
+                    percentage_bps: bps,
+                    report_date: as_of_date,
+                    release_sha256: sha.to_string(),
+                })
+                .collect();
+            let release = OwnershipRelease {
+                id: 0,
+                source_url: None,
+                sha256: sha.to_string(),
+                as_of_date,
+                row_count: holdings.len(),
+                imported_at: at,
+            };
+            insert_ksei_holdings(&conn, &holdings).unwrap();
+            insert_release(&conn, &release).unwrap();
+        }
+
+        let rows = query_changes(&conn, "2026-09-30", "2026-10-30").unwrap();
+        let summary: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.ticker_code.as_str(),
+                    r.entity_name.as_str(),
+                    r.change_type,
+                    r.old_bps,
+                    r.new_bps,
+                    r.delta_bps,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "CASH",
+                    "BUDIMAN TJAHYADI KARTA",
+                    ChangeType::Decreased,
+                    Some(800),
+                    Some(750),
+                    -50
+                ),
+                (
+                    "DMAS",
+                    "OTHER HOLDER",
+                    ChangeType::Exited,
+                    Some(500),
+                    None,
+                    -500
+                ),
+            ],
+            "DMAS's unchanged 30% is no change; CASH's pair is one decrease under the newer spelling"
+        );
+    }
+
+    #[test]
+    fn changes_leave_ambiguous_or_cross_ticker_spacing_matches_apart() {
+        let conn = setup();
+        let bike = upsert_ticker(&conn, "BIKE", None).unwrap();
+        let dada = upsert_ticker(&conn, "DADA", None).unwrap();
+        let first = entity(&conn, "AB C");
+        let second = entity(&conn, "A BC");
+        let joined = entity(&conn, "ABC");
+        let sutia = entity(&conn, "SUTIA NA");
+        write_release(
+            &conn,
+            "sep-bike",
+            "2026-09-30",
+            1,
+            bike,
+            &[(Some(first), "AB C", 300), (Some(second), "A BC", 200)],
+        );
+        write_release(
+            &conn,
+            "oct-bike",
+            "2026-10-30",
+            2,
+            bike,
+            &[(Some(joined), "ABC", 500)],
+        );
+        conn.execute(
+            "INSERT INTO ksei_holdings (ticker_id, entity_id, raw_investor_name, holdings_scripless,
+                 holdings_scrip, total_shares, percentage_bps, report_date, release_sha256)
+             VALUES (?1, ?2, 'SUTIA NA', 1, 0, 1, 400, '2026-09-30', 'sep-bike'),
+                    (?3, NULL, 'SUTIANA', 1, 0, 1, 400, '2026-10-30', 'oct-bike')",
+            params![dada, sutia, bike],
+        )
+        .unwrap();
+
+        let rows = query_changes(&conn, "2026-09-30", "2026-10-30").unwrap();
+        let summary: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.ticker_code.as_str(),
+                    r.entity_name.as_str(),
+                    r.change_type,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("BIKE", "ABC", ChangeType::New),
+                ("BIKE", "SUTIANA", ChangeType::New),
+                ("BIKE", "AB C", ChangeType::Exited),
+                ("BIKE", "A BC", ChangeType::Exited),
+                ("DADA", "SUTIA NA", ChangeType::Exited),
+            ],
+            "two exits match one entry, and SUTIA NA left DADA while SUTIANA entered BIKE"
+        );
     }
 
     #[test]
@@ -2330,5 +3422,329 @@ mod tests {
             real_dir.join("ownership.db")
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    mod properties {
+        use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+        use chrono::NaiveDate;
+        use proptest::prelude::*;
+        use rusqlite::{Connection, OptionalExtension, params};
+
+        use super::{
+            alias, entity, entity_names, store_release_as_v3_did, user_version, v1_database,
+        };
+        use crate::ownership::db::{
+            ensure_schema, query_changes, upsert_ticker, write_ksei_release,
+        };
+        use crate::ownership::entities::resolve_entity;
+        use crate::ownership::types::{
+            ChangeRow, ChangeType, KseiHolding, OwnershipRelease, OwnershipSource,
+        };
+
+        const FROM: &str = "2026-09-30";
+        const TO: &str = "2026-10-31";
+        const TICKERS: &[&str] = &["DILD", "OBMD", "DMAS"];
+        const HOLDERS: &[&str] = &[
+            "LO KHENG HONG",
+            "AGUNG ALAM ANUGRAH",
+            "SUMBER ARUSMULIA",
+            "MOHAMAD ASAD",
+            "BUKALAPAK.COM",
+            "AJB BUMIPUTERA 1912",
+        ];
+
+        #[derive(Debug, Clone)]
+        struct Row {
+            ticker: &'static str,
+            raw: String,
+            bps: i64,
+        }
+
+        struct Release<'a> {
+            sha256: &'static str,
+            date: &'static str,
+            imported_at: i64,
+            rows: &'a [Row],
+        }
+
+        fn spelling() -> impl Strategy<Value = String> {
+            (
+                prop::sample::select(HOLDERS),
+                prop::sample::select(vec!["", "PT ", "PT. "]),
+                prop::sample::select(vec!["", " TBK", ", PT", " TBK,PT.", " .", ","]),
+                prop::option::weighted(0.3, any::<prop::sample::Index>()),
+                prop::option::weighted(0.3, any::<prop::sample::Index>()),
+                any::<bool>(),
+            )
+                .prop_map(|(holder, prefix, suffix, apostrophe, space, lowercase)| {
+                    let mut chars: Vec<char> = holder.chars().collect();
+                    if let Some(at) = apostrophe {
+                        chars.insert(at.index(chars.len() + 1), '\'');
+                    }
+                    if let Some(at) = space {
+                        let at = 1 + at.index(chars.len() - 1);
+                        chars.insert(at, ' ');
+                    }
+                    let name: String = chars.into_iter().collect();
+                    let raw = format!("{prefix}{name}{suffix}");
+                    let raw = if lowercase { raw.to_lowercase() } else { raw };
+                    raw.trim().to_string()
+                })
+        }
+
+        fn release_rows() -> impl Strategy<Value = Vec<Row>> {
+            prop::collection::vec(
+                (prop::sample::select(TICKERS), spelling(), 0..=2_000i64),
+                1..10,
+            )
+            .prop_map(|rows| {
+                let mut seen = HashSet::new();
+                rows.into_iter()
+                    .filter(|(ticker, raw, _)| seen.insert((*ticker, raw.clone())))
+                    .map(|(ticker, raw, bps)| Row { ticker, raw, bps })
+                    .collect()
+            })
+        }
+
+        fn holding(ticker_id: i64, entity_id: i64, row: &Row, release: &Release) -> KseiHolding {
+            KseiHolding {
+                id: 0,
+                ticker_id,
+                entity_id: Some(entity_id),
+                raw_investor_name: row.raw.clone(),
+                investor_type: None,
+                locality: None,
+                nationality: None,
+                domicile: None,
+                holdings_scripless: 1,
+                holdings_scrip: 0,
+                total_shares: 1,
+                percentage_bps: row.bps,
+                report_date: NaiveDate::parse_from_str(release.date, "%Y-%m-%d").unwrap(),
+                release_sha256: release.sha256.to_string(),
+            }
+        }
+
+        fn import_fresh(conn: &Connection, releases: &[Release]) {
+            ensure_schema(conn).unwrap();
+            for release in releases {
+                let holdings: Vec<KseiHolding> = release
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let ticker = upsert_ticker(conn, row.ticker, None).unwrap();
+                        let entity = resolve_entity(conn, &row.raw, OwnershipSource::Ksei).unwrap();
+                        holding(ticker, entity, row, release)
+                    })
+                    .collect();
+                let stored = OwnershipRelease {
+                    id: 0,
+                    source_url: None,
+                    sha256: release.sha256.to_string(),
+                    as_of_date: NaiveDate::parse_from_str(release.date, "%Y-%m-%d").unwrap(),
+                    row_count: holdings.len(),
+                    imported_at: release.imported_at,
+                };
+                write_ksei_release(conn, &stored, &holdings, false).unwrap();
+            }
+        }
+
+        fn entity_as_v1_resolved_it(conn: &Connection, raw: &str) -> i64 {
+            let by_alias: Option<i64> = conn
+                .query_row(
+                    "SELECT entity_id FROM entity_aliases WHERE raw_name = ?1",
+                    params![raw],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            if let Some(id) = by_alias {
+                return id;
+            }
+            let exact = raw
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_uppercase();
+            let by_name: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM entities WHERE canonical_name = ?1",
+                    params![exact],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            let id = by_name.unwrap_or_else(|| entity(conn, &exact));
+            alias(conn, id, raw);
+            id
+        }
+
+        fn import_as_v1(conn: &Connection, releases: &[Release]) {
+            v1_database(conn);
+            for release in releases {
+                let rows: Vec<(i64, i64, &str, i64)> = release
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let ticker = upsert_ticker(conn, row.ticker, None).unwrap();
+                        let entity = entity_as_v1_resolved_it(conn, &row.raw);
+                        (ticker, entity, row.raw.as_str(), row.bps)
+                    })
+                    .collect();
+                store_release_as_v3_did(
+                    conn,
+                    release.sha256,
+                    release.date,
+                    release.imported_at,
+                    &rows,
+                );
+            }
+        }
+
+        fn bps_by_ticker(conn: &Connection, sha256: &str) -> BTreeMap<String, i64> {
+            conn.prepare(
+                "SELECT t.code, SUM(k.percentage_bps) FROM ksei_holdings k
+                 JOIN tickers t ON t.id = k.ticker_id
+                 WHERE k.release_sha256 = ?1 GROUP BY t.code",
+            )
+            .unwrap()
+            .query_map(params![sha256], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        }
+
+        type Summary = Vec<(String, String, ChangeType, Option<i64>, Option<i64>, i64)>;
+
+        fn summary(rows: &[ChangeRow]) -> Summary {
+            rows.iter()
+                .map(|r| {
+                    (
+                        r.ticker_code.clone(),
+                        r.entity_name.clone(),
+                        r.change_type,
+                        r.old_bps,
+                        r.new_bps,
+                        r.delta_bps,
+                    )
+                })
+                .collect()
+        }
+
+        fn changes_conserve_each_tickers_stake(
+            conn: &Connection,
+            state: &str,
+        ) -> Result<Vec<ChangeRow>, TestCaseError> {
+            let changes = query_changes(conn, FROM, TO).unwrap();
+            let (old, new) = (bps_by_ticker(conn, "from"), bps_by_ticker(conn, "to"));
+            let tickers: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+            for ticker in tickers {
+                let delta: i64 = changes
+                    .iter()
+                    .filter(|row| &row.ticker_code == ticker)
+                    .map(|row| row.delta_bps)
+                    .sum();
+                prop_assert_eq!(
+                    old.get(ticker).copied().unwrap_or(0) + delta,
+                    new.get(ticker).copied().unwrap_or(0),
+                    "{}: {}'s changes do not add up to its new stake: {:?}",
+                    state,
+                    ticker,
+                    changes
+                );
+            }
+            for row in &changes {
+                let consistent = match row.change_type {
+                    ChangeType::New => row.old_bps.is_none() && row.new_bps == Some(row.delta_bps),
+                    ChangeType::Exited => {
+                        row.new_bps.is_none() && row.old_bps == Some(-row.delta_bps)
+                    }
+                    ChangeType::Increased | ChangeType::Decreased => {
+                        row.old_bps.zip(row.new_bps).is_some_and(|(old, new)| {
+                            new - old == row.delta_bps
+                                && (row.delta_bps > 0) == (row.change_type == ChangeType::Increased)
+                                && row.delta_bps != 0
+                        })
+                    }
+                };
+                prop_assert!(
+                    consistent,
+                    "{}: change type disagrees with its figures: {:?}",
+                    state,
+                    row
+                );
+            }
+            Ok(changes)
+        }
+
+        fn releases<'a>(from: &'a [Row], to: &'a [Row]) -> [Release<'a>; 2] {
+            [
+                Release {
+                    sha256: "from",
+                    date: FROM,
+                    imported_at: 1,
+                    rows: from,
+                },
+                Release {
+                    sha256: "to",
+                    date: TO,
+                    imported_at: 2,
+                    rows: to,
+                },
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(48))]
+
+            #[test]
+            fn changes_conserve_every_tickers_stake_and_match_their_type(
+                from in release_rows(),
+                to in release_rows(),
+            ) {
+                let conn = Connection::open_in_memory().unwrap();
+                import_fresh(&conn, &releases(&from, &to));
+                changes_conserve_each_tickers_stake(&conn, "fresh import")?;
+            }
+
+            #[test]
+            fn migrating_a_split_v1_database_reads_like_a_fresh_import_and_runs_once(
+                from in release_rows(),
+                to in release_rows(),
+            ) {
+                let fresh = Connection::open_in_memory().unwrap();
+                import_fresh(&fresh, &releases(&from, &to));
+                let fresh_changes = summary(&changes_conserve_each_tickers_stake(&fresh, "fresh import")?);
+
+                let migrated = Connection::open_in_memory().unwrap();
+                import_as_v1(&migrated, &releases(&from, &to));
+                changes_conserve_each_tickers_stake(&migrated, "unmigrated v1")?;
+                ensure_schema(&migrated).unwrap();
+                prop_assert_eq!(user_version(&migrated), 4);
+                let migrated_changes = summary(&changes_conserve_each_tickers_stake(&migrated, "migrated v1")?);
+                prop_assert_eq!(
+                    &migrated_changes,
+                    &fresh_changes,
+                    "a migrated v1 database reports the changes a fresh import does"
+                );
+                prop_assert_eq!(bps_by_ticker(&migrated, "to"), bps_by_ticker(&fresh, "to"));
+                let fresh_names: BTreeSet<String> =
+                    entity_names(&fresh).into_iter().map(|(_, name)| name).collect();
+                let migrated_names: BTreeSet<String> =
+                    entity_names(&migrated).into_iter().map(|(_, name)| name).collect();
+                prop_assert_eq!(&migrated_names, &fresh_names, "the same holders survive under the same names");
+
+                let entities = entity_names(&migrated);
+                ensure_schema(&migrated).unwrap();
+                prop_assert_eq!(user_version(&migrated), 4);
+                prop_assert_eq!(entity_names(&migrated), entities, "a second ensure_schema changes no entity");
+                prop_assert_eq!(
+                    summary(&query_changes(&migrated, FROM, TO).unwrap()),
+                    migrated_changes,
+                    "a second ensure_schema changes no change row"
+                );
+            }
+        }
     }
 }

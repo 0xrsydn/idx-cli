@@ -66,12 +66,16 @@ impl Market<'_> {
             ProviderKind::Stockbit => idx.config.quote_ttl.min(stockbit::CACHE_TTL_SECS),
             _ => idx.config.quote_ttl,
         };
-        let session = latest_session(Utc::now());
+        let session = quote_session(Utc::now());
         let yahoo = std::cell::OnceCell::new();
+        let mut seen = std::collections::HashSet::with_capacity(symbols.len());
         let mut quotes = Vec::with_capacity(symbols.len());
         let mut failures = Vec::new();
         for symbol in symbols {
             let resolved = idx.resolve(symbol.as_ref())?;
+            if !seen.insert(resolved.clone()) {
+                continue;
+            }
             let (provider, bucket) = match quote_route(idx.provider.kind(), &resolved) {
                 ProviderKind::Yahoo if idx.provider.kind() != ProviderKind::Yahoo => (
                     yahoo.get_or_init(|| {
@@ -142,7 +146,7 @@ impl Market<'_> {
         )?;
         // Stockbit's page keeps the last session's chart up after the close,
         // so a cached or lagging day reads as current unless it is marked.
-        mark_intraday_session(&mut day.data, latest_session(Utc::now()));
+        mark_intraday_session(&mut day.data, quote_session(Utc::now()));
         Ok(day)
     }
 
@@ -193,13 +197,7 @@ impl Market<'_> {
                 },
                 policy,
                 || provider.history(&resolved, period, interval),
-                |bars| {
-                    Ok(if on_idx_clock(&resolved) {
-                        mark_partial(bars, interval, latest_session(Utc::now()))
-                    } else {
-                        bars
-                    })
-                },
+                |bars| Ok(mark_unclosed_bars(&resolved, bars, interval, Utc::now())),
             )
         })
     }
@@ -307,7 +305,8 @@ impl Market<'_> {
             || screener.screener(&scope),
             Ok,
         )?;
-        let session = latest_session(Utc::now());
+        let now = Utc::now();
+        let session = quote_session(now);
         for quote in &mut fetched.data {
             mark_behind_session(quote, session);
         }
@@ -317,22 +316,29 @@ impl Market<'_> {
         {
             crate::runtime::warn(notice);
         }
-        rank_screener_quotes(&mut fetched.data, filter);
+        if let Some(notice) = empty_screen_notice(filter, &fetched.data) {
+            crate::runtime::warn(notice);
+        }
+        rank_screener_quotes(&mut fetched.data, filter, now);
         fetched.data.truncate(limit);
         Ok(fetched)
     }
 }
 
+fn empty_screen_notice(filter: ScreenFilter, quotes: &[Quote]) -> Option<&'static str> {
+    (filter == ScreenFilter::LowPe && quotes.is_empty())
+        .then_some("MSN's low-pe list currently has no IDX entries")
+}
+
+const SESSION_OPEN: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).expect("valid time");
 /// When IDX's post-trading session ends, in WIB; MSN stamps a day's closing
 /// quote with this time.
 const SESSION_END: NaiveTime = NaiveTime::from_hms_opt(16, 15, 0).expect("valid time");
 
-/// The latest weekday whose IDX session has ended by `now`. Exchange holidays
-/// are not known offline, so on a weekday holiday this is the holiday itself.
-pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
+fn session_as_of(now: DateTime<Utc>, cutoff: NaiveTime) -> NaiveDate {
     let now = now.with_timezone(&idx_offset());
     let mut day = now.date_naive();
-    if now.time() < SESSION_END {
+    if now.time() < cutoff {
         day -= Duration::days(1);
     }
     while matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
@@ -341,11 +347,34 @@ pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
     day
 }
 
+/// The latest weekday whose IDX session has ended by `now`. Exchange holidays
+/// are not known offline, so on a weekday holiday this is the holiday itself.
+pub(crate) fn latest_session(now: DateTime<Utc>) -> NaiveDate {
+    session_as_of(now, SESSION_END)
+}
+
+pub(crate) fn quote_session(now: DateTime<Utc>) -> NaiveDate {
+    session_as_of(now, SESSION_OPEN)
+}
+
 pub(crate) fn on_idx_clock(resolved: &str) -> bool {
     resolved.ends_with(".JK") || resolved.starts_with(IDX_INDEX_PREFIX)
 }
 
 const IDX_INDEX_PREFIX: &str = "^JK";
+
+pub(crate) fn mark_unclosed_bars(
+    resolved: &str,
+    bars: Vec<Ohlc>,
+    interval: &Interval,
+    now: DateTime<Utc>,
+) -> Vec<Ohlc> {
+    if on_idx_clock(resolved) {
+        mark_partial(bars, interval, latest_session(now))
+    } else {
+        bars
+    }
+}
 
 fn mark_partial(mut bars: Vec<Ohlc>, interval: &Interval, session: NaiveDate) -> Vec<Ohlc> {
     for bar in &mut bars {
@@ -493,9 +522,28 @@ fn keep_market_caps_in_currency(quotes: &mut Vec<Quote>, currency: &str) -> Opti
     })
 }
 
-fn rank_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Recency {
+    Current,
+    BehindSession,
+    OverAWeekOld,
+}
+
+impl Recency {
+    fn of(quote: &Quote, now: DateTime<Utc>) -> Self {
+        if quote.last_traded_over_a_week_before(now) {
+            Self::OverAWeekOld
+        } else if quote.behind_session {
+            Self::BehindSession
+        } else {
+            Self::Current
+        }
+    }
+}
+
+fn rank_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter, now: DateTime<Utc>) {
     sort_screener_quotes(quotes, filter);
-    quotes.sort_by_key(|quote| quote.behind_session);
+    quotes.sort_by_key(|quote| Recency::of(quote, now));
 }
 
 fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
@@ -549,6 +597,25 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
 mod tests {
 
     #[test]
+    fn only_an_empty_low_pe_screen_blames_msn_list() {
+        assert_eq!(
+            empty_screen_notice(ScreenFilter::LowPe, &[]),
+            Some("MSN's low-pe list currently has no IDX entries"),
+            "on 2026-12-08 MSN's low-pe list held no IDX stock and 60 US ones, and no P/E range \
+             key was found for its screener"
+        );
+        for filter in ScreenFilter::ALL {
+            if filter != ScreenFilter::LowPe {
+                assert_eq!(empty_screen_notice(filter, &[]), None, "{filter}");
+            }
+        }
+        assert_eq!(
+            empty_screen_notice(ScreenFilter::LowPe, &[sample_quote("BBCA.JK", None)]),
+            None
+        );
+    }
+
+    #[test]
     fn only_idx_stocks_and_idx_indices_run_on_the_idx_clock() {
         for symbol in ["BBCA.JK", "^JKSE", "^JKLQ45"] {
             assert!(on_idx_clock(symbol), "{symbol}");
@@ -559,9 +626,9 @@ mod tests {
     }
 
     use super::{
-        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, latest_session,
-        mark_behind_session, mark_intraday_session, on_idx_clock, rank_screener_quotes,
-        sort_screener_quotes,
+        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, empty_screen_notice,
+        latest_session, mark_behind_session, mark_intraday_session, on_idx_clock, quote_session,
+        rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::{Price, Quote};
     use crate::error::IdxError;
@@ -666,6 +733,37 @@ mod tests {
                 "{interval:?} bar of {date} at {now} WIB (2026-12-04 and 2027-01-29 are Fridays)"
             );
         }
+    }
+
+    #[test]
+    fn quote_session_advances_at_market_open() {
+        for (now, session) in [
+            ("2026-12-07T08:59:59", "2026-12-04"),
+            ("2026-12-07T09:00:00", "2026-12-07"),
+            ("2026-12-07T11:06:00", "2026-12-07"),
+            ("2026-12-07T16:15:00", "2026-12-07"),
+            ("2026-12-05T12:00:00", "2026-12-04"),
+            ("2026-12-06T23:59:59", "2026-12-04"),
+        ] {
+            assert_eq!(
+                quote_session(wib(now)),
+                day(session),
+                "now {now} WIB (2026-12-04 is Friday, 2026-12-07 is Monday)"
+            );
+        }
+        let mut friday_close = sample_quote("BBCA.JK", None);
+        friday_close.as_of =
+            Some(chrono::DateTime::parse_from_rfc3339("2026-12-04T16:15:00+07:00").unwrap());
+        mark_behind_session(&mut friday_close, quote_session(wib("2026-12-07T11:06:00")));
+        assert!(
+            friday_close.behind_session,
+            "Friday's close is behind once Monday's IDX session is open"
+        );
+        mark_behind_session(&mut friday_close, quote_session(wib("2026-12-07T08:59:00")));
+        assert!(
+            !friday_close.behind_session,
+            "Friday's close is still current before Monday's session opens"
+        );
     }
 
     #[test]
@@ -803,7 +901,11 @@ mod tests {
             paying("PSAB", Some(36.6)),
             paying("TOTL", Some(12.9)),
         ];
-        rank_screener_quotes(&mut quotes, ScreenFilter::HighDividend);
+        rank_screener_quotes(
+            &mut quotes,
+            ScreenFilter::HighDividend,
+            wib("2026-12-08T09:26:00"),
+        );
         let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
         assert_eq!(symbols, ["PSAB", "TOTL", "WIIM", "NONE"]);
     }
@@ -822,13 +924,59 @@ mod tests {
             row("MORA", 47, true),
             row("BUMI", 54, false),
         ];
-        rank_screener_quotes(&mut quotes, ScreenFilter::LargeCap);
+        rank_screener_quotes(
+            &mut quotes,
+            ScreenFilter::LargeCap,
+            wib("2026-12-08T09:26:00"),
+        );
         let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
         assert_eq!(
             symbols,
             ["BBCA", "SRAJ", "BUMI", "MPRO", "MORA"],
             "a quote MSN has not updated since an earlier session must not outrank a current one"
         );
+    }
+
+    #[test]
+    fn a_row_over_a_week_old_ranks_after_rows_one_session_behind() {
+        let now = wib("2026-12-08T09:26:00");
+        let session = quote_session(now);
+        let row = |symbol: &str, change_pct: f64, as_of: &str| {
+            let mut quote = Quote {
+                as_of: Some(
+                    chrono::DateTime::parse_from_rfc3339(&format!("{as_of}T16:15:00+07:00"))
+                        .unwrap(),
+                ),
+                ..sample_quote(symbol, Some(change_pct))
+            };
+            mark_behind_session(&mut quote, session);
+            quote
+        };
+        let mut quotes = vec![
+            row("TRUK", 19.9, "2026-10-21"),
+            row("BUMI", 1.0, "2026-12-07"),
+            row("ADRO", 0.5, "2026-12-08"),
+            row("BBRI", 3.5, "2026-12-07"),
+            row("SLOW", 25.0, "2026-12-01"),
+        ];
+        assert!(
+            quotes
+                .iter()
+                .filter(|q| q.symbol != "ADRO")
+                .all(|q| q.behind_session),
+            "during Tuesday's session every row but ADRO is behind it"
+        );
+        rank_screener_quotes(&mut quotes, ScreenFilter::TopPerformers, now);
+        let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
+        assert_eq!(
+            symbols,
+            ["ADRO", "SLOW", "BBRI", "BUMI", "TRUK"],
+            "TRUK's +19.9% from seven weeks ago must not outrank yesterday's +1% (issue #6); \
+             SLOW, from last Tuesday's close, is under seven days old"
+        );
+
+        rank_screener_quotes(&mut quotes, ScreenFilter::WorstPerformers, now);
+        assert_eq!(quotes.last().map(|q| q.symbol.as_str()), Some("TRUK"));
     }
 
     #[test]
@@ -851,7 +999,11 @@ mod tests {
             },
         ];
         let notice = keep_market_caps_in_currency(&mut quotes, "USD").expect("a notice");
-        rank_screener_quotes(&mut quotes, ScreenFilter::LargeCap);
+        rank_screener_quotes(
+            &mut quotes,
+            ScreenFilter::LargeCap,
+            wib("2026-12-08T09:26:00"),
+        );
         let symbols: Vec<_> = quotes.iter().map(|q| q.symbol.as_str()).collect();
         assert_eq!(
             symbols,

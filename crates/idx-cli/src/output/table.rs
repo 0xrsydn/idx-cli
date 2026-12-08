@@ -23,17 +23,20 @@ use idx_core::movements::types::{
     MovementAction, MovementList, MovementSource, ShareholderMovement,
 };
 
-pub fn format_idr(value: i64) -> String {
-    let sign = if value.is_negative() { "-" } else { "" };
-    let chars: Vec<char> = value.unsigned_abs().to_string().chars().rev().collect();
-    let mut out = String::new();
-    for (i, ch) in chars.iter().enumerate() {
-        if i > 0 && i % 3 == 0 {
+fn group_thousands(digits: &str) -> String {
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
-        out.push(*ch);
+        out.push(ch);
     }
-    format!("{sign}{}", out.chars().rev().collect::<String>())
+    out
+}
+
+pub fn format_idr(value: i64) -> String {
+    let sign = if value.is_negative() { "-" } else { "" };
+    format!("{sign}{}", format_u64(value.unsigned_abs()))
 }
 
 pub fn format_quote_price(price: Price) -> String {
@@ -46,7 +49,7 @@ pub fn format_quote_price(price: Price) -> String {
 }
 
 pub fn format_u64(value: u64) -> String {
-    format_idr(value as i64)
+    group_thousands(&value.to_string())
 }
 
 fn format_52w_range_bar(position: Option<f64>) -> String {
@@ -135,7 +138,7 @@ fn stale_quote_notes(quotes: &[Quote], now: chrono::DateTime<chrono::Utc>) -> Ve
                     )
                 });
             };
-            if now.signed_duration_since(as_of) > chrono::Duration::days(7) {
+            if q.last_traded_over_a_week_before(now) {
                 Some(format!(
                     "Note: {} last traded on {}; this price is not current.",
                     q.symbol,
@@ -368,17 +371,18 @@ pub fn print_orderbook(book: &OrderBook, no_color: bool) -> Result<(), IdxError>
         format!(
             "{}{name} {}",
             terminal_safe(&book.symbol),
-            format_idr(book.price)
+            format_quote_price(book.price)
         )
         .bold()
     );
     let count = |v: Option<u64>| v.map(format_u64).unwrap_or_else(|| "-".to_string());
+    let opt_price = |v: Option<Price>| v.map(format_quote_price).unwrap_or_else(|| "-".to_string());
     println!(
         "prev close {} · open {} · high {} · low {} · volume {} · value {} · {} trades",
-        opt_idr(book.prev_close),
-        opt_idr(book.open),
-        opt_idr(book.high),
-        opt_idr(book.low),
+        opt_price(book.prev_close),
+        opt_price(book.open),
+        opt_price(book.high),
+        opt_price(book.low),
         count(book.volume),
         count(book.value),
         count(book.frequency)
@@ -681,7 +685,12 @@ pub fn print_risk(symbol: &str, report: &RiskReport, no_color: bool) -> Result<(
 
     table.add_row(vec![
         cell("Debt/Equity"),
-        cell(format_opt_f64(report.debt_to_equity, 2)),
+        cell(
+            report
+                .debt_to_equity_pct
+                .map(|pct| format!("{pct:.2}%"))
+                .unwrap_or_else(|| "-".to_string()),
+        ),
         painted(format_risk_signal(&report.de_signal, no_color)),
     ]);
     table.add_row(vec![
@@ -1779,16 +1788,22 @@ fn format_foreign_amount(value: f64) -> String {
 }
 
 fn format_decimal(value: f64, max_decimals: u32) -> String {
-    let scale = 10_u64.pow(max_decimals);
-    let scaled = (value.abs() * scale as f64).round() as u64;
-    let (whole, frac) = (scaled / scale, scaled % scale);
-    let sign = if value < 0.0 && scaled > 0 { "-" } else { "" };
-    let whole = format_u64(whole);
-    if frac == 0 {
-        return format!("{sign}{whole}");
+    if !value.is_finite() {
+        return "-".to_string();
     }
-    let frac = format!("{frac:0width$}", width = max_decimals as usize);
-    format!("{sign}{whole}.{}", frac.trim_end_matches('0'))
+    let formatted = format!("{:.*}", max_decimals as usize, value.abs());
+    let (whole_digits, frac_digits) = match formatted.split_once('.') {
+        Some((whole, frac)) => (whole, frac.trim_end_matches('0')),
+        None => (formatted.as_str(), ""),
+    };
+    let is_zero = whole_digits == "0" && frac_digits.is_empty();
+    let sign = if value < 0.0 && !is_zero { "-" } else { "" };
+    let whole = group_thousands(whole_digits);
+    if frac_digits.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{frac_digits}")
+    }
 }
 
 const PER_SHARE_DECIMALS: u32 = 4;
@@ -1806,14 +1821,12 @@ fn format_statement_value(
         code => code,
     };
     match unit {
-        Some(StatementUnit::CurrencyAmount) => {
-            (format_idr(value.round() as i64), currency.to_string())
-        }
+        Some(StatementUnit::CurrencyAmount) => (format_decimal(value, 0), currency.to_string()),
         Some(StatementUnit::CurrencyPerShare) => (
             format_decimal(value, PER_SHARE_DECIMALS),
             format!("{currency}/share"),
         ),
-        Some(StatementUnit::Count) => (format_idr(value.round() as i64), "count".to_string()),
+        Some(StatementUnit::Count) => (format_decimal(value, 0), "count".to_string()),
         Some(StatementUnit::Percent) => (
             format!("{}%", format_decimal(value, PERCENT_DECIMALS)),
             "percent".to_string(),
@@ -2142,9 +2155,9 @@ pub fn print_shareholder_movements(
 #[cfg(test)]
 mod tests {
     use super::{
-        format_earnings_period, format_foreign_amount, format_idr, format_rupiah, format_signal,
-        format_statement_value, format_table_date, format_u64, humanize_metric_key,
-        stale_quote_notes,
+        format_earnings_period, format_foreign_amount, format_idr, format_quote_price,
+        format_rupiah, format_signal, format_statement_value, format_table_date, format_u64,
+        humanize_metric_key, stale_quote_notes,
     };
     use idx_core::analysis::signals::Signal;
     use idx_core::api::types::{Price, Quote, StatementUnit};
@@ -2364,5 +2377,143 @@ mod tests {
         assert_eq!(format_earnings_period("2025"), "FY2025");
         assert_eq!(format_earnings_period("Q12026"), "Q1 2026");
         assert_eq!(format_earnings_period(""), "-");
+    }
+
+    #[test]
+    fn test_counts_past_i64_max_and_huge_or_missing_statement_values_print_as_themselves() {
+        assert_eq!(format_u64(u64::MAX), "18,446,744,073,709,551,615");
+        assert_eq!(format_idr(i64::MIN), "-9,223,372,036,854,775,808");
+        assert_eq!(
+            format_quote_price(Price::whole(i64::MIN)),
+            "-922,337,203,685,477.5808",
+            "one minus sign, not two"
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::Ratio, 1e20, "IDR"),
+            owned("100,000,000,000,000,000,000", "ratio"),
+            "not saturated to u64::MAX / 10^4"
+        );
+        assert_eq!(
+            statement_cell(StatementUnit::CurrencyAmount, -1e19, "IDR"),
+            owned("-10,000,000,000,000,000,000", "IDR")
+        );
+        assert_eq!(statement_cell(StatementUnit::Count, f64::NAN, "").0, "-");
+        assert_eq!(
+            statement_cell(StatementUnit::Percent, f64::INFINITY, "").0,
+            "-%"
+        );
+        assert_eq!(
+            super::format_decimal(-57268218475767.74, 6),
+            "-57,268,218,475,767.742188"
+        );
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::{
+            StatementUnit, format_bps_pct, format_bps_share, format_compact, format_decimal,
+            format_idr, format_opt_f64, format_pct, format_price, format_rupiah,
+            format_signed_compact, format_statement_value, format_u64,
+        };
+
+        fn awkward_f64() -> impl Strategy<Value = f64> {
+            prop_oneof![
+                prop::sample::select(vec![
+                    0.0,
+                    -0.0,
+                    f64::NAN,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::MAX,
+                    f64::MIN,
+                    f64::MIN_POSITIVE,
+                    f64::EPSILON,
+                    i64::MAX as f64,
+                    i64::MIN as f64,
+                    u64::MAX as f64,
+                    0.5,
+                    -0.5,
+                    0.005,
+                ]),
+                -1e6..1e6f64,
+                any::<f64>(),
+            ]
+        }
+
+        fn ungrouped(text: &str) -> String {
+            text.replace(',', "")
+        }
+
+        fn grouped_by_threes(text: &str) -> bool {
+            let digits = text.trim_start_matches('-');
+            let groups: Vec<&str> = digits.split(',').collect();
+            groups[0].len() <= 3
+                && !groups[0].is_empty()
+                && groups[1..].iter().all(|group| group.len() == 3)
+        }
+
+        proptest! {
+            #[test]
+            fn whole_numbers_read_back_after_grouping(signed in any::<i64>(), unsigned in any::<u64>()) {
+                let idr = format_idr(signed);
+                prop_assert_eq!(ungrouped(&idr).parse::<i64>().ok(), Some(signed), "{}", idr);
+                prop_assert!(grouped_by_threes(&idr), "{}", idr);
+                let count = format_u64(unsigned);
+                prop_assert_eq!(ungrouped(&count).parse::<u64>().ok(), Some(unsigned), "{}", count);
+                prop_assert!(grouped_by_threes(&count), "{}", count);
+            }
+
+            #[test]
+            fn decimals_read_back_within_their_precision(value in awkward_f64(), decimals in 0u32..=6) {
+                let text = format_decimal(value, decimals);
+                if !value.is_finite() {
+                    prop_assert_eq!(text, "-");
+                    return Ok(());
+                }
+                let whole = text.split('.').next().unwrap_or_default();
+                prop_assert!(grouped_by_threes(whole), "{}", text);
+                let read: f64 = ungrouped(&text).parse().unwrap();
+                let tolerance = 0.5 / 10f64.powi(decimals as i32) + value.abs() * 1e-15;
+                prop_assert!((read - value).abs() <= tolerance, "{} printed as {}", value, text);
+                prop_assert!(!text.contains('.') || !text.ends_with('0'), "trailing zeros in {}", text);
+            }
+
+            #[test]
+            fn table_formatters_answer_any_number(
+                float in awkward_f64(),
+                signed in any::<i64>(),
+                bps in prop::option::of(any::<i64>()),
+                precision in 0usize..8,
+                unit in prop::sample::select(vec![
+                    None,
+                    Some(StatementUnit::CurrencyAmount),
+                    Some(StatementUnit::CurrencyPerShare),
+                    Some(StatementUnit::Count),
+                    Some(StatementUnit::Percent),
+                    Some(StatementUnit::Ratio),
+                ]),
+                currency in "\\PC{0,4}",
+            ) {
+                for text in [
+                    format_pct(Some(float)),
+                    format_pct(None),
+                    format_opt_f64(Some(float), precision),
+                    format_opt_f64(None, precision),
+                    format_bps_pct(bps),
+                    format_bps_share(bps),
+                    format_compact(signed),
+                    format_signed_compact(Some(signed)),
+                    format_price(float),
+                    format_rupiah(float),
+                ] {
+                    prop_assert!(!text.is_empty());
+                    prop_assert!(!text.contains("--"), "a doubled sign in {:?}", text);
+                }
+                let (value, label) = format_statement_value(unit, float, &currency);
+                prop_assert!(!value.is_empty() && !label.is_empty());
+                prop_assert!(!value.contains("--"), "a doubled sign in {:?}", value);
+            }
+        }
     }
 }

@@ -52,6 +52,23 @@ code keeps are its tests.
   the name `top_concentration_v1` because it changes only readings past 100%.
 - An unknown code is HTTP 200 with `Invalid stock code!`. The server answers
   spurious nginx 404s for seconds at a time, and answered 502 on 2026-10-31.
+- On 2026-12-08 the homepage answered 200 in about 11 ms while the whole
+  `/module/` tree, `data-brokersummary.php` included, answered nginx `502 Bad
+  Gateway` after 2.5 to 3 s, even to Camoufox (Firefox) with the homepage's
+  cookies and `X-Requested-With: XMLHttpRequest`. There was no WAF challenge
+  or 403: the PHP backend behind nginx was down. A 5xx is therefore tried
+  twice and then read as `PROVIDERUNAVAILABLE`, as is a timeout, and a
+  bandar screen or flow stops at the first such error instead of asking for
+  every remaining ticker or session.
+- Each such call still cost 5.5 to 9 s (two 502s) or the full timeout, so
+  four IPOT-backed MCP calls in a row ran past a client's 120 s limit. The
+  timeout is 10 s (a healthy answer takes under 1 s), and an upstream-wide
+  IPOT error is recorded in the cache (`ipot-outage/state.json`, 60 s TTL).
+  While it is fresh, `Broker::summary` answers `PROVIDERUNAVAILABLE` with
+  the recorded detail without a request; the cache makes it hold for
+  idx-mcp's later tool calls and for the next CLI command alike.
+  `CachePolicy::Refresh` (`--no-cache`) asks anyway, and a summary deletes
+  the record.
 - Data is end of day: IDX hides broker codes during trading.
 - IPOT's foreign net matched IDX's estimate within 0.3 B on BBCA 2026-10-12
   to 16.
@@ -95,3 +112,25 @@ code keeps are its tests.
   no last-trade time; both Stockbit parsers set typed `halt` (`suspended` or
   `delisted`) from Stockbit's listing status so `behind_session` never relies
   on the wording of `session_note`.
+- Intraday charts include IDX's `08:58 WIB` pre-opening point before `09:00`
+  regular trading; points are served verbatim.
+- Index order books (`^JKSE`, `^JKLQ45`) carry fractional index levels and empty
+  bid/offer ladders; `OrderBook` keeps two decimals for `^JK*` indices and whole
+  rupiah for stocks.
+
+## Verification and Nix layout
+
+- Property-based testing runs in two tiers:
+  - **Tier 1 (`proptest`, inside `nix flake check -L`):** fast deterministic
+    suites in `crates/` with committed regression seeds under
+    `crates/*/proptest-regressions/`. Guards parsers, normalization, ownership
+    migrations, analysis math, and CLI formatting on every PR.
+  - **Tier 2 (`ephyra`, opt-in via `nix develop .#verify`):** isolated crate
+    under `verify/` (excluded from root `Cargo.toml` so `ephyra 0.0.1` never
+    enters root `Cargo.lock` or `cargo package`). Run `ephyra test` and
+    `ephyra check` inside `verify/` for coverage-guided generator verification;
+    promote any bug uncovered there into a permanent Tier 1 regression test.
+- `flake.nix` uses `flake-parts` (`nix/{packages,checks,devshells}.nix`) with
+  `partitions.dev.extraInputsFlake = ./dev`, so dev-only flake inputs (such as
+  `ephyra` in `dev/flake.nix`) stay in `dev/flake.lock` and never bloat
+  downstream consumers' `flake.lock`.

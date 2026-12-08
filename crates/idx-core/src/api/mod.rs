@@ -28,10 +28,6 @@ pub(crate) fn round_idr(value: f64) -> Option<i64> {
     (value.is_finite() && (0.0..=MAX_PRICE).contains(&value)).then(|| value.round() as i64)
 }
 
-pub(crate) fn round_idr_change(value: f64) -> Option<i64> {
-    (value.is_finite() && value.abs() <= MAX_PRICE).then(|| value.round() as i64)
-}
-
 pub(crate) fn idx_offset() -> FixedOffset {
     FixedOffset::east_opt(IDX_UTC_OFFSET_SECS).expect("valid WIB offset")
 }
@@ -374,7 +370,9 @@ fn build_selected_provider(
 }
 
 fn msn_capability_error(subject: &str) -> IdxError {
-    IdxError::Unsupported(format!("{subject}: command requires --provider msn"))
+    IdxError::Unsupported(format!(
+        "{subject}: needs the msn provider (IDX_PROVIDER=msn)"
+    ))
 }
 
 pub fn broker_provider() -> Box<dyn BrokerSummaryProvider> {
@@ -423,6 +421,17 @@ pub fn shareholder_movement_provider() -> Box<dyn ShareholderMovementProvider> {
         return Box::new(mock::MockStockbitProvider);
     }
     Box::new(stockbit::StockbitProvider::new())
+}
+
+pub(crate) fn now() -> chrono::DateTime<chrono::Utc> {
+    #[cfg(feature = "testing")]
+    if let Some(noon) = mock::today()
+        .and_then(|today| today.and_hms_opt(12, 0, 0))
+        .and_then(|noon| noon.and_local_timezone(idx_offset()).single())
+    {
+        return noon.to_utc();
+    }
+    chrono::Utc::now()
 }
 
 /// Today in WIB, the date IDX trades on.
@@ -585,7 +594,7 @@ mod tests {
         assert!(matches!(err, IdxError::Unsupported(_)));
         assert_eq!(
             err.to_string(),
-            "unsupported: BBCA.JK: command requires --provider msn"
+            "unsupported: BBCA.JK: needs the msn provider (IDX_PROVIDER=msn)"
         );
     }
 
@@ -601,7 +610,7 @@ mod tests {
         assert!(matches!(err, IdxError::Unsupported(_)));
         assert_eq!(
             err.to_string(),
-            "unsupported: screen: command requires --provider msn"
+            "unsupported: screen: needs the msn provider (IDX_PROVIDER=msn)"
         );
     }
 

@@ -30,7 +30,7 @@ jobs:
       - name: Restore and save Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
-          primary-key: nix-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml') }}
+          primary-key: nix-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**', 'dev/flake.lock', 'rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml') }}
           restore-prefixes-first-match: nix-v3-${{ runner.os }}-${{ runner.arch }}-
           save: ${{ github.event_name == 'push' }}
           purge: true

@@ -235,12 +235,8 @@ impl MovementQuery {
         };
         let from = from.map(|v| parse("from", v)).transpose()?;
         let to = to.map(|v| parse("to", v)).transpose()?;
-        if let (Some(from), Some(to)) = (from, to)
-            && to < from
-        {
-            return Err(IdxError::InvalidInput(format!(
-                "to ({to}) is before from ({from})"
-            )));
+        if let (Some(from), Some(to)) = (from, to) {
+            IdxError::check_date_order(from, to)?;
         }
         if let (Some(from), Some(to)) = (from, to)
             && (to - from).num_days() > MAX_RANGE_DAYS

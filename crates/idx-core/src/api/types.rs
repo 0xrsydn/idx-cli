@@ -63,9 +63,9 @@ pub struct Quote {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Price>,
     /// Stockbit's market state as its public page words it: `open` while
-    /// the regular market trades, `close` otherwise (also the lunch break
-    /// and auctions). A logged-in quote maps its session state to the same
-    /// two words. Absent for other providers, or when the state is unknown.
+    /// trading, `break` over the midday break, `close` otherwise (auctions
+    /// too), with or without a login. Absent for other providers, or when
+    /// the state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +88,11 @@ impl Quote {
             .as_deref()
             .or(self.currency.as_deref())
             .unwrap_or("IDR")
+    }
+
+    pub fn last_traded_over_a_week_before(&self, now: DateTime<chrono::Utc>) -> bool {
+        self.as_of
+            .is_some_and(|as_of| now.signed_duration_since(as_of) > chrono::Duration::days(7))
     }
 }
 
@@ -135,14 +140,14 @@ pub struct BookLevel {
 pub struct OrderBook {
     pub symbol: String,
     pub name: Option<String>,
-    /// Last price in IDR (whole Rupiah).
-    pub price: i64,
-    pub change: Option<i64>,
+    /// Last price (whole Rupiah for stocks, two decimals for indices).
+    pub price: Price,
+    pub change: Option<Price>,
     pub change_pct: Option<f64>,
-    pub prev_close: Option<i64>,
-    pub open: Option<i64>,
-    pub high: Option<i64>,
-    pub low: Option<i64>,
+    pub prev_close: Option<Price>,
+    pub open: Option<Price>,
+    pub high: Option<Price>,
+    pub low: Option<Price>,
     /// Session volume in shares.
     pub volume: Option<u64>,
     /// Session value traded in IDR.
@@ -569,10 +574,10 @@ impl Ohlc {
 #[cfg(test)]
 impl OrderBook {
     pub(crate) fn broken_rule(&self) -> Option<&'static str> {
-        if price_out_of_range(Some(self.price))
+        if quoted_price_out_of_range(Some(self.price))
             || [self.prev_close, self.open, self.high, self.low]
                 .into_iter()
-                .any(price_out_of_range)
+                .any(quoted_price_out_of_range)
         {
             return Some("a book price is negative or above the price ceiling");
         }

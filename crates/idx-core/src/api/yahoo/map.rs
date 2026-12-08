@@ -54,6 +54,10 @@ fn previous_close(price: f64, stated: Option<f64>, change_pct: Option<f64>) -> O
     }
 }
 
+fn reported_volume(symbol: &str, volume: Option<u64>) -> Option<u64> {
+    volume.filter(|volume| *volume > 0 || !crate::api::is_index_symbol(symbol))
+}
+
 pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, IdxError> {
     if let Some(err) = chart.chart.error.as_ref() {
         return Err(map_yahoo_error(symbol, "chart", err));
@@ -64,8 +68,11 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         .result
         .as_ref()
         .and_then(|r| r.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
-    let meta = result.meta.as_ref().ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
+    let meta = result
+        .meta
+        .as_ref()
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let raw_price = meta
         .regular_market_price
         .ok_or_else(|| IdxError::SymbolNotFound(symbol.to_string()))?;
@@ -111,7 +118,7 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         price,
         change,
         change_pct,
-        volume: meta.regular_market_volume,
+        volume: reported_volume(symbol, meta.regular_market_volume),
         market_cap: meta.market_cap,
         week52_high: meta
             .fifty_two_week_high
@@ -122,7 +129,7 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
         week52_position,
         range_signal,
         prev_close,
-        avg_volume: meta.average_daily_volume_3month,
+        avg_volume: reported_volume(symbol, meta.average_daily_volume_3month),
         as_of: meta
             .regular_market_time
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
@@ -152,17 +159,17 @@ pub(super) fn parse_history(
         .result
         .as_ref()
         .and_then(|r| r.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let timestamps = result
         .timestamp
         .as_ref()
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let quote = result
         .indicators
         .as_ref()
         .and_then(|i| i.quote.as_ref())
         .and_then(|q| q.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
     let exchange_tz = result
         .meta
         .as_ref()
@@ -246,7 +253,7 @@ pub(super) fn parse_fundamentals(
         .result
         .as_ref()
         .and_then(|results| results.first())
-        .ok_or(IdxError::ProviderUnavailable)?;
+        .ok_or(IdxError::ProviderUnavailable(None))?;
 
     let stats = result.default_key_statistics.as_ref();
     let fin = result.financial_data.as_ref();

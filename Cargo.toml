@@ -1,9 +1,12 @@
 [workspace]
 resolver = "3"
 members = ["crates/idx-core", "crates/idx-cli", "crates/idx-mcp"]
+# The Tier 2 ephyra suite is its own workspace with its own Cargo.lock
+# (see docs/ARCHITECTURE.md), so it never reaches this lockfile or the gate.
+exclude = ["verify"]
 
 [workspace.package]
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -11,7 +14,7 @@ repository = "https://github.com/0xrsydn/idx-cli"
 homepage = "https://idx.rasyidanaf.com"
 
 [workspace.dependencies]
-idx-core = { path = "crates/idx-core", version = "=0.5.2" }
+idx-core = { path = "crates/idx-core", version = "=0.6.0" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

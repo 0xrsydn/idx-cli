@@ -17,13 +17,13 @@ pub const MAX_BOOK_DEPTH: usize = 50;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParams {
-    /// IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. At most 20.
+    /// IDX tickers, e.g. ["BBCA", "BBRI"]; the `.JK` suffix is optional. Indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45". At most 20.
     pub symbols: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryParams {
-    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Lookback window (default "3mo").
     #[serde(default)]
@@ -37,7 +37,7 @@ pub struct HistoryParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IntradayParams {
-    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE" or "IHSG".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Only the latest N minutes (default: the whole session, at most 400).
     #[serde(default)]
@@ -47,7 +47,7 @@ pub struct IntradayParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OrderBookParams {
-    /// IDX ticker, e.g. "BBCA".
+    /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Price levels per side (default 10, at most 50).
     #[serde(default)]
@@ -227,7 +227,8 @@ pub struct FlowParams {
     pub to: Option<String>,
     /// Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net
     /// value across all boards; "idx" gives exact share counts, the close and the non-regular
-    /// share, but needs curl-impersonate and may be blocked (HTTP 403).
+    /// share, but needs curl-impersonate and may be blocked (HTTP 403). Omit it to let a local
+    /// server fall back to "idx" when IPOT is down; "ipot" never falls back.
     #[serde(default)]
     #[schemars(schema_with = "flow_source_schema")]
     pub source: Option<String>,

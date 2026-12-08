@@ -270,11 +270,7 @@ impl CalendarRange {
                 .checked_add_signed(Duration::days(CALENDAR_DEFAULT_DAYS))
                 .ok_or_else(|| IdxError::InvalidInput(format!("from ({from}) is out of range")))?,
         };
-        if to < from {
-            return Err(IdxError::InvalidInput(format!(
-                "to ({to}) is before from ({from})"
-            )));
-        }
+        IdxError::check_date_order(from, to)?;
         if (to - from).num_days() >= CALENDAR_MAX_DAYS {
             return Err(IdxError::InvalidInput(format!(
                 "a calendar covers at most {CALENDAR_MAX_DAYS} days"

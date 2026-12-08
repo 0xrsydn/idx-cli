@@ -28,10 +28,10 @@ use super::auth::SessionStore;
 use super::parse::{listing_halt, number, quoted_decimals};
 use super::{USER_AGENT, pace, stockbit_code};
 use super::{corpaction, movement};
+use crate::api::round_idr;
 use crate::api::types::{
     BookLevel, Interval, Ohlc, OrderBook, Period, Price, PriceDecimals, Quote,
 };
-use crate::api::{round_idr, round_idr_change};
 use crate::corporate::types::{ActionKind, CorporateAction};
 use crate::error::IdxError;
 use crate::movements::types::{MovementPage, MovementQuery};
@@ -353,10 +353,6 @@ fn price(value: Option<&Value>) -> Option<i64> {
     value.and_then(number).and_then(round_idr)
 }
 
-fn change(value: Option<&Value>) -> Option<i64> {
-    value.and_then(number).and_then(round_idr_change)
-}
-
 fn count(value: Option<&Value>) -> Option<u64> {
     value
         .and_then(number)
@@ -372,7 +368,18 @@ pub fn parse_orderbook(
     market_status: Option<String>,
 ) -> Result<OrderBook, IdxError> {
     let d = data(body, "order book")?;
-    let last_price = price(d.get("lastprice").or_else(|| d.get("close")))
+    let decimals = quoted_decimals(resolved);
+    let quoted_price = |value: Option<&Value>| {
+        value
+            .and_then(number)
+            .and_then(|n| Price::quoted(n, decimals))
+    };
+    let quoted_change = |value: Option<&Value>| {
+        value
+            .and_then(number)
+            .and_then(|n| Price::difference(n, decimals))
+    };
+    let last_price = quoted_price(d.get("lastprice").or_else(|| d.get("close")))
         .ok_or_else(|| IdxError::ParseError("stockbit order book: no last price".to_string()))?;
     let levels = |key: &str| -> Vec<BookLevel> {
         d.get(key)
@@ -408,12 +415,12 @@ pub fn parse_orderbook(
         symbol: resolved.to_string(),
         name: d.get("name").and_then(Value::as_str).map(str::to_string),
         price: last_price,
-        change: change(d.get("change")),
+        change: quoted_change(d.get("change")),
         change_pct: d.get("percentage_change").and_then(number),
-        prev_close: price(d.get("previous")),
-        open: price(d.get("open")),
-        high: price(d.get("high")),
-        low: price(d.get("low")),
+        prev_close: quoted_price(d.get("previous")),
+        open: quoted_price(d.get("open")),
+        high: quoted_price(d.get("high")),
+        low: quoted_price(d.get("low")),
         volume,
         value: count(d.get("value")),
         frequency: count(d.get("frequency")),
@@ -429,9 +436,9 @@ pub fn parse_orderbook(
 }
 
 /// A quote from the order book; bid/offer only while the market is open.
-/// Its `market_status` is the public page's vocabulary, `open` or `close`,
-/// so a quote reads the same with or without a login; the order book keeps
-/// Stockbit's state verbatim.
+/// Its `market_status` is the public page's vocabulary, so a quote reads the
+/// same with or without a login; the order book keeps Stockbit's state
+/// verbatim.
 pub fn quote_from_book(book: &OrderBook) -> Quote {
     let open = book.market_status.as_deref().is_some_and(is_trading);
     let best = |levels: &[BookLevel]| {
@@ -440,8 +447,8 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
     };
     Quote {
         symbol: book.symbol.clone(),
-        price: Price::whole(book.price),
-        change: book.change.map(Price::whole),
+        price: book.price,
+        change: book.change,
         change_pct: book.change_pct,
         volume: book.volume,
         market_cap: None,
@@ -449,22 +456,30 @@ pub fn quote_from_book(book: &OrderBook) -> Quote {
         week52_low: None,
         week52_position: None,
         range_signal: None,
-        prev_close: book.prev_close.map(Price::whole),
+        prev_close: book.prev_close,
         avg_volume: None,
         as_of: None,
         behind_session: false,
         bid: best(&book.bids),
         offer: best(&book.offers),
-        market_status: book
-            .market_status
-            .as_ref()
-            .map(|_| if open { "open" } else { "close" }.to_string()),
+        market_status: book.market_status.as_deref().map(public_market_status),
         halt: book.halt,
         session_note: book.session_note.clone(),
         dividend_yield_pct: None,
         currency: None,
         market_cap_currency: None,
     }
+}
+
+fn public_market_status(state: &str) -> String {
+    if is_trading(state) {
+        "open"
+    } else if state == "STATE_NAME_BREAK" {
+        "break"
+    } else {
+        "close"
+    }
+    .to_string()
 }
 
 pub fn parse_market_status(body: &str) -> Option<String> {
@@ -490,8 +505,8 @@ pub fn history_window(period: &Period, interval: &Interval) -> Option<&'static s
 
 pub fn unsupported_window(period: &Period, interval: &Interval) -> IdxError {
     IdxError::Unsupported(format!(
-        "Stockbit history covers 5d to 1y of daily candles, not {} at {}; use \
-         --history-provider yahoo",
+        "Stockbit history covers 5d to 1y of daily candles, not {} at {}; the yahoo \
+         history provider covers it (IDX_HISTORY_PROVIDER=yahoo)",
         period.as_str(),
         interval.as_str()
     ))
@@ -636,11 +651,19 @@ mod tests {
         let book = parse_orderbook("BBCA.JK", &fixture("orderbook_bbca.json"), None).unwrap();
         assert_eq!(
             (book.price, book.prev_close, book.change),
-            (5175, Some(6075), Some(-900))
+            (
+                Price::whole(5175),
+                Some(Price::whole(6075)),
+                Some(Price::whole(-900))
+            )
         );
         assert_eq!(
             (book.open, book.high, book.low),
-            (Some(5825), Some(5825), Some(5175))
+            (
+                Some(Price::whole(5825)),
+                Some(Price::whole(5825)),
+                Some(Price::whole(5175))
+            )
         );
         assert_eq!(book.foreign_net, Some(-2_329_493_087_500));
         assert!(book.bids.is_empty(), "BBCA closed at its lower limit");
@@ -654,6 +677,22 @@ mod tests {
         );
         assert!(book.offers.windows(2).all(|w| w[0].price < w[1].price));
         assert_eq!(book.session_note, None);
+    }
+
+    #[test]
+    fn index_order_book_keeps_two_decimals() {
+        let book = parse_orderbook("^JKSE", &fixture("orderbook_ihsg.json"), None).unwrap();
+        let d = PriceDecimals::INDEX_LEVEL;
+        assert_eq!(book.price, Price::quoted(5185.105, d).unwrap());
+        assert_eq!(book.prev_close, Price::quoted(5863.78, d));
+        assert_eq!(book.change, Price::difference(-678.67, d));
+        assert_eq!(book.open, Price::quoted(5393.924, d));
+        assert_eq!(book.high, Price::quoted(5404.508, d));
+        assert_eq!(book.low, Price::quoted(5185.105, d));
+        let quote = quote_from_book(&book);
+        assert_eq!(quote.price, book.price);
+        assert_eq!(quote.prev_close, book.prev_close);
+        assert_eq!(quote.change, book.change);
     }
 
     #[test]
@@ -693,13 +732,50 @@ mod tests {
         );
         assert_eq!(open.price, Price::whole(4860));
         assert_eq!(open.market_status.as_deref(), Some("open"));
-        for state in ["market_session_break.json", "market_session.json"] {
+        for (state, status) in [
+            ("market_session_break.json", "break"),
+            ("market_session.json", "close"),
+        ] {
             let shut = quote_from_book(&book(parse_market_status(&fixture(state))));
             assert_eq!((shut.bid, shut.offer), (None, None), "{state}");
-            assert_eq!(shut.market_status.as_deref(), Some("close"), "{state}");
+            assert_eq!(shut.market_status.as_deref(), Some(status), "{state}");
+            assert!(
+                book(parse_market_status(&fixture(state)))
+                    .market_status
+                    .is_some_and(|s| s.starts_with("STATE_NAME_")),
+                "the order book keeps the state verbatim"
+            );
         }
         let unknown = quote_from_book(&book(None));
         assert_eq!((unknown.bid, unknown.market_status), (None, None));
+    }
+
+    #[test]
+    fn a_quote_words_the_session_state_as_the_public_page_did_on_2026_12_08() {
+        for (state, status) in [
+            ("STATE_NAME_SESSION_1", "open"),
+            ("STATE_NAME_SESSION_2", "open"),
+            ("STATE_NAME_BREAK", "break"),
+            ("STATE_NAME_MARKET_CLOSED", "close"),
+            ("STATE_NAME_PRE_CLOSING", "close"),
+            ("STATE_NAME_POST_CLOSING", "close"),
+            ("STATE_NAME_SESSION_PRE_OPENING", "close"),
+        ] {
+            let book = parse_orderbook(
+                "BBCA.JK",
+                &fixture("orderbook_bbca_in_session.json"),
+                Some(state.to_string()),
+            )
+            .unwrap();
+            let quote = quote_from_book(&book);
+            assert_eq!(quote.market_status.as_deref(), Some(status), "{state}");
+            assert_eq!(
+                quote.bid.is_some(),
+                status == "open",
+                "{state}: bid only while trading"
+            );
+            assert_eq!(book.market_status.as_deref(), Some(state));
+        }
     }
 
     #[test]

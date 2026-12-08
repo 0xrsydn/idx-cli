@@ -528,7 +528,7 @@ Examples:
 ### `idx stocks broker`
 
 ```text
-Which brokers bought and sold a stock: the top 10 buyers and top 10 sellers by lots, with value and average price, from Indo Premier (IPOT). End of day: IDX does not show broker codes during trading. Without dates, the latest session with trades.
+Which brokers bought and sold a stock: the top 10 buyers and top 10 sellers by lots, with value and average price, from Indo Premier (IPOT). End of day: IDX does not show broker codes during trading. Without dates, the latest session with trades. IPOT is the only source of broker codes, so while it is down this command and `stocks bandar` fail with PROVIDERUNAVAILABLE; `stocks flow` still answers from IDX's trading summary and `stocks orderbook` from Stockbit.
 
 Usage: idx stocks broker [OPTIONS] <SYMBOL>
 
@@ -687,7 +687,7 @@ Examples:
 ### `idx stocks flow`
 
 ```text
-Foreign buying and selling of a stock, session by session, end of day. By default from Indo Premier (IPOT): foreign buy, sell and net value across all boards and foreign investors' share of trading, two plain requests per session. `--source idx` reads IDX's own trading summary instead: exact foreign share counts, the close and the share traded outside the regular board, one request per session to idx.co.id, which needs curl-impersonate and a network IDX's Cloudflare lets through.
+Foreign buying and selling of a stock, session by session, end of day. By default from Indo Premier (IPOT): foreign buy, sell and net value across all boards and foreign investors' share of trading, two plain requests per session. `--source idx` reads IDX's own trading summary instead: exact foreign share counts, the close and the share traded outside the regular board, one request per session to idx.co.id, which needs curl-impersonate and a network IDX's Cloudflare lets through. Without `--source`, an IPOT outage falls back to IDX with a warning, and the output says `source: idx`; `--source ipot` never falls back.
 
 Usage: idx stocks flow [OPTIONS] <SYMBOL>
 
@@ -717,13 +717,11 @@ Options:
           Last session of the range, YYYY-MM-DD. Default: today
 
       --source <SOURCE>
-          Where the figures come from
+          Where the figures come from. Default: ipot, or idx when IPOT is down
 
           Possible values:
           - ipot: Indo Premier's broker summary: foreign buy, sell and net value across all boards, two plain requests per session. Figures of a million and more are rounded to one decimal
           - idx:  IDX's own trading summary: exact foreign share counts, close and the non-regular share, regular board. Needs curl-impersonate and a network IDX's Cloudflare lets through
-
-          [default: ipot]
 
   -v, --verbose...
           Increase verbosity (-v, -vv)
@@ -918,10 +916,11 @@ Filters:
   high-dividend                     MSN's high-dividend list, ranked by trailing dividend
                                     yield (dividend_yield_pct, in percent)
   low-pe                            MSN's low P/E list in MSN's order, without P/E figures;
-                                    it can be empty
+                                    empty, with a warning, while MSN lists no IDX stock
 
 large-cap leaves out, with a warning, stocks whose market cap MSN states in a
-currency other than rupiah. Rows behind the latest session rank after current ones.
+currency other than rupiah. Rows behind the latest session rank after current ones,
+and rows last traded over a week ago rank last.
 
 Examples:
   idx stocks screen --filter large-cap --limit 10
@@ -1548,6 +1547,9 @@ Options:
   -q, --quiet
           Suppress non-essential output
 
+      --ticker <SYMBOL>
+          Only this ticker's changes (e.g. BBCA or bbca.jk)
+
   -v, --verbose...
           Increase verbosity (-v, -vv)
 
@@ -1568,6 +1570,7 @@ Options:
 Examples:
   idx ownership releases
   idx ownership changes --from 2026-08-31 --to 2026-09-30
+  idx ownership changes --from 2026-08-31 --to 2026-09-30 --ticker BBCA
 ```
 
 ### `idx ownership movements`

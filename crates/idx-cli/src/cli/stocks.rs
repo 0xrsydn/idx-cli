@@ -262,7 +262,10 @@ kind, 1 s apart; answers are cached for 6 hours.",
         about = "Which brokers bought and sold a stock",
         long_about = "Which brokers bought and sold a stock: the top 10 buyers and top 10 \
 sellers by lots, with value and average price, from Indo Premier (IPOT). End of day: IDX \
-does not show broker codes during trading. Without dates, the latest session with trades.",
+does not show broker codes during trading. Without dates, the latest session with trades. \
+IPOT is the only source of broker codes, so while it is down this command and `stocks \
+bandar` fail with PROVIDERUNAVAILABLE; `stocks flow` still answers from IDX's trading \
+summary and `stocks orderbook` from Stockbit.",
         after_help = "Examples:\n  idx stocks broker BBCA\n  idx stocks broker BBCA --date 2026-10-16\n  idx stocks broker BBCA --from 2026-10-12 --to 2026-10-16 --board regular\n  idx -o json stocks broker BBCA --investor foreign"
     )]
     Broker {
@@ -298,7 +301,9 @@ default from Indo Premier (IPOT): foreign buy, sell and net value across all boa
 foreign investors' share of trading, two plain requests per session. `--source idx` reads \
 IDX's own trading summary instead: exact foreign share counts, the close and the share \
 traded outside the regular board, one request per session to idx.co.id, which needs \
-curl-impersonate and a network IDX's Cloudflare lets through.",
+curl-impersonate and a network IDX's Cloudflare lets through. Without `--source`, an IPOT \
+outage falls back to IDX with a warning, and the output says `source: idx`; `--source \
+ipot` never falls back.",
         after_help = "Examples:\n  idx stocks flow BBCA\n  idx stocks flow BBCA --days 20\n  idx stocks flow BBCA --from 2026-10-01 --to 2026-10-16\n  idx stocks flow BBCA --source idx\n  idx -o json stocks flow BBCA | jq '.foreign_net_value'"
     )]
     Flow {
@@ -313,9 +318,9 @@ curl-impersonate and a network IDX's Cloudflare lets through.",
         /// Last session of the range, YYYY-MM-DD. Default: today.
         #[arg(long, requires = "from")]
         to: Option<String>,
-        /// Where the figures come from.
-        #[arg(long, value_enum, default_value_t = FlowSource::Ipot)]
-        source: FlowSource,
+        /// Where the figures come from. Default: ipot, or idx when IPOT is down.
+        #[arg(long, value_enum)]
+        source: Option<FlowSource>,
     },
     #[command(about = "Get company profile")]
     Profile { symbol: String },
@@ -349,7 +354,7 @@ curl-impersonate and a network IDX's Cloudflare lets through.",
     },
     #[command(
         about = "MSN screener",
-        after_help = "Filters:\n  top-performers, worst-performers  MSN's performer lists, ranked by day change\n  large-cap, high-volume            every listed stock, ranked by market cap or volume\n  52w-high, 52w-low                 every listed stock in the top or bottom 5% of its 52-week range\n  high-dividend                     MSN's high-dividend list, ranked by trailing dividend\n                                    yield (dividend_yield_pct, in percent)\n  low-pe                            MSN's low P/E list in MSN's order, without P/E figures;\n                                    it can be empty\n\nlarge-cap leaves out, with a warning, stocks whose market cap MSN states in a\ncurrency other than rupiah. Rows behind the latest session rank after current ones.\n\nExamples:\n  idx stocks screen --filter large-cap --limit 10\n  idx stocks screen --filter high-dividend | jq -r '.[].symbol' | idx stocks compare -"
+        after_help = "Filters:\n  top-performers, worst-performers  MSN's performer lists, ranked by day change\n  large-cap, high-volume            every listed stock, ranked by market cap or volume\n  52w-high, 52w-low                 every listed stock in the top or bottom 5% of its 52-week range\n  high-dividend                     MSN's high-dividend list, ranked by trailing dividend\n                                    yield (dividend_yield_pct, in percent)\n  low-pe                            MSN's low P/E list in MSN's order, without P/E figures;\n                                    empty, with a warning, while MSN lists no IDX stock\n\nlarge-cap leaves out, with a warning, stocks whose market cap MSN states in a\ncurrency other than rupiah. Rows behind the latest session rank after current ones,\nand rows last traded over a week ago rank last.\n\nExamples:\n  idx stocks screen --filter large-cap --limit 10\n  idx stocks screen --filter high-dividend | jq -r '.[].symbol' | idx stocks compare -"
     )]
     Screen {
         #[arg(
@@ -513,7 +518,19 @@ pub fn handle(
         } => {
             let range =
                 FlowRange::from_args(*days, from.as_deref(), to.as_deref(), idx.flow().today())?;
-            let flow = idx.flow().foreign(symbol, range, *source, policy)?;
+            let flow = match source {
+                None => idx.flow().foreign_ipot_or_idx(symbol, range, policy),
+                Some(source) => idx
+                    .flow()
+                    .foreign(symbol, range, *source, policy)
+                    .inspect_err(|err| {
+                        if *source == FlowSource::Ipot && err.is_upstream_wide() {
+                            runtime::info(
+                                "IPOT is down; `--source idx` reads IDX's trading summary instead",
+                            );
+                        }
+                    }),
+            }?;
             render_foreign_flow(&flow.data, format)
         }
         StocksSubcommand::Profile { symbol } => {

@@ -87,4 +87,54 @@ mod tests {
             [r#"{"symbol":"BBCA","close":9000}"#]
         );
     }
+
+    mod properties {
+        use proptest::prelude::*;
+        use serde_json::Value;
+
+        use super::super::json_lines;
+
+        fn json_value() -> impl Strategy<Value = Value> {
+            let leaf = prop_oneof![
+                Just(Value::Null),
+                any::<bool>().prop_map(Value::Bool),
+                any::<i64>().prop_map(Value::from),
+                any::<u64>().prop_map(Value::from),
+                any::<f64>().prop_map(Value::from),
+                any::<String>().prop_map(Value::String),
+                "[\\n\\r\\t\"\\\\{}\\[\\],:\u{2028}]{0,6}".prop_map(Value::String),
+            ];
+            leaf.prop_recursive(3, 24, 4, |inner| {
+                prop_oneof![
+                    prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
+                    prop::collection::btree_map("\\PC{0,6}", inner, 0..4)
+                        .prop_map(|map| Value::Object(map.into_iter().collect())),
+                ]
+            })
+        }
+
+        proptest! {
+            #[test]
+            fn json_lines_print_one_parseable_line_per_row(rows in prop::collection::vec(json_value(), 0..8)) {
+                let lines = json_lines(&rows).unwrap();
+                prop_assert_eq!(lines.len(), rows.len());
+                for (line, row) in lines.iter().zip(&rows) {
+                    prop_assert!(!line.contains('\n') && !line.contains('\r'), "{:?} spans lines", line);
+                    prop_assert_eq!(line, &serde_json::to_string(row).unwrap());
+                    let parsed: Result<Value, _> = serde_json::from_str(line);
+                    prop_assert!(parsed.is_ok(), "{:?} does not read back: {:?}", line, parsed);
+                }
+                let printed = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
+                prop_assert_eq!(printed.lines().count(), rows.len());
+            }
+
+            #[test]
+            fn json_lines_print_a_lone_row_on_one_line(
+                row in json_value().prop_filter("a lone row is not an array", |row| !row.is_array()),
+            ) {
+                let lines = json_lines(&row).unwrap();
+                prop_assert_eq!(lines, vec![serde_json::to_string(&row).unwrap()]);
+            }
+        }
+    }
 }

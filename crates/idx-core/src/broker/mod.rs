@@ -1,6 +1,7 @@
 //! Broker summaries: which IDX brokers bought and sold a stock over a date
 //! range (IPOT, end of day). See IPOT in docs/ARCHITECTURE.md.
 
+mod outage;
 pub mod types;
 
 use std::collections::HashMap;
@@ -120,9 +121,10 @@ impl Broker<'_> {
             },
             policy,
             || {
-                provider
-                    .broker_summary(&code, query)
-                    .and_then(|raw| check_echoed_dates(query, raw))
+                outage::through_cooldown(&self.idx.cache, policy, || {
+                    provider.broker_summary(&code, query)
+                })
+                .and_then(|raw| check_echoed_dates(query, raw))
             },
             |raw| Ok(summary_from_raw(&resolved, query, raw)),
         )
@@ -235,12 +237,7 @@ fn check_echoed_dates(
 }
 
 fn check_range(query: &BrokerQuery, today: NaiveDate) -> Result<(), IdxError> {
-    if query.from > query.to {
-        return Err(IdxError::InvalidInput(format!(
-            "--from {} is after --to {}",
-            query.from, query.to
-        )));
-    }
+    IdxError::check_date_order(query.from, query.to)?;
     if query.to > today {
         return Err(IdxError::InvalidInput(format!(
             "{} is in the future (today is {today} in WIB)",

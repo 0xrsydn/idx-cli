@@ -1,4 +1,4 @@
 exit: 0
 --- stdout
-null
+{"exited":[],"new_positions":[],"period":null,"top_buyers":[],"top_sellers":[]}
 --- stderr

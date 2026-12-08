@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use chrono::{NaiveDate, Utc};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -133,8 +133,8 @@ impl Investor {
         Ok(data)
     }
 
-    /// Holdings of the entity whose name best matches `name` (shortest
-    /// canonical name containing it).
+    /// Holdings of the entity whose name best matches `name`: the first
+    /// [`search::search_entities`] result.
     pub fn entity(&self, name: &str) -> Result<EntityHoldings, IdxError> {
         let name = name.trim();
         // An empty pattern would match every investor and return an arbitrary one.
@@ -144,17 +144,11 @@ impl Investor {
             ));
         }
         let conn = self.connect()?;
-        let pattern = format!("%{}%", crate::ownership::search::like_literal(name));
-        let entity_id = conn
-            .query_row(
-                "SELECT id FROM entities WHERE canonical_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE ORDER BY LENGTH(canonical_name) ASC LIMIT 1",
-                rusqlite::params![pattern],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(|e| IdxError::DatabaseError(e.to_string()))?
+        let entity = search::search_entities(&conn, name, 1)?
+            .into_iter()
+            .next()
             .ok_or_else(|| IdxError::SymbolNotFound(format!("investor {name}")))?;
-        db::query_entity_holdings(&conn, entity_id)
+        db::query_entity_holdings(&conn, entity.id)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Entity>, IdxError> {
@@ -202,16 +196,22 @@ impl Investor {
             })
         };
         let (from_date, to_date) = (date("from", from)?, date("to", to)?);
-        if from_date >= to_date {
+        IdxError::check_date_order(from_date, to_date)?;
+        if from_date == to_date {
             return Err(IdxError::InvalidInput(format!(
-                "from ({from_date}) must be earlier than to ({to_date})"
+                "from and to are both {from_date}; changes need two different release dates"
             )));
         }
         let (from, to) = (from_date.to_string(), to_date.to_string());
-        let mut rows = db::query_changes(&*self.connect()?, &from, &to)?;
+        let conn = self.connect()?;
+        let mut rows = db::query_changes(&conn, &from, &to)?;
         if let Some(ticker) = ticker {
             let ticker = ticker.trim().to_uppercase();
-            rows.retain(|row| row.ticker_code == ticker);
+            let code = ticker.strip_suffix(".JK").unwrap_or(&ticker);
+            if db::get_ticker_id(&conn, code)?.is_none() {
+                return Err(IdxError::SymbolNotFound(code.to_string()));
+            }
+            rows.retain(|row| row.ticker_code == code);
         }
         Ok(rows)
     }
@@ -644,7 +644,7 @@ impl FromStr for HolderSource {
             "ksei" => Ok(Self::Ksei),
             "bing" => Ok(Self::Bing),
             _ => Err(IdxError::InvalidInput(
-                "invalid --source, expected: all|ksei|bing".to_string(),
+                "invalid source, expected: all|ksei|bing".to_string(),
             )),
         }
     }
@@ -677,7 +677,7 @@ impl FromStr for ConcentrationRank {
             "top3" => Ok(Self::Top3),
             "hhi" => Ok(Self::Hhi),
             _ => Err(IdxError::InvalidInput(
-                "invalid --by, expected: top1|top3|hhi".to_string(),
+                "invalid ranking, expected: top1|top3|hhi".to_string(),
             )),
         }
     }
@@ -693,7 +693,7 @@ pub fn parse_report_family(raw: &str) -> Result<Option<OwnershipReportFamily>, I
             Ok(Some(OwnershipReportFamily::InvestorTypeBreakdown))
         }
         _ => Err(IdxError::InvalidInput(
-            "invalid --family, expected: all|above1|above5|investor-type".to_string(),
+            "invalid report family, expected: all|above1|above5|investor-type".to_string(),
         )),
     }
 }

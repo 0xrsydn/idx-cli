@@ -14,15 +14,15 @@ idx stocks history BBCA --period 1y --interval 1wk
 ```
 
 `quote` takes several tickers, separated by spaces or commas, or `-` to read
-them from stdin. When a quote's last trade is from before the latest IDX
-session, the table says so under it, and JSON sets `behind_session`: the
-provider may still show the previous close. A Stockbit quote of a suspended
-or delisted listing sets `halt` and `behind_session` too, and the table notes
-it. `history` takes `--period` (`1d` to `5y`) and `--interval` (`1d`, `1wk`,
-`1mo`). A bar is dated by the start of its day, week (Monday) or month. The
-bar whose session, week or month has not closed yet still holds the latest
-trades; the table marks its date `(partial)` and JSON sets `"partial": true`
-on it.
+them from stdin. When a quote's last trade is from before the current or latest
+IDX session (from 09:00 WIB on weekdays), the table says so under it, and JSON
+sets `behind_session`: the provider may still show the previous close. A
+Stockbit quote of a suspended or delisted listing sets `halt` and
+`behind_session` too, and the table notes it. `history` takes `--period` (`1d`
+to `5y`) and `--interval` (`1d`, `1wk`, `1mo`). A bar is dated by the start of
+its day, week (Monday) or month. The bar whose session, week or month has not
+closed yet still holds the latest trades; the table marks its date `(partial)`
+and JSON sets `"partial": true` on it.
 
 ## Today by the minute
 
@@ -35,11 +35,11 @@ idx -o json stocks intraday BBCA | jq '.points[-1]'
 `intraday` shows today's session from Stockbit's public page, without a
 login: the quote, the best bid and offer while the market is open, a
 sparkline and the last five minutes. JSON gives every minute in `points`. It
-is delayed at least 10 minutes. A chart from before the latest session is
-noted under the header and sets `quote.behind_session`, as with quotes. A
-suspended or delisted listing, or an empty chart with no last-trade time, sets
-it too, and is noted the same way. See [Stockbit](/cli/stockbit/) for what it
-covers and the terms it comes with.
+is delayed at least 10 minutes. A chart from before the current or latest
+session is noted under the header and sets `quote.behind_session`, as with
+quotes. A suspended or delisted listing, or an empty chart with no last-trade
+time, sets it too, and is noted the same way. See [Stockbit](/cli/stockbit/)
+for what it covers and the terms it comes with.
 
 ## Order book (Stockbit login)
 
@@ -92,6 +92,9 @@ less.
 | `insights` | AI insights from the provider |
 | `news` | recent news, this company's first (`ABOUT` = `company`), then general market news (`market`) |
 
+MSN sometimes stops updating a stock's news. When the newest item is over 14
+days old, `news` still prints the list and warns on stderr that it may be stale.
+
 ## Broker summary
 
 ```bash
@@ -138,6 +141,19 @@ are estimated at each session's average price. Each session is one request
 to idx.co.id, cached for every stock, and needs
 [curl-impersonate](/start/install/) and a network IDX's Cloudflare lets
 through; even then it can answer 403.
+
+When IPOT is down and you gave no `--source`, `flow` warns and answers from
+IDX's trading summary instead, and the output says `source: idx`. With
+`--offline` and no cached IPOT sessions, it likewise warns and answers from
+cached IDX sessions. `--source ipot` never falls back. `broker` and `bandar`
+have no other source, so they fail with `PROVIDERUNAVAILABLE` until IPOT is
+back.
+
+Once IPOT fails as a whole (down, timed out after 10 seconds, or rate
+limited), `broker`, `bandar` and `flow` stop asking it for 60 seconds and
+answer `PROVIDERUNAVAILABLE` at once, or fall back to IDX for `flow`. The
+pause is kept in the cache, so it holds across commands; `--no-cache` asks
+IPOT anyway, and a successful answer ends the pause.
 
 ## Bandarmology
 
@@ -187,6 +203,10 @@ idx stocks fundamental BBRI
 idx stocks compare BBCA BBRI BMRI
 ```
 
+`technical` reads closed daily sessions only: until today's IDX session closes
+at 16:15 WIB, today's unfinished bar is left out, so `as_of` is the last closed
+session and RSI, MACD and the volume ratio are not skewed by a half-traded day.
+
 ## Screening
 
 ```bash
@@ -199,11 +219,12 @@ idx stocks screen --filter high-dividend --limit 20
 | `large-cap`, `high-volume` | every listed stock, ranked by market cap or volume |
 | `52w-high`, `52w-low` | every listed stock in the top or bottom 5% of its 52-week range |
 | `high-dividend` | MSN's high-dividend list, ranked by trailing 12-month dividend yield (`dividend_yield_pct`) |
-| `low-pe` | MSN's low P/E list in MSN's order, without P/E figures; it can be empty |
+| `low-pe` | MSN's low P/E list in MSN's order, without P/E figures; MSN currently lists no IDX stock, so it is empty, with a warning |
 
 A screen nothing matches prints `No stocks matched this screen.` (`[]` in
 JSON). Rows MSN has not updated since an earlier session rank after current
-ones. Screens cover IDX-listed stocks only.
+ones, and rows last traded over a week ago, usually suspended stocks, rank
+last. Screens cover IDX-listed stocks only.
 
 Screen results pipe straight into `compare`:
 

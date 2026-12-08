@@ -78,6 +78,10 @@ pub fn parse_figure(text: &str) -> Option<(i64, bool)> {
     Some((if negative { -value } else { value }, exponent > 0))
 }
 
+fn amount(text: &str) -> Option<(i64, bool)> {
+    parse_figure(text).filter(|(value, _)| *value >= 0)
+}
+
 fn broker_kind(class: Option<&str>) -> Option<BrokerKind> {
     match class?.strip_prefix("text-")? {
         "local" => Some(BrokerKind::Local),
@@ -448,8 +452,8 @@ pub fn parse_broker_summary(html: &str) -> Result<IpotPage, IdxError> {
         ..BrokerSummaryRaw::default()
     };
     let mut rounded = false;
-    let mut figure = |text: &str| {
-        parse_figure(text).map(|(value, abbreviated)| {
+    let mut figure = |figure: Option<(i64, bool)>| {
+        figure.map(|(value, abbreviated)| {
             rounded |= abbreviated;
             value
         })
@@ -500,18 +504,19 @@ pub fn parse_broker_summary(html: &str) -> Result<IpotPage, IdxError> {
                 code,
                 name: None,
                 kind: broker_kind(cells[at].1.as_deref()),
-                lots: figure(&cells[at + 1].0),
-                value: figure(&cells[at + 2].0),
-                average_price: figure(&cells[at + 3].0),
+                lots: figure(amount(&cells[at + 1].0)),
+                value: figure(amount(&cells[at + 2].0)),
+                average_price: figure(amount(&cells[at + 3].0)),
             });
         }
     }
     let [value, net, lots, average] =
         footer_figures(tfoot).ok_or_else(|| parse_error("unexpected footer markup"))?;
-    raw.total_value = figure(&value);
-    raw.foreign_net_value = figure(&net);
-    raw.total_lots = figure(&lots);
-    raw.average_price = figure(&average).filter(|_| raw.total_lots.is_some_and(|lots| lots > 0));
+    raw.total_value = figure(amount(&value));
+    raw.foreign_net_value = figure(parse_figure(&net));
+    raw.total_lots = figure(amount(&lots));
+    raw.average_price =
+        figure(amount(&average)).filter(|_| raw.total_lots.is_some_and(|lots| lots > 0));
     raw.rounded = rounded;
     Ok(IpotPage::Summary(raw))
 }
@@ -551,6 +556,27 @@ mod tests {
         for bad in ["", " ", "n/a", "1.2.3 M", "M", "-", "1.6789 K"] {
             assert_eq!(parse_figure(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn test_parse_broker_summary_reads_a_negative_broker_figure_as_missing() {
+        let page = DAY.replacen("5,191 </span>", "-5,191 </span>", 1).replacen(
+            "T.Lot : 12.6 M",
+            "T.Lot : -12.6 M",
+            1,
+        );
+        let raw = summary(&page);
+        assert_eq!(
+            raw.buyers[0].average_price, None,
+            "a broker never pays a negative price"
+        );
+        assert_eq!(raw.buyers[0].value, Some(841_200_000_000));
+        assert_eq!(raw.total_lots, None, "nothing trades a negative lot count");
+        assert_eq!(
+            raw.foreign_net_value,
+            Some(-2_300_000_000_000),
+            "the foreign net is the one figure that can be negative"
+        );
     }
 
     #[test]
@@ -1015,5 +1041,140 @@ mod tests {
             Some(original),
             "script text is not shown"
         );
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::*;
+        use crate::mutation;
+
+        const PAGES: &[&str] = &[
+            include_str!("../../../tests/fixtures/ipot_brokersummary_bbca_20261016.html"),
+            include_str!("../../../tests/fixtures/ipot_brokersummary_bbca_20261012_20261016.html"),
+            include_str!(
+                "../../../tests/fixtures/ipot_brokersummary_bbca_20261016_foreign_all.html"
+            ),
+            include_str!(
+                "../../../tests/fixtures/ipot_brokersummary_bbca_20261016_domestic_all.html"
+            ),
+            include_str!(
+                "../../../tests/fixtures/ipot_brokersummary_bbca_20261016_foreign_regular.html"
+            ),
+            include_str!("../../../tests/fixtures/ipot_brokersummary_bbca_20261017.html"),
+            include_str!("../../../tests/fixtures/ipot_brokersummary_bbri_20261016.html"),
+            include_str!("../../../tests/fixtures/ipot_brokersummary_tlkm_20261016.html"),
+            include_str!("../../../tests/fixtures/ipot_brokersummary_zzzz_invalid.html"),
+        ];
+        const TOKENS: &[&str] = &[
+            "-",
+            "- ",
+            "-1",
+            ".",
+            ",",
+            " M",
+            " T",
+            "K",
+            "99999999999999999999",
+            "9223372036854775807",
+            "Infinity",
+            "NaN",
+            "<tr>",
+            "</tr>",
+            "<td align=\"right\">",
+            "</td>",
+            "<span class=\"text-local\">",
+            "<span class=\"text-foreign\">",
+            "</span>",
+            "<!--",
+            "-->",
+            "&nbsp;",
+            "value=\"10/16/2026\"",
+            "Invalid stock code!",
+        ];
+
+        fn page_within_the_rules(html: &str) -> Result<(), TestCaseError> {
+            let Ok(IpotPage::Summary(raw)) = parse_broker_summary(html) else {
+                return Ok(());
+            };
+            prop_assert!(
+                raw.from.is_some() && raw.to.is_some(),
+                "an accepted page echoes its dates"
+            );
+            for (side, flows) in [("buyer", &raw.buyers), ("seller", &raw.sellers)] {
+                for (i, flow) in flows.iter().enumerate() {
+                    prop_assert_eq!(flow.rank as usize, i + 1, "{} ranks run 1, 2, 3 ...", side);
+                    prop_assert!(
+                        flow.code.len() == 2
+                            && flow
+                                .code
+                                .bytes()
+                                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+                        "{} code {:?}",
+                        side,
+                        flow.code
+                    );
+                    for (name, figure) in [
+                        ("lots", flow.lots),
+                        ("value", flow.value),
+                        ("average", flow.average_price),
+                    ] {
+                        prop_assert!(
+                            figure.is_none_or(|figure| figure >= 0),
+                            "{} {} {} {:?} is negative",
+                            side,
+                            flow.code,
+                            name,
+                            figure
+                        );
+                    }
+                }
+            }
+            for (name, figure) in [
+                ("total value", raw.total_value),
+                ("total lots", raw.total_lots),
+                ("average price", raw.average_price),
+            ] {
+                prop_assert!(
+                    figure.is_none_or(|figure| figure >= 0),
+                    "{} {:?} is negative",
+                    name,
+                    figure
+                );
+            }
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn a_mutated_broker_summary_is_a_summary_within_the_rules_or_an_error(
+                page in prop::sample::select(PAGES),
+                edits in mutation::edits(TOKENS),
+            ) {
+                page_within_the_rules(&mutation::apply(page, &edits))?;
+            }
+
+            #[test]
+            fn a_figure_is_read_or_refused_never_a_panic(text in "\\PC{0,24}") {
+                if let Some((value, abbreviated)) = parse_figure(&text) {
+                    prop_assert_eq!(abbreviated, text.trim().ends_with(['K', 'k', 'M', 'm', 'B', 'b', 'T', 't']), "{:?}", text);
+                    prop_assert!(value != i64::MIN, "{:?} -> {}", text, value);
+                }
+            }
+
+            #[test]
+            fn every_published_figure_reads_back_exactly(
+                whole in 0..1_000_000i64,
+                tenth in 0..10i64,
+                unit in prop::sample::select(vec![("K", 1_000i64), ("M", 1_000_000), ("B", 1_000_000_000), ("T", 1_000_000_000_000)]),
+                negative in any::<bool>(),
+            ) {
+                let sign = if negative { "-" } else { "" };
+                let expected = (whole * unit.1 + tenth * unit.1 / 10) * if negative { -1 } else { 1 };
+                prop_assert_eq!(parse_figure(&format!("{sign}{whole}.{tenth} {}", unit.0)), Some((expected, true)));
+                let grouped = whole.to_string().as_bytes().rchunks(3).rev().map(|chunk| std::str::from_utf8(chunk).unwrap()).collect::<Vec<_>>().join(",");
+                prop_assert_eq!(parse_figure(&format!("{sign}{grouped}")), Some((if negative { -whole } else { whole }, false)));
+            }
+        }
     }
 }

@@ -556,4 +556,119 @@ mod tests {
         assert_eq!(check_top(5).unwrap(), 5);
         assert!(matches!(check_top(4), Err(IdxError::InvalidInput(_))));
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn flow() -> impl Strategy<Value = BrokerFlow> {
+            (
+                "[A-Z]{2}",
+                prop_oneof![9 => (0..10_000_000_000_000i64).prop_map(Some), 1 => Just(None)],
+                prop_oneof![9 => (1..100_000i64).prop_map(Some), 1 => Just(None), 1 => Just(Some(0))],
+            )
+                .prop_map(|(code, value, average_price)| BrokerFlow {
+                    rank: 0,
+                    code,
+                    name: None,
+                    kind: None,
+                    lots: None,
+                    value,
+                    average_price,
+                })
+        }
+
+        fn side_total() -> impl Strategy<Value = Option<i64>> {
+            prop_oneof![
+                8 => (0..200_000_000_000_000i64).prop_map(Some),
+                1 => Just(None),
+                1 => Just(Some(0)),
+                1 => (-1_000_000i64..0).prop_map(Some),
+            ]
+        }
+
+        fn broker_summary() -> impl Strategy<Value = BrokerSummary> {
+            (
+                prop::collection::vec(flow(), 0..=10),
+                prop::collection::vec(flow(), 0..=10),
+                side_total(),
+                side_total(),
+                prop::option::of(any::<i64>()),
+                any::<bool>(),
+            )
+                .prop_map(
+                    |(buyers, sellers, buy_value, sell_value, foreign_net_value, rounded)| {
+                        let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
+                        BrokerSummary {
+                            symbol: "TEST.JK".to_string(),
+                            from: day,
+                            to: day,
+                            investor: BrokerInvestor::All,
+                            board: BrokerBoard::All,
+                            buyers,
+                            sellers,
+                            total_value: buy_value,
+                            total_lots: None,
+                            average_price: None,
+                            buy_value,
+                            sell_value,
+                            foreign_net_value,
+                            rounded,
+                        }
+                    },
+                )
+        }
+
+        fn exact_sum(flows: &[BrokerFlow]) -> Option<i64> {
+            flows.iter().map(|flow| flow.value).sum()
+        }
+
+        proptest! {
+            #[test]
+            fn every_tier_is_bounded_and_sums_its_own_rows(
+                summary in broker_summary(),
+                top in prop::sample::select(TIERS.to_vec()),
+            ) {
+                let report = analyze_bandar(&summary, top);
+                prop_assert_eq!(report.tiers.len(), TIERS.len());
+                prop_assert_eq!(report.top, top);
+                for tier in &report.tiers {
+                    let n = usize::from(tier.top);
+                    let buyers = &summary.buyers[..n.min(summary.buyers.len())];
+                    let sellers = &summary.sellers[..n.min(summary.sellers.len())];
+                    prop_assert_eq!(tier.buy_value, exact_sum(buyers), "top {} buy value", tier.top);
+                    prop_assert_eq!(tier.sell_value, exact_sum(sellers), "top {} sell value", tier.top);
+                    prop_assert_eq!(
+                        tier.imbalance_value,
+                        tier.buy_value.zip(tier.sell_value).map(|(buy, sell)| buy - sell),
+                        "top {} imbalance value",
+                        tier.top
+                    );
+                    for (name, share) in [("buy", tier.buy_share_bps), ("sell", tier.sell_share_bps)] {
+                        prop_assert!(
+                            share.is_none_or(|bps| (0..=10_000).contains(&bps)),
+                            "top {} {} share {:?} bps",
+                            tier.top,
+                            name,
+                            share
+                        );
+                    }
+                    prop_assert!(
+                        tier.imbalance_bps.is_none_or(|bps| (-10_000..=10_000).contains(&bps)),
+                        "top {} imbalance {:?} bps",
+                        tier.top,
+                        tier.imbalance_bps
+                    );
+                    prop_assert_eq!(tier.signal, tier.imbalance_bps.map(BandarSignal::from_imbalance_bps));
+                    for average in [tier.buy_average, tier.sell_average].into_iter().flatten() {
+                        prop_assert!(average > 0, "top {} average {}", tier.top, average);
+                    }
+                }
+                let headline = report.tiers.iter().find(|tier| tier.top == top).unwrap();
+                prop_assert_eq!(report.imbalance_bps, headline.imbalance_bps);
+                prop_assert_eq!(report.signal, headline.signal);
+            }
+        }
+    }
 }

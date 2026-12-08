@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/0xrsydn/idx-cli/main/install.sh | s
 Downloads the prebuilt `idx` binary for your platform from GitHub Releases,
 verifies it against the release `SHA256SUMS`, and installs it into
 `~/.local/bin` without sudo. Pin a version or change the directory with
-`sh -s -- --version v0.5.2 --dir ~/bin`.
+`sh -s -- --version v0.6.0 --dir ~/bin`.
 
 ### npm / npx
 
@@ -186,7 +186,8 @@ cargo install idx-mcp                  # or build it (Rust 1.89+)
 nix profile install github:0xrsydn/idx-cli#idx-mcp
 ```
 
-Other clients run the `idx-mcp` command over stdio.
+Other clients run the `idx-mcp` command over stdio. To host it for many
+clients, run `idx-mcp --transport http --public` (see the MCP setup docs).
 
 Ownership tools need a populated database: run `idx ownership sync` once, or
 start the server with `idx-mcp --allow-sync` to expose an `ownership_sync`

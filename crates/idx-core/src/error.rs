@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -7,8 +8,8 @@ pub enum IdxError {
     SymbolNotFound(String),
     #[error("provider rate limited")]
     RateLimited,
-    #[error("provider unavailable")]
-    ProviderUnavailable,
+    #[error("provider unavailable{}", detail_suffix(.0.as_deref()))]
+    ProviderUnavailable(Option<String>),
     #[error("unsupported: {0}")]
     Unsupported(String),
     #[error("parse error: {0}")]
@@ -76,7 +77,7 @@ impl IdxError {
         match self {
             Self::SymbolNotFound(_) => ErrorCode::SymbolNotFound,
             Self::RateLimited => ErrorCode::RateLimited,
-            Self::ProviderUnavailable => ErrorCode::ProviderUnavailable,
+            Self::ProviderUnavailable(_) => ErrorCode::ProviderUnavailable,
             Self::Unsupported(_) => ErrorCode::Unsupported,
             Self::ParseError(_) => ErrorCode::ParseError,
             Self::CacheMiss(_) => ErrorCode::CacheMiss,
@@ -114,6 +115,31 @@ impl IdxError {
             | ErrorCode::PdfParseError => 1,
         }
     }
+
+    pub fn check_date_order(from: NaiveDate, to: NaiveDate) -> Result<(), Self> {
+        if from > to {
+            return Err(Self::InvalidInput(format!(
+                "from date {from} is after to date {to}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn is_upstream_wide(&self) -> bool {
+        matches!(
+            self,
+            Self::ProviderUnavailable(_)
+                | Self::RateLimited
+                | Self::UpstreamBlocked(_)
+                | Self::CloudflareChallenge(_)
+        )
+    }
+}
+
+fn detail_suffix(detail: Option<&str>) -> String {
+    detail
+        .map(|detail| format!(": {detail}"))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -138,6 +164,60 @@ mod tests {
         let blocked = IdxError::UpstreamBlocked("stockbit.com: HTTP 403".to_string());
         assert_eq!(blocked.code().to_string(), "UPSTREAMBLOCKED");
         assert_eq!(blocked.exit_code(), 4);
+    }
+
+    #[test]
+    fn provider_unavailable_reads_the_same_with_or_without_a_detail() {
+        assert_eq!(
+            IdxError::ProviderUnavailable(None).to_string(),
+            "provider unavailable"
+        );
+        let detailed = IdxError::ProviderUnavailable(Some("IPOT: HTTP 502".to_string()));
+        assert_eq!(detailed.to_string(), "provider unavailable: IPOT: HTTP 502");
+        assert_eq!(detailed.code().to_string(), "PROVIDERUNAVAILABLE");
+        assert_eq!(detailed.exit_code(), 4);
+    }
+
+    #[test]
+    fn only_failures_of_the_whole_source_are_upstream_wide() {
+        for wide in [
+            IdxError::ProviderUnavailable(None),
+            IdxError::RateLimited,
+            IdxError::UpstreamBlocked(String::new()),
+            IdxError::CloudflareChallenge(String::new()),
+        ] {
+            assert!(wide.is_upstream_wide(), "{wide:?}");
+        }
+        for one_request in [
+            IdxError::SymbolNotFound("BBCA".to_string()),
+            IdxError::Http(String::new()),
+            IdxError::ParseError(String::new()),
+            IdxError::NoMarketData(String::new()),
+            IdxError::InvalidInput(String::new()),
+        ] {
+            assert!(!one_request.is_upstream_wide(), "{one_request:?}");
+        }
+    }
+
+    #[test]
+    fn every_inverted_date_range_reads_the_same() {
+        use crate::corporate::types::CalendarRange;
+        use crate::movements::types::MovementQuery;
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
+        let inverted = [
+            IdxError::check_date_order(day(16), day(12)).unwrap_err(),
+            CalendarRange::from_args(Some("2026-10-16"), Some("2026-10-12"), day(18)).unwrap_err(),
+            MovementQuery::from_args(None, Some("2026-10-16"), Some("2026-10-12"), None, 1)
+                .unwrap_err(),
+        ];
+        for err in inverted {
+            assert_eq!(err.code(), ErrorCode::InvalidInput);
+            assert_eq!(
+                err.to_string(),
+                "invalid input: from date 2026-10-16 is after to date 2026-10-12"
+            );
+        }
+        assert!(IdxError::check_date_order(day(12), day(12)).is_ok());
     }
 
     const EVERY_CODE: [ErrorCode; 17] = [
@@ -165,9 +245,11 @@ mod tests {
         match code {
             ErrorCode::SymbolNotFound => (IdxError::SymbolNotFound(detail), "SYMBOLNOTFOUND", 3),
             ErrorCode::RateLimited => (IdxError::RateLimited, "RATELIMITED", 4),
-            ErrorCode::ProviderUnavailable => {
-                (IdxError::ProviderUnavailable, "PROVIDERUNAVAILABLE", 4)
-            }
+            ErrorCode::ProviderUnavailable => (
+                IdxError::ProviderUnavailable(None),
+                "PROVIDERUNAVAILABLE",
+                4,
+            ),
             ErrorCode::Unsupported => (IdxError::Unsupported(detail), "UNSUPPORTED", 5),
             ErrorCode::ParseError => (IdxError::ParseError(detail), "PARSEERROR", 1),
             ErrorCode::CacheMiss => (IdxError::CacheMiss(detail), "CACHEMISS", 3),

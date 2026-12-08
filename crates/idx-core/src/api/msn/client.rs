@@ -48,7 +48,7 @@ impl MsnClient {
     fn mock_error() -> Option<IdxError> {
         if std::env::var("IDX_USE_MOCK_PROVIDER").is_ok() && std::env::var("IDX_MOCK_ERROR").is_ok()
         {
-            Some(IdxError::ProviderUnavailable)
+            Some(IdxError::ProviderUnavailable(None))
         } else {
             None
         }
