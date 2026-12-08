@@ -20,6 +20,9 @@ folded in here at release time.
 ### New Features
 
 - `high-dividend` screens carry each stock's trailing 12-month dividend yield, rank by it, and show it in a `DIV YIELD` table column. (#100)
+- `idx-mcp --transport http` serves MCP over Streamable HTTP (stateless) at `/mcp`, with `/healthz` (`status`, `version`, `ownership_populated`, `latest_release`) on the same `--listen` address (default `127.0.0.1:8787`) and Prometheus `/metrics` only on a separate `--metrics-listen` address. Identical read-only calls in flight together run once and share the answer, which is reused for up to 5 seconds; `--max-concurrent` caps calls running at once (default 4 over stdio, 16 over HTTP), and SIGINT or SIGTERM drains it gracefully. (#114)
+- `idx-mcp --public` is hosted mode for a shared server: it withholds `ownership_sync` and every Stockbit tool (`stockbit_login`, `stockbit_status`, `get_orderbook`, `get_intraday`, `get_corporate_actions`, `get_corporate_calendar`, `get_shareholder_movements`), refuses to start with the `stockbit` provider or history provider (`CONFIGERROR`), answers `get_foreign_flow` with `source: "idx"` with `UNSUPPORTED`, and gives agents instructions that never mention Stockbit or the CLI. It cannot be combined with `--allow-sync`. (#114)
+- Over HTTP, `--rate-limit-per-min` caps each client IP and answers `429 Too Many Requests` with `Retry-After`; `--trust-cf-ip` takes the client IP from Cloudflare's `CF-Connecting-IP`, and `--allowed-host` names the public host names the server accepts. (#114)
 
 ### Bug Fixes
 
@@ -121,6 +124,7 @@ folded in here at release time.
 ### Notes
 
 - Lints now forbid building an HTTP agent outside `idx-core`'s `http` module and `unwrap()` outside tests. (#108)
+- idx-mcp stays a stdio server unless started with `--transport http`; stdio tool definitions and instructions are unchanged, and the HTTP-only flags are refused without it. (#114)
 
 **Full Changelog**: https://github.com/0xrsydn/idx-cli/compare/v0.5.2...v0.6.0
 

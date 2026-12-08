@@ -59,3 +59,27 @@ It should call `get_shareholders` and answer with the free float and
 DWIMURIA INVESTAMA ANDALAN, the largest holder.
 
 See [all tools](/mcp/tools/).
+
+## Serve it over HTTP
+
+idx-mcp speaks stdio by default. To serve many clients from one machine, run
+Streamable HTTP (stateless) instead:
+
+```bash
+idx-mcp --transport http --listen 127.0.0.1:8787 --metrics-listen 127.0.0.1:9090
+```
+
+MCP is at `/mcp` and a health check at `/healthz`; Prometheus metrics are at
+`/metrics` on the separate `--metrics-listen` address only. Identical
+read-only calls that arrive together run once and share the answer for a few
+seconds, so bursts do not multiply upstream requests.
+
+For a hosted, shared server add `--public`. It withholds `ownership_sync` and
+every Stockbit tool (Stockbit's terms allow personal use only), refuses to
+start with the `stockbit` provider, and serves `get_foreign_flow` from IPOT
+only. Behind a proxy, name the public host with `--allowed-host`, cap each
+client with `--rate-limit-per-min` (`429` with `Retry-After`), and behind
+Cloudflare add `--trust-cf-ip` so the limit applies to `CF-Connecting-IP`.
+`--max-concurrent` caps tool calls running at once (default 16 over HTTP, 4
+over stdio). Keep the ownership database fresh with a scheduled
+`idx ownership sync` on the host.

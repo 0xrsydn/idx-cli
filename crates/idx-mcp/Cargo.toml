@@ -22,12 +22,13 @@ workspace = true
 [dependencies]
 idx-core.workspace = true
 clap.workspace = true
-rmcp = { version = "3.5", default-features = false, features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3.5", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
 schemars = "1"
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "signal", "sync"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "signal", "sync", "net", "time"] }
 
 [dev-dependencies]
 # Tests drive the binary with the mock provider; release builds exclude it.
