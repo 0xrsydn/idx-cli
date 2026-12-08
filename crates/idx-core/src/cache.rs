@@ -240,10 +240,10 @@ impl Cache {
             }
         };
         if entry.schema_version != CURRENT_SCHEMA_VERSION || entry.idx_version != WRITTEN_BY {
-            runtime::info(format!(
-                "{} was cached by idx {:?} (schema {}), treating as miss",
+            runtime::verbose(format!(
+                "{} was cached by {} (schema {}), treating as miss",
                 path.display(),
-                entry.idx_version,
+                who_cached(&entry.idx_version),
                 entry.schema_version,
             ));
             return Ok(None);
@@ -270,6 +270,14 @@ impl Cache {
         self.root
             .join(safe_file_name(data_type))
             .join(format!("{}.json", safe_file_name(symbol)))
+    }
+}
+
+fn who_cached(idx_version: &str) -> String {
+    if idx_version.trim().is_empty() {
+        "an older version of idx".to_string()
+    } else {
+        format!("idx {idx_version}")
     }
 }
 
@@ -415,6 +423,12 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn a_version_mismatch_names_its_writer_or_an_older_idx() {
+        assert_eq!(super::who_cached(""), "an older version of idx");
+        assert_eq!(super::who_cached("0.5.1"), "idx 0.5.1");
     }
 
     #[test]

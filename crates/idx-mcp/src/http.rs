@@ -10,6 +10,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use chrono::NaiveDate;
 use idx_core::config::CoreConfig;
 use idx_core::investor::Investor;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -22,6 +23,8 @@ use crate::server::IdxServer;
 
 const CF_CONNECTING_IP: &str = "cf-connecting-ip";
 const MAX_TRACKED_CLIENTS: usize = 10_000;
+const HEALTH_TTL: Duration = Duration::from_secs(5);
+const DRAIN_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct HttpOptions {
     pub listen: SocketAddr,
@@ -69,7 +72,14 @@ pub async fn serve(
         });
         mcp_routes = mcp_routes.route_layer(middleware::from_fn_with_state(gate, rate_limit));
     }
-    let app = mcp_routes.route("/healthz", get(move || healthz(config.clone())));
+    let health = Arc::new(Health::new(HEALTH_TTL, move || ownership_health(&config)));
+    let app = mcp_routes.route(
+        "/healthz",
+        get(move || {
+            let health = Arc::clone(&health);
+            async move { healthz(&health).await }
+        }),
+    );
 
     let listener = TcpListener::bind(options.listen).await?;
     eprintln!("idx-mcp: MCP on http://{}/mcp", listener.local_addr()?);
@@ -98,16 +108,20 @@ pub async fn serve(
         None => None,
     };
 
-    let trigger = stop.clone();
+    let drain = stop.child_token();
+    let draining = drain.clone();
+    let deadline = stop.clone();
     tokio::spawn(async move {
         shutdown.await;
-        trigger.cancel();
+        draining.cancel();
+        tokio::time::sleep(DRAIN_LIMIT).await;
+        deadline.cancel();
     });
     let served = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(stop.clone().cancelled_owned())
+    .with_graceful_shutdown(drain.cancelled_owned())
     .await;
     stop.cancel();
     if let Some(metrics_server) = metrics_server {
@@ -116,16 +130,58 @@ pub async fn serve(
     served
 }
 
-async fn healthz(config: CoreConfig) -> axum::Json<Value> {
-    let status = tokio::task::spawn_blocking(move || Investor::new(&config).status())
-        .await
-        .ok()
-        .and_then(Result::ok);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OwnershipHealth {
+    populated: bool,
+    latest_release: Option<NaiveDate>,
+}
+
+fn ownership_health(config: &CoreConfig) -> OwnershipHealth {
+    let status = Investor::new(config).status().ok();
+    OwnershipHealth {
+        populated: status.as_ref().is_some_and(|status| status.populated),
+        latest_release: status.and_then(|status| status.latest_as_of_date),
+    }
+}
+
+type ReadHealth = dyn Fn() -> OwnershipHealth + Send + Sync;
+
+struct Health {
+    ttl: Duration,
+    read: Arc<ReadHealth>,
+    last: tokio::sync::Mutex<Option<(Instant, OwnershipHealth)>>,
+}
+
+impl Health {
+    fn new(ttl: Duration, read: impl Fn() -> OwnershipHealth + Send + Sync + 'static) -> Self {
+        Self {
+            ttl,
+            read: Arc::new(read),
+            last: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn ownership(&self) -> Option<OwnershipHealth> {
+        let mut last = self.last.lock().await;
+        if let Some((at, health)) = *last
+            && at.elapsed() < self.ttl
+        {
+            return Some(health);
+        }
+        let read = Arc::clone(&self.read);
+        let health = tokio::task::spawn_blocking(move || read()).await.ok()?;
+        *last = Some((Instant::now(), health));
+        Some(health)
+    }
+}
+
+async fn healthz(health: &Health) -> axum::Json<Value> {
+    let ownership = health.ownership().await;
     axum::Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
-        "ownership_populated": status.as_ref().is_some_and(|status| status.populated),
-        "latest_release": status.and_then(|status| status.latest_as_of_date),
+        "ownership_populated": ownership.is_some_and(|ownership| ownership.populated),
+        "latest_release": ownership.and_then(|ownership| ownership.latest_release),
     }))
 }
 
@@ -259,6 +315,48 @@ mod tests {
         let later = start + Duration::from_secs(5);
         assert!(limiter.admit(ip("192.0.2.1"), later).is_ok());
         assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
+    }
+
+    fn counting_health(ttl: Duration) -> (Arc<Health>, Arc<std::sync::atomic::AtomicUsize>) {
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        let health = Health::new(ttl, move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            OwnershipHealth {
+                populated: true,
+                latest_release: NaiveDate::from_ymd_opt(2026, 8, 31),
+            }
+        });
+        (Arc::new(health), reads)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_flood_of_health_checks_reads_the_ownership_database_once() {
+        let (health, reads) = counting_health(HEALTH_TTL);
+        let checks: Vec<_> = (0..64)
+            .map(|_| {
+                let health = Arc::clone(&health);
+                tokio::spawn(async move { health.ownership().await })
+            })
+            .collect();
+        for check in checks {
+            let ownership = check.await.unwrap().unwrap();
+            assert!(ownership.populated);
+            assert_eq!(
+                ownership.latest_release,
+                NaiveDate::from_ymd_opt(2026, 8, 31)
+            );
+        }
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_expired_health_check_reads_the_ownership_database_again() {
+        let (health, reads) = counting_health(Duration::ZERO);
+        health.ownership().await.unwrap();
+        health.ownership().await.unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

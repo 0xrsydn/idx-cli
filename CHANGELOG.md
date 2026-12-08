@@ -59,6 +59,8 @@ folded in here at release time.
 - `idx stockbit status` and the MCP `stockbit_status` tool no longer report a Stockbit session whose access and refresh tokens have both expired as logged in; the table says `no (session expired)` and tells you to run `idx stockbit login` again. A session with an expired access token but a live refresh token still counts as logged in.
 - idx-mcp tells agents to call the `stockbit_login` tool, rather than to run `idx stockbit login`, when a Stockbit session is missing, expired or refused.
 - `ownership import` of an XLSX register no longer rejects a sole holder whose `PERCENTAGE` cell Excel stores as `100.00000000000001`; percentages are rounded to basis points before the 0–100% check.
+- After an upgrade, a cache entry written by another idx version, such as one from before 0.6.0 that records none, is a quiet miss: the `... was cached by idx "" (schema 1), treating as miss` line no longer prints at default verbosity, and with `-v` it says `an older version of idx` instead of `idx ""`. `--offline` still leaves such entries untouched, and the next online fetch replaces them. (#115)
+- `idx-mcp --transport http` lets tool calls in flight finish, for up to 30 seconds, when it gets SIGINT or SIGTERM, where it answered them with HTTP 500. (#115)
 - `stocks bandar` and `analyze_bandar` over several tickers fail fast when IPOT is down: the first ticker that gets `PROVIDERUNAVAILABLE`, `RATELIMITED`, `UPSTREAMBLOCKED` or `CLOUDFLARECHALLENGE` stops the screen, and the remaining tickers are listed as failures with that error without being requested, where six tickers could each wait out retries and run past 5 minutes. IPOT HTTP 5xx answers are tried twice instead of five times; spurious nginx 404s are still tried five times. (#116)
 - IPOT errors from `stocks flow` and `get_foreign_flow` no longer say `ipot broker summary: timeout: global`: they name `IPOT (indopremier.com)` and say `request timed out` or which HTTP status the server answered. (#116)
 
@@ -68,6 +70,8 @@ folded in here at release time.
 - A pasted Stockbit session can be a request to `exodus.api.stockbit.com` copied from DevTools as cURL (bash or cmd) or PowerShell, its `Cookie` header, a `name=value; ...` cookie list, or the `sb_social_refresh_token` value, as well as `credentialStorage` or a refresh token; idx keeps only the two tokens and drops every other cookie. This works on the sign-in page, in the terminal (a multi-line paste is read as one) and on stdin.
 - For a cookie-only account the sign-in page's bookmarklet returns to the page, which shows how to copy the session from DevTools; the page, `idx stockbit login --help` and the docs say to sign in from a separate browser profile or private window and to close it without logging out, since idx's first refresh retires the session that browser holds.
 - A paste that is not a session says what was expected without repeating it: a cookie-only `credentialStorage`, or cookies without Stockbit's session cookies, each get their own message.
+- `idx-mcp --transport http` warns on stderr when `--listen` is not a loopback address and `--public` is not given: anyone who can reach it gets the Stockbit session tools, and `ownership_sync` with `--allow-sync`. (#115)
+- idx-mcp's `/healthz` reads the ownership database at most every 5 seconds, so a flood of health checks cannot tie up its blocking threads. (#115)
 
 ### Output Changes
 
@@ -110,6 +114,8 @@ folded in here at release time.
 - `stockbit status` JSON and `stockbit_status` now set `logged_in` only while a token is unexpired, and add `expired: true` when a stored or seeded session has no unexpired token; `expired` is absent otherwise.
 - `stockbit_status` adds `next` when there is no usable session and no sign-in is waiting, saying to call `stockbit_login`.
 - idx-mcp `AUTHERROR` messages and `warnings` about the Stockbit session say `call stockbit_login` where the CLI says ``run `idx stockbit login` ``; the CLI's messages and error codes are unchanged.
+- With `idx-mcp --public`, `get_foreign_flow` with `source: "idx"` is an `UNSUPPORTED` error result; over HTTP with `--rate-limit-per-min`, a client over its limit gets HTTP `429` with `Retry-After` and a `{"error": true, "code": "RATELIMITED", "message"}` body instead of a JSON-RPC reply. (#114)
+- The `get_quotes` description says a quote read with a Stockbit login has `as_of: null`, since Stockbit's order book carries no trade time, and that only `halt` sets its `behind_session`. (#115)
 - An IPOT timeout or HTTP 5xx (`stocks broker`, `stocks bandar`, `stocks flow`, `get_broker_summary`, `analyze_bandar`, `get_foreign_flow`) is `PROVIDERUNAVAILABLE` where it was `HTTP`; the exit code stays `4`. The message adds the detail after `provider unavailable`, for example `provider unavailable: IPOT (indopremier.com) answered HTTP 502 on 2 tries; its server is down, try again later`, and `provider unavailable` without a detail is unchanged. (#116)
 
 ### Docs
