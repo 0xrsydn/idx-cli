@@ -1788,24 +1788,22 @@ fn format_foreign_amount(value: f64) -> String {
 }
 
 fn format_decimal(value: f64, max_decimals: u32) -> String {
-    let scale = 10_u64.pow(max_decimals);
-    let scaled = (value.abs() * scale as f64).round();
     if !value.is_finite() {
         return "-".to_string();
     }
-    if scaled >= u64::MAX as f64 {
-        let sign = if value < 0.0 { "-" } else { "" };
-        return format!("{sign}{}", group_thousands(&format!("{:.0}", value.abs())));
+    let formatted = format!("{:.*}", max_decimals as usize, value.abs());
+    let (whole_digits, frac_digits) = match formatted.split_once('.') {
+        Some((whole, frac)) => (whole, frac.trim_end_matches('0')),
+        None => (formatted.as_str(), ""),
+    };
+    let is_zero = whole_digits == "0" && frac_digits.is_empty();
+    let sign = if value < 0.0 && !is_zero { "-" } else { "" };
+    let whole = group_thousands(whole_digits);
+    if frac_digits.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{frac_digits}")
     }
-    let scaled = scaled as u64;
-    let (whole, frac) = (scaled / scale, scaled % scale);
-    let sign = if value < 0.0 && scaled > 0 { "-" } else { "" };
-    let whole = format_u64(whole);
-    if frac == 0 {
-        return format!("{sign}{whole}");
-    }
-    let frac = format!("{frac:0width$}", width = max_decimals as usize);
-    format!("{sign}{whole}.{}", frac.trim_end_matches('0'))
 }
 
 const PER_SHARE_DECIMALS: u32 = 4;
@@ -2403,6 +2401,10 @@ mod tests {
         assert_eq!(
             statement_cell(StatementUnit::Percent, f64::INFINITY, "").0,
             "-%"
+        );
+        assert_eq!(
+            super::format_decimal(-57268218475767.74, 6),
+            "-57,268,218,475,767.742188"
         );
     }
 

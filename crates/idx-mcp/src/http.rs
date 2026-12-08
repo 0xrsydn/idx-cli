@@ -228,6 +228,13 @@ async fn rate_limit(
     }
 }
 
+fn bucket_key(client: IpAddr) -> IpAddr {
+    match client {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+    }
+}
+
 struct Bucket {
     tokens: f64,
     at: Instant,
@@ -255,9 +262,21 @@ impl Limiter {
     }
 
     pub fn admit(&self, client: IpAddr, now: Instant) -> Result<(), Duration> {
+        let client = bucket_key(client);
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        if buckets.len() >= MAX_TRACKED_CLIENTS {
+        if !buckets.contains_key(&client) && buckets.len() >= MAX_TRACKED_CLIENTS {
             buckets.retain(|_, bucket| self.refilled(bucket, now) < self.capacity);
+            if buckets.len() >= MAX_TRACKED_CLIENTS {
+                let mut by_age: Vec<(IpAddr, Instant)> = buckets
+                    .iter()
+                    .map(|(ip, bucket)| (*ip, bucket.at))
+                    .collect();
+                by_age.sort_unstable_by_key(|(_, at)| *at);
+                let drop_count = buckets.len() - MAX_TRACKED_CLIENTS / 2;
+                for (ip, _) in by_age.into_iter().take(drop_count) {
+                    buckets.remove(&ip);
+                }
+            }
         }
         let bucket = buckets.entry(client).or_insert(Bucket {
             tokens: self.capacity,
@@ -315,6 +334,32 @@ mod tests {
         let later = start + Duration::from_secs(5);
         assert!(limiter.admit(ip("192.0.2.1"), later).is_ok());
         assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ipv6_clients_share_a_64_bucket() {
+        let limiter = Limiter::new(2);
+        let start = Instant::now();
+        assert!(limiter.admit(ip("2001:db8:1:2::1"), start).is_ok());
+        assert!(limiter.admit(ip("2001:db8:1:2::2"), start).is_ok());
+        assert!(limiter.admit(ip("2001:db8:1:2::3"), start).is_err());
+        assert!(limiter.admit(ip("2001:db8:1:3::1"), start).is_ok());
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn client_table_stays_capped_under_address_flood() {
+        let limiter = Limiter::new(1);
+        let start = Instant::now();
+        for index in 0..=(MAX_TRACKED_CLIENTS as u32 + 5) {
+            let addr = IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000 + index));
+            assert!(
+                limiter
+                    .admit(addr, start + Duration::from_micros(u64::from(index)))
+                    .is_ok()
+            );
+            assert!(limiter.buckets.lock().unwrap().len() <= MAX_TRACKED_CLIENTS);
+        }
     }
 
     fn counting_health(ttl: Duration) -> (Arc<Health>, Arc<std::sync::atomic::AtomicUsize>) {

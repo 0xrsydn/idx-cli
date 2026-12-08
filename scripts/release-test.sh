@@ -97,6 +97,21 @@ EOF
   cp "$repo_root/.github/workflows/release.yml" "$checkout/.github/workflows/release.yml"
   touch "$checkout/changes/unreleased/.gitkeep"
   (cd "$checkout" && cargo generate-lockfile --offline --quiet)
+  mkdir -p "$checkout/verify"
+  cat >"$checkout/verify/Cargo.lock" <<'EOF'
+version = 4
+
+[[package]]
+name = "idx-core"
+version = "0.4.0"
+
+[[package]]
+name = "idx-verify"
+version = "0.0.0"
+dependencies = [
+ "idx-core",
+]
+EOF
   in_checkout init --quiet
   in_checkout add -A
   in_checkout commit --quiet -m "release: 0.4.0"
@@ -203,6 +218,8 @@ for crate_name in idx-core idx-cli idx-mcp; do
   grep -A1 -xF "name = \"${crate_name}\"" "$checkout/Cargo.lock" | grep -qxF 'version = "0.5.0"' ||
     fail "prepare left ${crate_name} in Cargo.lock"
 done
+grep -A1 -xF 'name = "idx-core"' "$checkout/verify/Cargo.lock" | grep -qxF 'version = "0.5.0"' ||
+  fail "prepare left idx-core in verify/Cargo.lock"
 grep -qF -- '--version v0.5.0' "$checkout/README.md" || fail "prepare left the README pin"
 diff -u - "$checkout/web/src/content/docs/start/install.mdx" <<'EOF' || fail "prepare left a pin in the web install page"
 Package version `0.5.0` downloads from the `v0.5.0` release.
