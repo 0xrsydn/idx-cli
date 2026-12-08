@@ -75,6 +75,7 @@ folded in here at release time.
 - Ownership investors whose KSEI name varies only in punctuation or a trailing `PT`/`TBK`/`PERSERO`/`PTE`/`LTD` suffix (such as `DRS. LO KHENG HONG` vs `DRS LO KHENG HONG`, `AGUNG ALAM ANUGRAH, PT`, or `INTRACO PENTA .`) now resolve to one entity, and existing databases merge split entities on next open so `ownership changes` and `get_ownership_changes` no longer report false exits and re-entries. (#118)
 - `ownership search`, `ownership entity`, `search_investors` and `get_investor_holdings` ignore punctuation differences and prefer entities with holdings in the latest release when matches tie. (#118)
 - Weekly and monthly history from Yahoo starts on a whole week (Monday 00:00 WIB) or month (1st 00:00 WIB) instead of clipping the leading bar to the range start (`--period 5d --interval 1wk` now gives the full week's open and volume rather than a partial week, and `1y` monthly no longer drops its first month). (#119)
+- `ownership changes` and `get_ownership_changes` no longer report false exit/re-entry pairs when two KSEI releases differ only by an apostrophe (`MOHAMAD AS'AD`) or an inner space (`AJB BUMI PUTERA 1912`, `SUMBER ARUS MULIA`, `BUDIMAN TJAHYADI KARTA`): apostrophes are stripped in canonical names (schema v3, migrated automatically on open) and unambiguous per-ticker space-variant exits/entries are paired into one change (or dropped when unchanged). (#121)
 
 ### Improvements
 
@@ -84,6 +85,8 @@ folded in here at release time.
 - A paste that is not a session says what was expected without repeating it: a cookie-only `credentialStorage`, or cookies without Stockbit's session cookies, each get their own message.
 - `idx-mcp --transport http` warns on stderr when `--listen` is not a loopback address and `--public` is not given: anyone who can reach it gets the Stockbit session tools, and `ownership_sync` with `--allow-sync`. (#115)
 - idx-mcp's `/healthz` reads the ownership database at most every 5 seconds, so a flood of health checks cannot tie up its blocking threads. (#115)
+- `idx ownership changes --ticker <SYMBOL>` filters the diff to a single ticker, matching MCP `get_ownership_changes`. (#121)
+- `idx stocks flow` without `--source` now falls back automatically to IDX's trading summary when IPOT is down (warning on stderr and reporting `source: idx`); `--source ipot` and `--offline` never fall back. `stocks broker` and `stocks bandar` help now notes that IPOT is their only source while `stocks flow` and `stocks orderbook` keep working during an IPOT outage. (#122)
 
 ### Output Changes
 
@@ -138,6 +141,9 @@ folded in here at release time.
 - **Breaking:** `stocks risk`, `stocks fundamental`, `stocks compare`, `analyze_stock` and `compare_stocks` now report `risk.debt_to_equity` as a decimal ratio like `roa` and `roe` (e.g. BBCA `0.005967` instead of `0.5967`, cache buckets `risk-v2` and `fundamental-v2`), with the percentage in a new `debt_to_equity_pct` field (`0.6`); the risk table prints Debt/Equity as a percentage (`0.60%`) instead of a bare number. (#120)
 - Fundamentals and company sections for an index (`IHSG`/`^JKSE`, `LQ45`) fail immediately with `UNSUPPORTED` ("indices do not have fundamentals", "…profiles", "…financial statements", "…earnings", "…sentiment", "…insights") instead of `SYMBOLNOTFOUND`; `analyze_stock` still returns the index's technical report. (#120)
 - `idx-core` and MCP error messages no longer name CLI flags: inverted date ranges say `from date X is after to date Y`, bandar scope says `needs board all`, and provider hints name `IDX_PROVIDER` / `IDX_HISTORY_PROVIDER` instead of `--provider` / `--history-provider`. (#120)
+- `get_ownership_changes` accepts tickers with a `.JK` suffix (e.g. `bbca.jk`), and `ownership changes` / `get_ownership_changes` fold exit/entry pairs whose names differ only by an apostrophe or inner space. (#121)
+- MCP `get_foreign_flow` with `source` omitted falls back to `idx` on a local server when IPOT is down (reporting `source: "idx"` and a `warnings` entry); `--public` servers and explicit `source: "ipot"` still return `PROVIDERUNAVAILABLE`. `get_foreign_flow`, `get_broker_summary` and `analyze_bandar` descriptions note this fallback and what still works during an IPOT outage. (#122)
+- Inverted date ranges now return the same `INVALIDINPUT` wording (`from date X is after to date Y`) across `broker`, `bandar`, `flow`, `calendar`, `movements`, and `ownership changes` (CLI and MCP). (#122)
 
 ### Docs
 

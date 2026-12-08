@@ -1774,7 +1774,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__changes)
-            opts="-o -q -v -h --from --to --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --from --to --ticker --output --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1785,6 +1785,10 @@ _idx() {
                     return 0
                     ;;
                 --to)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --ticker)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

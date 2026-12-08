@@ -1547,6 +1547,9 @@ Options:
   -q, --quiet
           Suppress non-essential output
 
+      --ticker <SYMBOL>
+          Only this ticker's changes (e.g. BBCA or bbca.jk)
+
   -v, --verbose...
           Increase verbosity (-v, -vv)
 
@@ -1567,6 +1570,7 @@ Options:
 Examples:
   idx ownership releases
   idx ownership changes --from 2026-08-31 --to 2026-09-30
+  idx ownership changes --from 2026-08-31 --to 2026-09-30 --ticker BBCA
 ```
 
 ### `idx ownership movements`
