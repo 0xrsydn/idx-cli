@@ -58,17 +58,8 @@ impl Client {
         if seed {
             seed_ownership_db(&home.path().join("data/idx/ownership.db"));
         }
-        let mock_provider_fixture_root = core_dir();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_idx-mcp"))
+        let mut child = idx_mcp(home.path(), env)
             .args(args)
-            .current_dir(mock_provider_fixture_root)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("XDG_CONFIG_HOME", home.path().join("config"))
-            .env("XDG_CACHE_HOME", home.path().join("cache"))
-            .env("XDG_DATA_HOME", home.path().join("data"))
-            .env("IDX_USE_MOCK_PROVIDER", "1")
-            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -107,6 +98,12 @@ impl Client {
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
+        let message = self.message(method, params);
+        assert!(message.get("error").is_none(), "{method}: {message}");
+        message["result"].clone()
+    }
+
+    fn message(&mut self, method: &str, params: Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
@@ -116,8 +113,7 @@ impl Client {
             assert!(read > 0, "idx-mcp closed stdout");
             let message: Value = serde_json::from_str(&line).expect("JSON-RPC line");
             if message["id"] == id {
-                assert!(message.get("error").is_none(), "{method}: {message}");
-                return message["result"].clone();
+                return message;
             }
         }
     }
@@ -158,6 +154,21 @@ impl Client {
         assert!(!is_error, "{name} failed: {body}");
         body
     }
+}
+
+fn idx_mcp(home: &Path, env: &[(&str, &str)]) -> Command {
+    let mock_provider_fixture_root = core_dir();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_idx-mcp"));
+    command
+        .current_dir(mock_provider_fixture_root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .envs(env.iter().copied());
+    command
 }
 
 impl Drop for Client {
@@ -1413,6 +1424,430 @@ fn ownership_tools_read_the_local_database() {
     let rows = one["changes"].as_array().unwrap();
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|row| row["ticker_code"] == ticker.as_str()));
+}
+
+const STOCKBIT_TOOLS: [&str; 7] = [
+    "get_corporate_actions",
+    "get_corporate_calendar",
+    "get_intraday",
+    "get_orderbook",
+    "get_shareholder_movements",
+    "stockbit_login",
+    "stockbit_status",
+];
+
+#[test]
+fn public_mode_withholds_stockbit_and_sync_and_keeps_flow_on_ipot() {
+    let mut client = Client::start(&["--public"], true);
+    let expected: Vec<&str> = TOOLS
+        .into_iter()
+        .filter(|tool| !STOCKBIT_TOOLS.contains(tool))
+        .collect();
+    assert_eq!(client.tool_names(), expected);
+    for withheld in STOCKBIT_TOOLS.into_iter().chain(["ownership_sync"]) {
+        let refused = client.message("tools/call", json!({"name": withheld, "arguments": {}}));
+        assert_eq!(
+            refused["error"]["code"], -32602,
+            "{withheld} answered: {refused}"
+        );
+    }
+    for local_only in [
+        "Stockbit",
+        "stockbit",
+        "ownership_sync",
+        "idx ownership sync",
+    ] {
+        assert!(
+            !client.instructions.contains(local_only),
+            "{local_only}: {}",
+            client.instructions
+        );
+    }
+
+    let (is_error, body) = client.call(
+        "get_foreign_flow",
+        json!({"symbol": "BBCA", "from": "2026-10-12", "to": "2026-10-16", "source": "idx"}),
+    );
+    assert!(is_error, "{body}");
+    assert_eq!(body["code"], "UNSUPPORTED", "{body}");
+    let flow = client.ok(
+        "get_foreign_flow",
+        json!({"symbol": "BBCA", "from": "2026-10-12", "to": "2026-10-16"}),
+    );
+    assert_eq!(flow["source"], "ipot");
+
+    let status = client.ok("ownership_status", json!({}));
+    assert_eq!(status["populated"], true, "{status}");
+    if let Some(next) = status.get("next").and_then(Value::as_str) {
+        assert!(!next.contains("idx ownership sync"), "{next}");
+    }
+}
+
+#[test]
+fn public_mode_refuses_the_stockbit_provider_and_http_flags_need_http() {
+    let home = tempdir::Dir::new();
+    for (args, env, expected) in [
+        (
+            vec!["--public"],
+            vec![("IDX_PROVIDER", "stockbit")],
+            "--public forbids the stockbit provider",
+        ),
+        (
+            vec!["--public"],
+            vec![("IDX_HISTORY_PROVIDER", "stockbit")],
+            "--public forbids the stockbit provider",
+        ),
+        (
+            vec!["--public", "--allow-sync"],
+            vec![],
+            "cannot be used with",
+        ),
+        (
+            vec!["--rate-limit-per-min", "5"],
+            vec![],
+            "--rate-limit-per-min needs --transport http",
+        ),
+    ] {
+        let output = idx_mcp(home.path(), &env)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run idx-mcp");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+}
+
+struct HttpServer {
+    child: Child,
+    mcp: String,
+    metrics: Option<String>,
+    _home: tempdir::Dir,
+}
+
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {}", self.body))
+    }
+}
+
+impl HttpServer {
+    fn start(args: &[&str], seed: bool) -> Self {
+        let home = tempdir::Dir::new();
+        if seed {
+            seed_ownership_db(&home.path().join("data/idx/ownership.db"));
+        }
+        let mut child = idx_mcp(home.path(), &[])
+            .args(["--transport", "http", "--listen", "127.0.0.1:0"])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn idx-mcp");
+        let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped"));
+        let wants_metrics = args.contains(&"--metrics-listen");
+        let (mut mcp, mut metrics) = (None, None);
+        while mcp.is_none() || (wants_metrics && metrics.is_none()) {
+            let mut line = String::new();
+            let read = stderr.read_line(&mut line).expect("read stderr");
+            assert!(read > 0, "idx-mcp exited before it listened");
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("idx-mcp: MCP on http://") {
+                mcp = rest.strip_suffix("/mcp").map(str::to_string);
+            } else if let Some(rest) = line.strip_prefix("idx-mcp: metrics on http://") {
+                metrics = rest.strip_suffix("/metrics").map(str::to_string);
+            }
+        }
+        std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
+        Self {
+            child,
+            mcp: mcp.expect("the MCP address"),
+            metrics,
+            _home: home,
+        }
+    }
+
+    fn rpc(&self, id: u64, method: &str, params: Value, headers: &[(&str, &str)]) -> Reply {
+        let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let mut all = vec![
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2025-11-25"),
+        ];
+        all.extend_from_slice(headers);
+        http(&self.mcp, "POST", "/mcp", &all, &body.to_string())
+    }
+
+    fn result(&self, method: &str, params: Value) -> Value {
+        let reply = self.rpc(1, method, params, &[]);
+        assert_eq!(reply.status, 200, "{method}: {}", reply.body);
+        let message = reply.json();
+        assert!(message.get("error").is_none(), "{method}: {message}");
+        message["result"].clone()
+    }
+
+    fn metrics(&self) -> String {
+        let address = self.metrics.as_deref().expect("--metrics-listen was given");
+        let reply = http(address, "GET", "/metrics", &[], "");
+        assert_eq!(reply.status, 200);
+        reply.body
+    }
+}
+
+impl Drop for HttpServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn http(authority: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    use std::io::Read;
+    use std::net::TcpStream;
+
+    let mut stream = TcpStream::connect(authority).expect("connect to idx-mcp");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .expect("set a read timeout");
+    let extra: String = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n{extra}\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("send the request");
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).expect("read the response");
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0);
+    let headers = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+        .collect();
+    Reply {
+        status,
+        headers,
+        body: body.to_string(),
+    }
+}
+
+fn metric(text: &str, series: &str) -> u64 {
+    text.lines()
+        .find_map(|line| line.strip_prefix(series)?.strip_prefix(' ')?.parse().ok())
+        .unwrap_or_else(|| panic!("{series} missing:\n{text}"))
+}
+
+#[test]
+fn http_transport_serves_mcp_health_and_private_metrics() {
+    let server = HttpServer::start(&["--metrics-listen", "127.0.0.1:0"], true);
+
+    let init = server.result(
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}
+        }),
+    );
+    assert_eq!(init["serverInfo"]["name"], "idx-mcp");
+    assert!(
+        init["instructions"]
+            .as_str()
+            .is_some_and(|text| text.contains("stockbit_login"))
+    );
+
+    let listed = server.result("tools/list", json!({}));
+    let mut names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("a tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, TOOLS);
+
+    let called = server.result(
+        "tools/call",
+        json!({"name": "get_quotes", "arguments": {"symbols": ["BBCA"]}}),
+    );
+    assert_ne!(called["isError"], true, "{called}");
+    let quote = &called["structuredContent"]["quotes"][0];
+    assert_fetched(quote);
+    assert_eq!(quote["data"]["symbol"], "BBCA.JK");
+
+    let health = http(&server.mcp, "GET", "/healthz", &[], "");
+    assert_eq!(health.status, 200);
+    let health = health.json();
+    assert_eq!(health["status"], "ok");
+    assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(health["ownership_populated"], true);
+    assert_eq!(health["latest_release"], "2026-08-31");
+
+    assert_eq!(http(&server.mcp, "GET", "/metrics", &[], "").status, 404);
+    let metrics = server.metrics();
+    assert_eq!(
+        metric(
+            &metrics,
+            "idx_mcp_tool_calls_total{tool=\"get_quotes\",status=\"ok\"}"
+        ),
+        1
+    );
+    assert_eq!(
+        metric(
+            &metrics,
+            "idx_mcp_tool_duration_seconds_count{tool=\"get_quotes\"}"
+        ),
+        1
+    );
+    for series in [
+        "idx_mcp_coalesced_total",
+        "idx_mcp_rate_limited_total",
+        "idx_mcp_active_calls",
+    ] {
+        assert_eq!(metric(&metrics, series), 0, "{series}");
+    }
+}
+
+#[test]
+fn http_public_mode_lists_no_stockbit_tool() {
+    let server = HttpServer::start(&["--public"], false);
+    let listed = server.result("tools/list", json!({}));
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("a tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names.len(), TOOLS.len() - STOCKBIT_TOOLS.len());
+    assert!(names.iter().all(|name| !STOCKBIT_TOOLS.contains(name)));
+    let health = http(&server.mcp, "GET", "/healthz", &[], "").json();
+    assert_eq!(health["ownership_populated"], false);
+    assert!(health["latest_release"].is_null(), "{health}");
+}
+
+#[test]
+fn http_rate_limit_answers_429_per_client() {
+    let server = HttpServer::start(
+        &[
+            "--rate-limit-per-min",
+            "2",
+            "--trust-cf-ip",
+            "--metrics-listen",
+            "127.0.0.1:0",
+        ],
+        false,
+    );
+    let from = |ip| server.rpc(1, "tools/list", json!({}), &[("CF-Connecting-IP", ip)]);
+    assert_eq!(from("198.51.100.7").status, 200);
+    assert_eq!(from("198.51.100.7").status, 200);
+    let refused = from("198.51.100.7");
+    assert_eq!(refused.status, 429, "{}", refused.body);
+    let wait: u64 = refused
+        .header("Retry-After")
+        .and_then(|value| value.parse().ok())
+        .expect("a Retry-After header in seconds");
+    assert!((1..=30).contains(&wait), "{wait}");
+    assert_eq!(refused.json()["code"], "RATELIMITED");
+    assert_eq!(from("198.51.100.8").status, 200);
+    assert_eq!(http(&server.mcp, "GET", "/healthz", &[], "").status, 200);
+    assert_eq!(metric(&server.metrics(), "idx_mcp_rate_limited_total"), 1);
+
+    let untrusting = HttpServer::start(&["--rate-limit-per-min", "2"], false);
+    let statuses: Vec<u16> = ["198.51.100.1", "198.51.100.2", "198.51.100.3"]
+        .into_iter()
+        .map(|ip| {
+            untrusting
+                .rpc(1, "tools/list", json!({}), &[("CF-Connecting-IP", ip)])
+                .status
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [200, 200, 429],
+        "without --trust-cf-ip the peer counts"
+    );
+}
+
+#[test]
+fn http_coalesces_identical_read_only_calls() {
+    let server = std::sync::Arc::new(HttpServer::start(
+        &["--metrics-listen", "127.0.0.1:0"],
+        false,
+    ));
+    let callers: Vec<_> = (0..8)
+        .map(|n| {
+            let server = std::sync::Arc::clone(&server);
+            let arguments = match n % 2 {
+                0 => json!({"symbols": ["BBCA", "BBRI"]}),
+                _ => serde_json::from_str(r#"{"symbols":["BBCA","BBRI"]}"#).expect("JSON"),
+            };
+            std::thread::spawn(move || {
+                server.result(
+                    "tools/call",
+                    json!({"name": "get_quotes", "arguments": arguments}),
+                )
+            })
+        })
+        .collect();
+    let answers: Vec<Value> = callers
+        .into_iter()
+        .map(|caller| caller.join().expect("caller thread"))
+        .collect();
+    for answer in &answers {
+        assert_ne!(answer["isError"], true, "{answer}");
+        assert_eq!(answer["structuredContent"], answers[0]["structuredContent"]);
+    }
+
+    let other = server.result(
+        "tools/call",
+        json!({"name": "get_quotes", "arguments": {"symbols": ["TLKM"]}}),
+    );
+    assert_eq!(
+        other["structuredContent"]["quotes"][0]["data"]["symbol"],
+        "TLKM.JK"
+    );
+
+    let metrics = server.metrics();
+    assert_eq!(
+        metric(
+            &metrics,
+            "idx_mcp_tool_calls_total{tool=\"get_quotes\",status=\"ok\"}"
+        ),
+        9
+    );
+    assert_eq!(
+        metric(
+            &metrics,
+            "idx_mcp_tool_duration_seconds_count{tool=\"get_quotes\"}"
+        ),
+        2,
+        "eight identical calls and one other ran twice:\n{metrics}"
+    );
+    assert_eq!(metric(&metrics, "idx_mcp_coalesced_total"), 7);
 }
 
 /// A temporary directory removed on drop (no extra dependency).

@@ -5,6 +5,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
 
 use chrono::{NaiveDate, Utc};
 use idx_core::analysis::BandarQuery;
@@ -16,20 +18,26 @@ use idx_core::config::CoreConfig;
 use idx_core::corporate::types::{ActionKind, CalendarRange};
 use idx_core::error::IdxError;
 use idx_core::financial::{EarningsFilter, StatementFilter};
-use idx_core::flow::types::FlowRange;
+use idx_core::flow::types::{FlowRange, FlowSource};
 use idx_core::investor::{HolderSource, Investor, OwnershipStatus};
 use idx_core::market::{ScreenFilter, ScreenQuery};
 use idx_core::movements::types::MovementQuery;
 use idx_core::ownership::types::ChangeRow;
 use idx_core::{CachePolicy, Fetched, Idx, runtime};
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
+use crate::hot::{Hot, Origin, ToolOutcome};
 use crate::params::{
     AnalysisKind, AnalyzeParams, BOOK_DEPTH, BandarParams, BrokerParams, ChangesParams,
     CompanyParams, CompanySection, CorporateActionsParams, CorporateCalendarParams, EntityParams,
@@ -39,6 +47,15 @@ use crate::params::{
 };
 
 const SYNC_TOOL: &str = "ownership_sync";
+pub const STOCKBIT_TOOLS: [&str; 7] = [
+    "stockbit_login",
+    "stockbit_status",
+    "get_orderbook",
+    "get_intraday",
+    "get_corporate_actions",
+    "get_corporate_calendar",
+    "get_shareholder_movements",
+];
 const NEWS_LIMIT: usize = 10;
 const SCREEN_LIMIT: usize = 50;
 const SEARCH_LIMIT: usize = 20;
@@ -49,9 +66,6 @@ const MAX_SEARCH_LIMIT: usize = 100;
 const MAX_CHANGES_LIMIT: usize = 300;
 const CHANGES_TOP_TICKERS: usize = 10;
 const MCP_LOGIN_STEP: &str = "call stockbit_login";
-
-/// Tool calls running at once; the rest wait their turn.
-static CALL_SLOTS: Semaphore = Semaphore::const_new(4);
 
 const INSTRUCTIONS: &str = "Indonesian stock market (IDX) data. Market and financial \
 tools fetch live data (cached on disk) and wrap it as {data, source, fetched_at, stale}; \
@@ -77,10 +91,55 @@ it returns; never ask for a password or a cookie. Percentages ending in _bps are
 points (5494 = 54.94%). Errors carry a stable code, e.g. SYMBOLNOTFOUND, RATELIMITED, \
 INVALIDINPUT.";
 
-fn instructions(allow_sync: bool) -> String {
-    let sync = match allow_sync {
-        true => INSTRUCTIONS_SYNC_ALLOWED,
-        false => INSTRUCTIONS_SYNC_WITHHELD,
+const INSTRUCTIONS_PUBLIC: &str = "Indonesian stock market (IDX) data from a shared, \
+public server. Market and financial tools fetch live data (cached) and wrap it as {data, \
+source, fetched_at, stale}; stale=true means a fetch failed and an expired cache entry was \
+served instead, for quotes only when it is at most 15 minutes old. An answer (or error) may \
+carry `warnings`: what idx worked around, such as a provider fallback or the failure behind a \
+stale entry; pass on any that need the user. An answer may also carry `next`: the step to take \
+before answering the user. Ownership tools read a database of KSEI's monthly releases of \
+holders above 1%: call ownership_status first to see which release dates exist and how old \
+the latest is, and state the release date when you present ownership data. This server cannot \
+update that database: when ownership_status says `newer_release_expected`, tell the user the \
+data may be a release behind. Percentages ending in _bps are basis points (5494 = 54.94%). \
+Errors carry a stable code, e.g. SYMBOLNOTFOUND, RATELIMITED, INVALIDINPUT, UNSUPPORTED.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exposure {
+    Local { allow_sync: bool },
+    Public,
+}
+
+impl Exposure {
+    fn refresh(self) -> OwnershipRefresh {
+        match self {
+            Self::Local { allow_sync: true } => OwnershipRefresh::SyncTool,
+            Self::Local { allow_sync: false } => OwnershipRefresh::LocalCli,
+            Self::Public => OwnershipRefresh::ServerOperator,
+        }
+    }
+
+    fn withheld_tools(self) -> Vec<&'static str> {
+        match self {
+            Self::Local { allow_sync: true } => Vec::new(),
+            Self::Local { allow_sync: false } => vec![SYNC_TOOL],
+            Self::Public => std::iter::once(SYNC_TOOL).chain(STOCKBIT_TOOLS).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnershipRefresh {
+    SyncTool,
+    LocalCli,
+    ServerOperator,
+}
+
+fn instructions(exposure: Exposure) -> String {
+    let sync = match exposure {
+        Exposure::Local { allow_sync: true } => INSTRUCTIONS_SYNC_ALLOWED,
+        Exposure::Local { allow_sync: false } => INSTRUCTIONS_SYNC_WITHHELD,
+        Exposure::Public => return INSTRUCTIONS_PUBLIC.to_string(),
     };
     format!("{INSTRUCTIONS}{sync}{INSTRUCTIONS_TAIL}")
 }
@@ -88,26 +147,37 @@ fn instructions(allow_sync: bool) -> String {
 fn ownership_freshness(
     status: OwnershipStatus,
     today: NaiveDate,
-    allow_sync: bool,
+    refresh: OwnershipRefresh,
 ) -> Result<Value, IdxError> {
+    use OwnershipRefresh::{LocalCli, ServerOperator, SyncTool};
     let age = status.latest_age_days(today);
     let expected = status.newer_release_expected(today);
-    let next = match (status.populated, expected, allow_sync) {
-        (false, _, true) => Some("The database is empty: call ownership_sync.".to_string()),
-        (false, _, false) => Some(
+    let next = match (status.populated, expected, refresh) {
+        (false, _, SyncTool) => Some("The database is empty: call ownership_sync.".to_string()),
+        (false, _, LocalCli) => Some(
             "The database is empty: ask the user to run `idx ownership sync`, or to restart \
              idx-mcp with --allow-sync."
                 .to_string(),
         ),
-        (true, true, true) => Some(format!(
+        (false, _, ServerOperator) => Some(
+            "The database on this server is empty: tell the user ownership data is not \
+             available here."
+                .to_string(),
+        ),
+        (true, true, SyncTool) => Some(format!(
             "The latest release is {} days old and KSEI publishes one a month: call \
              ownership_sync before answering. It changes nothing when no newer release is \
              published.",
             age.unwrap_or_default()
         )),
-        (true, true, false) => Some(format!(
+        (true, true, LocalCli) => Some(format!(
             "The latest release is {} days old and KSEI publishes one a month: tell the user \
              the data may be a release behind, and that `idx ownership sync` refreshes it.",
+            age.unwrap_or_default()
+        )),
+        (true, true, ServerOperator) => Some(format!(
+            "The latest release is {} days old and KSEI publishes one a month: tell the user \
+             the data may be a release behind.",
             age.unwrap_or_default()
         )),
         (true, false, _) => None,
@@ -126,21 +196,95 @@ type ToolResult = Result<CallToolResult, ErrorData>;
 #[derive(Clone)]
 pub struct IdxServer {
     config: CoreConfig,
-    allow_sync: bool,
+    exposure: Exposure,
+    slots: Arc<Semaphore>,
+    hot: Option<Arc<Hot>>,
     tool_router: ToolRouter<Self>,
 }
 
 impl IdxServer {
-    pub fn new(config: CoreConfig, allow_sync: bool) -> Self {
+    pub fn new(
+        config: CoreConfig,
+        exposure: Exposure,
+        max_concurrent: usize,
+        hot: Option<Arc<Hot>>,
+    ) -> Self {
         let mut tool_router = Self::tool_router();
-        if !allow_sync {
-            tool_router.remove_route(SYNC_TOOL);
+        for tool in exposure.withheld_tools() {
+            tool_router.remove_route(tool);
         }
         Self {
             config,
-            allow_sync,
+            exposure,
+            slots: Arc::new(Semaphore::new(max_concurrent)),
+            hot,
             tool_router,
         }
+    }
+
+    async fn route(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> ToolOutcome {
+        self.tool_router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
+    fn shareable(&self, tool: &str) -> bool {
+        self.tool_router
+            .get(tool)
+            .and_then(|tool| tool.annotations.as_ref())
+            .is_some_and(|hints| {
+                hints.read_only_hint == Some(true) && hints.open_world_hint == Some(true)
+            })
+    }
+
+    async fn hot_call(
+        &self,
+        hot: &Hot,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> ToolOutcome {
+        let tool = match self.tool_router.has_route(&request.name) {
+            true => request.name.to_string(),
+            false => "unknown".to_string(),
+        };
+        let _active = hot.metrics.active_call();
+        let started = Instant::now();
+        let (outcome, origin) = match self.shareable(&request.name) {
+            true => {
+                let key = crate::hot::call_key(&request.name, request.arguments.as_ref());
+                let server = self.clone();
+                hot.flights
+                    .run(
+                        key,
+                        move || async move { server.route(request, context).await },
+                    )
+                    .await
+                    .unwrap_or_else(|| {
+                        let lost = ErrorData::internal_error("the shared tool call failed", None);
+                        (Err(lost), Origin::Ran)
+                    })
+            }
+            false => (self.route(request, context).await, Origin::Ran),
+        };
+        hot.record(&tool, &outcome, origin, started.elapsed());
+        outcome
+    }
+
+    async fn blocking<T, F>(&self, f: F) -> ToolResult
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce() -> Result<T, IdxError> + Send + 'static,
+    {
+        let _slot = self
+            .slots
+            .acquire()
+            .await
+            .map_err(|err| ErrorData::internal_error(err.to_string(), None))?;
+        blocking(f).await
     }
 
     /// Runs `f` against live data on a blocking thread.
@@ -150,7 +294,7 @@ impl IdxServer {
         F: FnOnce(&Idx) -> Result<T, IdxError> + Send + 'static,
     {
         let config = self.config.clone();
-        blocking(move || f(&Idx::new(config)?)).await
+        self.blocking(move || f(&Idx::new(config)?)).await
     }
 
     /// Runs `f` against the ownership database, failing with a hint to sync
@@ -161,12 +305,14 @@ impl IdxServer {
         F: FnOnce(&Investor) -> Result<T, IdxError> + Send + 'static,
     {
         let investor = Investor::new(&self.config);
-        let hint = if self.allow_sync {
-            "call ownership_sync first"
-        } else {
-            "run `idx ownership sync`, or restart idx-mcp with --allow-sync"
+        let hint = match self.exposure.refresh() {
+            OwnershipRefresh::SyncTool => "call ownership_sync first",
+            OwnershipRefresh::LocalCli => {
+                "run `idx ownership sync`, or restart idx-mcp with --allow-sync"
+            }
+            OwnershipRefresh::ServerOperator => "ownership data is not available on this server",
         };
-        blocking(move || {
+        self.blocking(move || {
             if !investor.status()?.populated {
                 return Err(IdxError::NoMarketData(format!(
                     "ownership database is empty; {hint}"
@@ -278,7 +424,7 @@ as Stockbit refusing the session the user signed in with: pass it on, since the 
 to sign in again."
     )]
     async fn stockbit_status(&self) -> ToolResult {
-        blocking(login_status).await
+        self.blocking(login_status).await
     }
 
     #[tool(
@@ -304,7 +450,7 @@ it again (`already_open`)."
     )]
     async fn stockbit_login(&self, params: Parameters<LoginParams>) -> ToolResult {
         let LoginParams { method } = params.0;
-        blocking(move || start_login(method)).await
+        self.blocking(move || start_login(method)).await
     }
 
     #[tool(
@@ -457,10 +603,16 @@ average price, the close, `change_bps` and `non_regular_bps`."
             to,
             source,
         } = params.0;
+        let public = self.exposure == Exposure::Public;
         self.live(move |idx| {
             let flow = idx.flow();
             let range = FlowRange::from_args(days, from.as_deref(), to.as_deref(), flow.today())?;
             let source = source.as_deref().unwrap_or("ipot").parse()?;
+            if public && source == FlowSource::Idx {
+                return Err(IdxError::Unsupported(
+                    "source idx is not served by this public server; use ipot".to_string(),
+                ));
+            }
             flow.foreign(&symbol, range, source, CachePolicy::Default)
         })
         .await
@@ -773,9 +925,9 @@ and `newer_release_expected` (true once that is over 35 days, since KSEI publish
     )]
     async fn ownership_status(&self) -> ToolResult {
         let investor = Investor::new(&self.config);
-        let allow_sync = self.allow_sync;
-        blocking(move || {
-            ownership_freshness(investor.status()?, Utc::now().date_naive(), allow_sync)
+        let refresh = self.exposure.refresh();
+        self.blocking(move || {
+            ownership_freshness(investor.status()?, Utc::now().date_naive(), refresh)
         })
         .await
     }
@@ -797,7 +949,7 @@ for a local database it left alone) and `reason` why."
     async fn ownership_sync(&self, params: Parameters<SyncParams>) -> ToolResult {
         let SyncParams { force } = params.0;
         let investor = Investor::new(&self.config);
-        blocking(move || investor.sync(None, force)).await
+        self.blocking(move || investor.sync(None, force)).await
     }
 }
 
@@ -806,7 +958,18 @@ impl ServerHandler for IdxServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("idx-mcp", env!("CARGO_PKG_VERSION")))
-            .with_instructions(instructions(self.allow_sync))
+            .with_instructions(instructions(self.exposure))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        match &self.hot {
+            Some(hot) => self.hot_call(hot, request, context).await,
+            None => self.route(request, context).await,
+        }
     }
 }
 
@@ -937,10 +1100,6 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> Result<T, IdxError> + Send + 'static,
 {
-    let _slot = CALL_SLOTS
-        .acquire()
-        .await
-        .map_err(|err| ErrorData::internal_error(err.to_string(), None))?;
     let (result, warnings) = tokio::task::spawn_blocking(move || {
         // idx-core warns on stderr, which the agent never sees; what this
         // call warns about (a fallback, a stale cache, a partial answer)
@@ -1110,7 +1269,11 @@ mod tests {
     }
 
     fn freshness(latest: Option<&str>, today: &str, allow_sync: bool) -> Value {
-        ownership_freshness(status(latest), today.parse().unwrap(), allow_sync).unwrap()
+        refreshed_by(latest, today, Exposure::Local { allow_sync }.refresh())
+    }
+
+    fn refreshed_by(latest: Option<&str>, today: &str, refresh: OwnershipRefresh) -> Value {
+        ownership_freshness(status(latest), today.parse().unwrap(), refresh).unwrap()
     }
 
     mod properties {
@@ -1131,7 +1294,11 @@ mod tests {
                 latest in proptest::option::weighted(0.9, day()),
                 age_days in prop_oneof![3 => 30..=40i64, 1 => -400..20_000i64],
                 later_by in 0..400u64,
-                allow_sync in any::<bool>(),
+                refresh in prop_oneof![
+                    Just(OwnershipRefresh::SyncTool),
+                    Just(OwnershipRefresh::LocalCli),
+                    Just(OwnershipRefresh::ServerOperator),
+                ],
             ) {
                 let today = latest.unwrap_or(NaiveDate::from_ymd_opt(2026, 12, 2).unwrap())
                     + chrono::Duration::days(age_days);
@@ -1142,7 +1309,7 @@ mod tests {
                 let later_age = status.latest_age_days(today + Days::new(later_by));
                 prop_assert!(later_age >= age, "a later day made the release younger: {:?} then {:?}", age, later_age);
 
-                let value = ownership_freshness(status, today, allow_sync).unwrap();
+                let value = ownership_freshness(status, today, refresh).unwrap();
                 let due = age.is_some_and(|age| age > NEWER_RELEASE_EXPECTED_AFTER_DAYS);
                 prop_assert_eq!(&value["newer_release_expected"], &json!(due));
                 prop_assert_eq!(&value["latest_age_days"], &json!(age));
@@ -1151,8 +1318,14 @@ mod tests {
                 if let Some(next) = next {
                     prop_assert_eq!(
                         next.contains("ownership_sync"),
-                        allow_sync,
+                        refresh == OwnershipRefresh::SyncTool,
                         "next names the sync tool only when this server serves it: {}",
+                        next
+                    );
+                    prop_assert_eq!(
+                        next.contains("idx ownership sync") || next.contains("--allow-sync"),
+                        refresh == OwnershipRefresh::LocalCli,
+                        "only a local server sends the user to the CLI: {}",
                         next
                     );
                 }
@@ -1201,18 +1374,49 @@ mod tests {
     }
 
     #[test]
+    fn a_public_server_never_sends_the_user_to_the_cli() {
+        for latest in [None, Some("2026-10-30")] {
+            let public = refreshed_by(latest, "2026-12-05", OwnershipRefresh::ServerOperator);
+            let next = public["next"].as_str().unwrap();
+            for local_step in ["ownership_sync", "idx ownership", "--allow-sync"] {
+                assert!(!next.contains(local_step), "{next}");
+            }
+        }
+    }
+
+    #[test]
     fn instructions_only_name_the_sync_tool_when_it_is_served() {
-        assert!(instructions(true).contains(
+        let synced = instructions(Exposure::Local { allow_sync: true });
+        let withheld = instructions(Exposure::Local { allow_sync: false });
+        let public = instructions(Exposure::Public);
+        assert!(synced.contains(
             "call \
 ownership_sync before answering"
         ));
-        assert!(!instructions(false).contains("call ownership_sync"));
-        assert!(instructions(false).contains("idx ownership sync"));
-        for served in [true, false] {
-            assert!(
-                instructions(served).len() < 2000,
-                "clients cut long instructions short"
-            );
+        assert!(!withheld.contains("call ownership_sync"));
+        assert!(withheld.contains("idx ownership sync"));
+        for local_only in [
+            "Stockbit",
+            "stockbit",
+            "ownership_sync",
+            "idx ownership sync",
+        ] {
+            assert!(!public.contains(local_only), "{local_only}: {public}");
         }
+        for text in [synced, withheld, public] {
+            assert!(text.len() < 2000, "clients cut long instructions short");
+        }
+    }
+
+    #[test]
+    fn a_public_server_withholds_sync_and_every_stockbit_tool() {
+        let withheld = Exposure::Public.withheld_tools();
+        assert_eq!(withheld.len(), 1 + STOCKBIT_TOOLS.len());
+        assert!(withheld.contains(&SYNC_TOOL));
+        assert!(STOCKBIT_TOOLS.iter().all(|tool| withheld.contains(tool)));
+        assert_eq!(
+            Exposure::Local { allow_sync: true }.withheld_tools(),
+            Vec::<&str>::new()
+        );
     }
 }
