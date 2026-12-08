@@ -229,7 +229,7 @@ async fn rate_limit(
 }
 
 fn bucket_key(client: IpAddr) -> IpAddr {
-    match client {
+    match client.to_canonical() {
         IpAddr::V4(v4) => IpAddr::V4(v4),
         IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
     }
@@ -344,6 +344,17 @@ mod tests {
         assert!(limiter.admit(ip("2001:db8:1:2::2"), start).is_ok());
         assert!(limiter.admit(ip("2001:db8:1:2::3"), start).is_err());
         assert!(limiter.admit(ip("2001:db8:1:3::1"), start).is_ok());
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_clients_get_separate_ipv4_buckets() {
+        let limiter = Limiter::new(1);
+        let start = Instant::now();
+        assert!(limiter.admit(ip("::ffff:10.0.0.1"), start).is_ok());
+        assert!(limiter.admit(ip("::ffff:10.0.0.1"), start).is_err());
+        assert!(limiter.admit(ip("10.0.0.1"), start).is_err());
+        assert!(limiter.admit(ip("::ffff:10.0.0.2"), start).is_ok());
         assert_eq!(limiter.buckets.lock().unwrap().len(), 2);
     }
 
