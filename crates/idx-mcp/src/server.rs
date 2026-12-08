@@ -338,7 +338,8 @@ runs with the stockbit provider, quotes also carry `market_status` (\"open\" whi
 regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
 `halt` (`suspended` or `delisted`, which also sets `behind_session`) and \
 `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 \
-minutes. Tickers that fail are listed under `failures`; the call fails only if every \
+minutes. With a Stockbit login, quotes come from Stockbit's order book, which carries no \
+trade time: `as_of` is null and only `halt` sets `behind_session`. Tickers that fail are listed under `failures`; the call fails only if every \
 ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or \
 AUTHERROR)."
     )]
