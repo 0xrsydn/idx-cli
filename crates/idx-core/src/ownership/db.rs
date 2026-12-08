@@ -119,33 +119,37 @@ pub fn ensure_schema(conn: &Connection) -> Result<(), IdxError> {
     let writable = !conn
         .is_readonly(DatabaseName::Main)
         .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
-    if user_version < CANONICAL_NAMES_VERSION && writable {
-        merge_entities_split_by_punctuation(conn)?;
+    if user_version < SPACE_VARIANTS_MERGED_VERSION && writable {
+        migrate_entities(conn)?;
     }
 
     Ok(())
 }
 
 const CANONICAL_NAMES_VERSION: i64 = 3;
+const SPACE_VARIANTS_MERGED_VERSION: i64 = 4;
 
-fn merge_entities_split_by_punctuation(conn: &Connection) -> Result<(), IdxError> {
+fn migrate_entities(conn: &Connection) -> Result<(), IdxError> {
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
     let result = (|| {
         let version_after_waiting_for_other_writers: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
-        if version_after_waiting_for_other_writers >= CANONICAL_NAMES_VERSION {
+        if version_after_waiting_for_other_writers >= SPACE_VARIANTS_MERGED_VERSION {
             return Ok(());
         }
-        conn.execute_batch("DROP INDEX IF EXISTS idx_entities_canonical;")
+        if version_after_waiting_for_other_writers < CANONICAL_NAMES_VERSION {
+            conn.execute_batch("DROP INDEX IF EXISTS idx_entities_canonical;")
+                .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
+            canonicalize_entities_keeping_lowest_id(conn)?;
+            conn.execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_entities_canonical ON entities(canonical_name);",
+            )
             .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
-        canonicalize_entities_keeping_lowest_id(conn)?;
-        conn.execute_batch(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_entities_canonical ON entities(canonical_name);",
-        )
-        .map_err(|e| IdxError::DatabaseError(e.to_string()))?;
-        conn.pragma_update(None, "user_version", CANONICAL_NAMES_VERSION)
+        }
+        merge_same_ticker_space_variants(conn)?;
+        conn.pragma_update(None, "user_version", SPACE_VARIANTS_MERGED_VERSION)
             .map_err(|e| IdxError::DatabaseError(e.to_string()))
     })();
     match result {
@@ -199,6 +203,169 @@ fn canonicalize_entities_keeping_lowest_id(conn: &Connection) -> Result<(), IdxE
         }
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct SpaceVariant {
+    name: String,
+    holdings: std::collections::HashSet<(i64, String)>,
+    latest: Option<(Option<(i64, i64)>, String)>,
+}
+
+impl SpaceVariant {
+    fn tickers(&self) -> std::collections::HashSet<i64> {
+        self.holdings.iter().map(|(ticker, _)| *ticker).collect()
+    }
+
+    fn succeeds_on_a_shared_ticker(&self, other: &SpaceVariant) -> bool {
+        !self.tickers().is_disjoint(&other.tickers()) && self.holdings.is_disjoint(&other.holdings)
+    }
+}
+
+fn merge_same_ticker_space_variants(conn: &Connection) -> Result<usize, IdxError> {
+    let db_err = |e: rusqlite::Error| IdxError::DatabaseError(e.to_string());
+    let spaceless =
+        |name: &str| -> String { name.chars().filter(|c| !c.is_whitespace()).collect() };
+
+    let mut by_spaceless: std::collections::HashMap<String, Vec<(i64, String)>> =
+        std::collections::HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(db_err)?;
+        for row in rows {
+            let (id, name) = row.map_err(db_err)?;
+            by_spaceless
+                .entry(spaceless(&name))
+                .or_default()
+                .push((id, name));
+        }
+    }
+    let mut groups: Vec<Vec<(i64, String)>> = by_spaceless
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect();
+    if groups.is_empty() {
+        return Ok(0);
+    }
+    groups.sort();
+
+    let mut holdings_stmt = conn
+        .prepare(
+            "SELECT k.ticker_id, k.release_sha256, k.report_date, r.imported_at, r.id
+             FROM ksei_holdings k
+             LEFT JOIN ownership_releases r ON r.sha256 = k.release_sha256
+             WHERE k.entity_id = ?1",
+        )
+        .map_err(db_err)?;
+    let now = chrono::Utc::now().timestamp();
+    let mut merged = 0usize;
+    for group in groups {
+        let mut variants = Vec::with_capacity(group.len());
+        for (id, name) in group {
+            let mut variant = SpaceVariant {
+                name,
+                ..SpaceVariant::default()
+            };
+            let rows = holdings_stmt
+                .query_map(params![id], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            for row in rows {
+                let (ticker_id, sha256, report_date, imported_at, release_id) =
+                    row.map_err(db_err)?;
+                let release = imported_at.zip(release_id);
+                let candidate = (release, report_date);
+                if variant.latest.as_ref().is_none_or(|best| candidate > *best) {
+                    variant.latest = Some(candidate);
+                }
+                variant.holdings.insert((ticker_id, sha256));
+            }
+            variants.push((id, variant));
+        }
+
+        let mut component: Vec<usize> = (0..variants.len()).collect();
+        for i in 0..variants.len() {
+            for j in i + 1..variants.len() {
+                if variants[i].1.succeeds_on_a_shared_ticker(&variants[j].1) {
+                    let (from, to) = (component[j], component[i]);
+                    for c in component.iter_mut() {
+                        if *c == from {
+                            *c = to;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut roots: Vec<usize> = component.clone();
+        roots.sort_unstable();
+        roots.dedup();
+        for root in roots {
+            let members: Vec<&(i64, SpaceVariant)> = variants
+                .iter()
+                .zip(&component)
+                .filter(|(_, c)| **c == root)
+                .map(|(variant, _)| variant)
+                .collect();
+            if members.len() < 2 {
+                continue;
+            }
+            let held_together = members.iter().enumerate().any(|(i, a)| {
+                members[i + 1..]
+                    .iter()
+                    .any(|b| !a.1.holdings.is_disjoint(&b.1.holdings))
+            });
+            if held_together {
+                continue;
+            }
+
+            let Some(keep) = members.iter().map(|(id, _)| *id).min() else {
+                continue;
+            };
+            let Some((_, current)) = members
+                .iter()
+                .max_by(|(a_id, a), (b_id, b)| a.latest.cmp(&b.latest).then(a_id.cmp(b_id)))
+            else {
+                continue;
+            };
+            let name = current.name.clone();
+            for (id, _) in &members {
+                if *id == keep {
+                    continue;
+                }
+                for table in ["entity_aliases", "ksei_holdings", "bing_holdings"] {
+                    conn.execute(
+                        &format!("UPDATE {table} SET entity_id = ?1 WHERE entity_id = ?2"),
+                        params![keep, id],
+                    )
+                    .map_err(db_err)?;
+                }
+                conn.execute("DELETE FROM entities WHERE id = ?1", params![id])
+                    .map_err(db_err)?;
+                merged += 1;
+            }
+            conn.execute(
+                "UPDATE entities SET canonical_name = ?1, updated_at = ?2
+                 WHERE id = ?3 AND canonical_name <> ?1",
+                params![name, now, keep],
+            )
+            .map_err(db_err)?;
+        }
+    }
+    Ok(merged)
 }
 
 /// Open ownership database connection and run idempotent schema migration.
@@ -443,6 +610,7 @@ pub fn write_ksei_release(
             ..release.clone()
         };
         let _ = insert_release(conn, &stored)?;
+        merge_same_ticker_space_variants(conn)?;
         Ok(inserted)
     })();
 
@@ -1732,7 +1900,7 @@ mod tests {
 
         ensure_schema(&conn).unwrap();
 
-        assert_eq!(user_version(&conn), 3);
+        assert_eq!(user_version(&conn), 4);
         let names: Vec<(i64, String)> = conn
             .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
             .unwrap()
@@ -1789,7 +1957,7 @@ mod tests {
         assert!(duplicate.is_err(), "canonical names are unique from v2 on");
 
         ensure_schema(&conn).unwrap();
-        assert_eq!(user_version(&conn), 3, "the migration runs once");
+        assert_eq!(user_version(&conn), 4, "the migration runs once");
     }
 
     #[test]
@@ -1840,7 +2008,7 @@ mod tests {
 
         let conn = Connection::open(&path).unwrap();
         ensure_schema(&conn).unwrap();
-        assert_eq!(user_version(&conn), 3);
+        assert_eq!(user_version(&conn), 4);
         assert_eq!(
             query_changes(&conn, "2026-09-30", "2026-10-31")
                 .unwrap()
@@ -1889,7 +2057,7 @@ mod tests {
 
         ensure_schema(&conn).unwrap();
 
-        assert_eq!(user_version(&conn), 3);
+        assert_eq!(user_version(&conn), 4);
         let names: Vec<(i64, String)> = conn
             .prepare("SELECT id, canonical_name FROM entities ORDER BY id")
             .unwrap()
@@ -1960,6 +2128,291 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn store_release_as_v3_did(
+        conn: &Connection,
+        sha256: &str,
+        date: &str,
+        imported_at: i64,
+        rows: &[(i64, i64, &str, i64)],
+    ) {
+        let as_of_date = NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap();
+        let holdings: Vec<KseiHolding> = rows
+            .iter()
+            .map(|&(ticker_id, entity_id, raw, bps)| KseiHolding {
+                id: 0,
+                ticker_id,
+                entity_id: Some(entity_id),
+                raw_investor_name: raw.to_string(),
+                investor_type: None,
+                locality: None,
+                nationality: None,
+                domicile: None,
+                holdings_scripless: 1,
+                holdings_scrip: 0,
+                total_shares: 1,
+                percentage_bps: bps,
+                report_date: as_of_date,
+                release_sha256: sha256.to_string(),
+            })
+            .collect();
+        insert_ksei_holdings(conn, &holdings).unwrap();
+        insert_release(
+            conn,
+            &OwnershipRelease {
+                id: 0,
+                source_url: None,
+                sha256: sha256.to_string(),
+                as_of_date,
+                row_count: holdings.len(),
+                imported_at,
+            },
+        )
+        .unwrap();
+    }
+
+    fn v3_database_split_by_spaces(conn: &Connection) -> [i64; 8] {
+        v1_database(conn);
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX idx_entities_canonical ON entities(canonical_name);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        let [ibfn, mrei, sugi, dada, bike, other] =
+            ["IBFN", "MREI", "SUGI", "DADA", "BIKE", "OTHR"]
+                .map(|code| upsert_ticker(conn, code, None).unwrap());
+        let ajb_spaced = entity(conn, "AJB BUMI PUTERA 1912");
+        let sutia = entity(conn, "SUTIA NA");
+        let boquete = entity(conn, "BOQUETE GROUP SA");
+        let first = entity(conn, "AB C");
+        let second = entity(conn, "A BC");
+        let ajb = entity(conn, "AJB BUMIPUTERA 1912");
+        let sutiana = entity(conn, "SUTIANA");
+        let boquete_spaced = entity(conn, "BOQUETE GROUP S A");
+        for (id, raw) in [
+            (ajb_spaced, "AJB BUMI PUTERA 1912"),
+            (sutia, "SUTIA NA"),
+            (boquete, "BOQUETE GROUP SA"),
+            (first, "AB C"),
+            (second, "A BC"),
+            (ajb, "AJB BUMIPUTERA 1912"),
+            (sutiana, "SUTIANA"),
+            (boquete_spaced, "BOQUETE GROUP S A"),
+        ] {
+            alias(conn, id, raw);
+        }
+        store_release_as_v3_did(
+            conn,
+            "oct",
+            "2026-10-30",
+            1,
+            &[
+                (ibfn, ajb_spaced, "AJB BUMI PUTERA 1912", 132),
+                (mrei, ajb_spaced, "AJB BUMI PUTERA 1912", 1484),
+                (sugi, ajb_spaced, "AJB BUMI PUTERA 1912", 250),
+                (dada, sutia, "SUTIA NA", 110),
+                (bike, boquete, "BOQUETE GROUP SA", 300),
+                (other, first, "AB C", 300),
+                (other, second, "A BC", 200),
+            ],
+        );
+        store_release_as_v3_did(
+            conn,
+            "nov",
+            "2026-11-30",
+            2,
+            &[
+                (ibfn, ajb, "AJB BUMIPUTERA 1912", 132),
+                (mrei, ajb, "AJB BUMIPUTERA 1912", 1484),
+                (dada, sutiana, "SUTIANA", 110),
+                (other, boquete_spaced, "BOQUETE GROUP S A", 300),
+                (other, first, "AB C", 300),
+                (other, second, "A BC", 200),
+            ],
+        );
+        [
+            ajb_spaced,
+            sutia,
+            boquete,
+            first,
+            second,
+            ajb,
+            sutiana,
+            boquete_spaced,
+        ]
+    }
+
+    fn entity_names(conn: &Connection) -> Vec<(i64, String)> {
+        conn.prepare("SELECT id, canonical_name FROM entities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_to_v4_merges_space_variants_that_replaced_each_other_in_a_ticker() {
+        let conn = Connection::open_in_memory().unwrap();
+        let [ajb, sutia, boquete, first, second, _, _, boquete_spaced] =
+            v3_database_split_by_spaces(&conn);
+
+        ensure_schema(&conn).unwrap();
+
+        assert_eq!(user_version(&conn), 4);
+        assert_eq!(
+            entity_names(&conn),
+            vec![
+                (ajb, "AJB BUMIPUTERA 1912".to_string()),
+                (sutia, "SUTIANA".to_string()),
+                (boquete, "BOQUETE GROUP SA".to_string()),
+                (first, "AB C".to_string()),
+                (second, "A BC".to_string()),
+                (boquete_spaced, "BOQUETE GROUP S A".to_string()),
+            ],
+            "the oldest id survives under the latest spelling; variants on different tickers or held side by side stay apart"
+        );
+        let aliases: Vec<String> = conn
+            .prepare("SELECT raw_name FROM entity_aliases WHERE entity_id = ?1 ORDER BY raw_name")
+            .unwrap()
+            .query_map([ajb], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(aliases, vec!["AJB BUMI PUTERA 1912", "AJB BUMIPUTERA 1912"]);
+
+        let found = crate::ownership::search::search_entities(&conn, "AJB BUMI", 10).unwrap();
+        let found: Vec<_> = found.iter().map(|e| e.canonical_name.as_str()).collect();
+        assert_eq!(found, vec!["AJB BUMIPUTERA 1912"]);
+        for spelling in ["AJB BUMI PUTERA 1912", "AJB BUMIPUTERA 1912"] {
+            let entity = crate::ownership::search::search_entities(&conn, spelling, 1)
+                .unwrap()
+                .remove(0);
+            let holdings = super::query_entity_holdings(&conn, entity.id).unwrap();
+            assert_eq!(holdings.entity.canonical_name, "AJB BUMIPUTERA 1912");
+            let mut tickers: Vec<_> = holdings
+                .holdings
+                .iter()
+                .map(|row| (row.ticker.code.as_str(), row.percentage_bps))
+                .collect();
+            tickers.sort();
+            assert_eq!(tickers, vec![("IBFN", 132), ("MREI", 1484)], "{spelling}");
+        }
+
+        let changes = query_changes(&conn, "2026-10-30", "2026-11-30").unwrap();
+        let summary: Vec<_> = changes
+            .iter()
+            .map(|r| {
+                (
+                    r.ticker_code.as_str(),
+                    r.entity_name.as_str(),
+                    r.change_type,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("BIKE", "BOQUETE GROUP SA", ChangeType::Exited),
+                ("OTHR", "BOQUETE GROUP S A", ChangeType::New),
+                ("SUGI", "AJB BUMIPUTERA 1912", ChangeType::Exited),
+            ]
+        );
+
+        ensure_schema(&conn).unwrap();
+        assert_eq!(entity_names(&conn).len(), 6, "the migration runs once");
+    }
+
+    #[test]
+    fn a_read_only_v3_database_is_read_without_migrating() {
+        let dir = std::env::temp_dir().join(format!(
+            "idx-ownership-ro-v3-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ownership.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            v3_database_split_by_spaces(&conn);
+        }
+        let before = std::fs::read(&path).unwrap();
+
+        let conn =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 3);
+        assert_eq!(entity_names(&conn).len(), 8);
+        let ajb: Vec<_> = query_changes(&conn, "2026-10-30", "2026-11-30")
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.entity_name.starts_with("AJB"))
+            .map(|r| (r.ticker_code, r.entity_name, r.change_type))
+            .collect();
+        assert_eq!(
+            ajb,
+            vec![(
+                "SUGI".to_string(),
+                "AJB BUMI PUTERA 1912".to_string(),
+                ChangeType::Exited
+            )],
+            "changes still pair the respelled holder per ticker until the database is migrated"
+        );
+        drop(conn);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let conn = Connection::open(&path).unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(user_version(&conn), 4);
+        assert_eq!(entity_names(&conn).len(), 6);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn importing_a_release_merges_a_holder_respelled_with_a_space() {
+        let conn = setup();
+        let dmas = upsert_ticker(&conn, "DMAS", None).unwrap();
+        let resolve = |raw: &str| {
+            crate::ownership::entities::resolve_entity(
+                &conn,
+                raw,
+                crate::ownership::types::OwnershipSource::Ksei,
+            )
+            .unwrap()
+        };
+        let spaced = resolve("SUMBER ARUS MULIA, PT");
+        write_release(
+            &conn,
+            "oct",
+            "2026-10-30",
+            1,
+            dmas,
+            &[(Some(spaced), "SUMBER ARUS MULIA, PT", 5728)],
+        );
+        let joined = resolve("PT SUMBER ARUSMULIA");
+        assert_ne!(joined, spaced);
+        write_release(
+            &conn,
+            "nov",
+            "2026-11-30",
+            2,
+            dmas,
+            &[(Some(joined), "PT SUMBER ARUSMULIA", 5728)],
+        );
+
+        assert_eq!(
+            entity_names(&conn),
+            vec![(spaced, "SUMBER ARUSMULIA".to_string())]
+        );
+        assert_eq!(resolve("SUMBER ARUS MULIA, PT"), spaced);
+        assert_eq!(resolve("PT SUMBER ARUSMULIA"), spaced);
+        assert!(
+            query_changes(&conn, "2026-10-30", "2026-11-30")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn changes_pair_an_exit_and_entry_spelled_apart_by_a_space() {
         let conn = setup();
@@ -2022,7 +2475,8 @@ mod tests {
                 row_count: holdings.len(),
                 imported_at: at,
             };
-            write_ksei_release(&conn, &release, &holdings, false).unwrap();
+            insert_ksei_holdings(&conn, &holdings).unwrap();
+            insert_release(&conn, &release).unwrap();
         }
 
         let rows = query_changes(&conn, "2026-09-30", "2026-10-30").unwrap();
