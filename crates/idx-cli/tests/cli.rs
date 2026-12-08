@@ -3872,7 +3872,11 @@ fn msn_screen_with_no_matching_stocks_is_an_empty_result() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("MSN's low-pe list currently has no IDX entries"),
+        "{output:?}"
+    );
     let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(rows, serde_json::json!([]));
 

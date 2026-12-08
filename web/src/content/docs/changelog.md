@@ -74,6 +74,7 @@ folded in here at release time.
 - IPOT errors from `stocks flow` and `get_foreign_flow` no longer say `ipot broker summary: timeout: global`: they name `IPOT (indopremier.com)` and say `request timed out` or which HTTP status the server answered. (#116)
 - Ownership investors whose KSEI name varies only in punctuation or a trailing `PT`/`TBK`/`PERSERO`/`PTE`/`LTD` suffix (such as `DRS. LO KHENG HONG` vs `DRS LO KHENG HONG`, `AGUNG ALAM ANUGRAH, PT`, or `INTRACO PENTA .`) now resolve to one entity, and existing databases merge split entities on next open so `ownership changes` and `get_ownership_changes` no longer report false exits and re-entries. (#118)
 - `ownership search`, `ownership entity`, `search_investors` and `get_investor_holdings` ignore punctuation differences and prefer entities with holdings in the latest release when matches tie. (#118)
+- Weekly and monthly history from Yahoo starts on a whole week (Monday 00:00 WIB) or month (1st 00:00 WIB) instead of clipping the leading bar to the range start (`--period 5d --interval 1wk` now gives the full week's open and volume rather than a partial week, and `1y` monthly no longer drops its first month). (#119)
 
 ### Improvements
 
@@ -132,6 +133,8 @@ folded in here at release time.
 - The `get_quotes` description says a quote read with a Stockbit login has `as_of: null`, since Stockbit's order book carries no trade time, and that only `halt` sets its `behind_session`. (#115)
 - An IPOT timeout or HTTP 5xx (`stocks broker`, `stocks bandar`, `stocks flow`, `get_broker_summary`, `analyze_bandar`, `get_foreign_flow`) is `PROVIDERUNAVAILABLE` where it was `HTTP`; the exit code stays `4`. The message adds the detail after `provider unavailable`, for example `provider unavailable: IPOT (indopremier.com) answered HTTP 502 on 2 tries; its server is down, try again later`, and `provider unavailable` without a detail is unchanged. (#116)
 - `ownership flow -o json` with no Bing institutional flow data prints an empty flow object (`{"period":null,"top_buyers":[],"top_sellers":[],"new_positions":[],"exited":[]}`) instead of bare `null`; canonical investor names drop trailing `PT`/`TBK` and replace periods with spaces (`IR T PERMADI RACHMAT`), except in web addresses such as `BUKALAPAK.COM`. (#118)
+- Stockbit quotes with a login report `market_status: "break"` during IDX's midday break (matching Stockbit's public page and `intraday`, where they reported `"close"`), while still hiding bid/offer outside trading sessions; `OrderBook.market_status` keeps Stockbit's state verbatim. (#119)
+- `stocks news` and `get_company` (`news`) warn when MSN's newest article is more than 14 days old, and an empty `low-pe` screen warns that MSN's list currently has no IDX entries. (#119)
 
 ### Docs
 

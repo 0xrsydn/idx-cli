@@ -316,10 +316,18 @@ impl Market<'_> {
         {
             crate::runtime::warn(notice);
         }
+        if let Some(notice) = empty_screen_notice(filter, &fetched.data) {
+            crate::runtime::warn(notice);
+        }
         rank_screener_quotes(&mut fetched.data, filter, now);
         fetched.data.truncate(limit);
         Ok(fetched)
     }
+}
+
+fn empty_screen_notice(filter: ScreenFilter, quotes: &[Quote]) -> Option<&'static str> {
+    (filter == ScreenFilter::LowPe && quotes.is_empty())
+        .then_some("MSN's low-pe list currently has no IDX entries")
 }
 
 const SESSION_OPEN: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).expect("valid time");
@@ -589,6 +597,25 @@ fn sort_screener_quotes(quotes: &mut [Quote], filter: ScreenFilter) {
 mod tests {
 
     #[test]
+    fn only_an_empty_low_pe_screen_blames_msn_list() {
+        assert_eq!(
+            empty_screen_notice(ScreenFilter::LowPe, &[]),
+            Some("MSN's low-pe list currently has no IDX entries"),
+            "on 2026-12-08 MSN's low-pe list held no IDX stock and 60 US ones, and no P/E range \
+             key was found for its screener"
+        );
+        for filter in ScreenFilter::ALL {
+            if filter != ScreenFilter::LowPe {
+                assert_eq!(empty_screen_notice(filter, &[]), None, "{filter}");
+            }
+        }
+        assert_eq!(
+            empty_screen_notice(ScreenFilter::LowPe, &[sample_quote("BBCA.JK", None)]),
+            None
+        );
+    }
+
+    #[test]
     fn only_idx_stocks_and_idx_indices_run_on_the_idx_clock() {
         for symbol in ["BBCA.JK", "^JKSE", "^JKLQ45"] {
             assert!(on_idx_clock(symbol), "{symbol}");
@@ -599,8 +626,8 @@ mod tests {
     }
 
     use super::{
-        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, latest_session,
-        mark_behind_session, mark_intraday_session, on_idx_clock, quote_session,
+        AT_52W_HIGH_MIN_POSITION, AT_52W_LOW_MAX_POSITION, ScreenFilter, empty_screen_notice,
+        latest_session, mark_behind_session, mark_intraday_session, on_idx_clock, quote_session,
         rank_screener_quotes, sort_screener_quotes,
     };
     use crate::api::types::{Price, Quote};
