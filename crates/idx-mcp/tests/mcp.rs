@@ -293,6 +293,10 @@ fn screen_stocks_with_no_matching_stocks_returns_no_rows() {
     let screen = screen_with_fixture("msn_screener_id_lowpe.json", json!({"filter": "low-pe"}));
     assert_fetched(&screen);
     assert_eq!(screen["data"], json!([]));
+    assert_eq!(
+        screen["warnings"],
+        json!(["MSN's low-pe list currently has no IDX entries"])
+    );
 }
 
 #[test]

@@ -63,9 +63,9 @@ pub struct Quote {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Price>,
     /// Stockbit's market state as its public page words it: `open` while
-    /// the regular market trades, `close` otherwise (also the lunch break
-    /// and auctions). A logged-in quote maps its session state to the same
-    /// two words. Absent for other providers, or when the state is unknown.
+    /// trading, `break` over the midday break, `close` otherwise (auctions
+    /// too), with or without a login. Absent for other providers, or when
+    /// the state is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

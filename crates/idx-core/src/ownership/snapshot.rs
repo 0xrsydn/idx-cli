@@ -370,8 +370,7 @@ fn inspect_local_db(db_path: &Path) -> Result<Option<LocalSnapshotState>, IdxErr
     }
 
     // Schema setup first: it may write to an empty database, and hashing
-    // afterwards keeps two inspections of an unchanged database equal. A
-    // published snapshot already has the schema, so its bytes are untouched.
+    // afterwards keeps two inspections of an unchanged database equal.
     let releases = {
         let conn = Connection::open(db_path).map_err(|e| {
             IdxError::DatabaseError(format!("failed to open {}: {e}", db_path.display()))
@@ -1007,6 +1006,72 @@ mod tests {
         let decision = build_sync_decision(Some(&current), &snapshot, false);
         assert_eq!(decision.action, OwnershipSyncAction::NoChange);
         assert!(!decision.should_download);
+    }
+
+    #[test]
+    fn a_synced_v1_snapshot_migrated_on_open_still_syncs_without_force() {
+        let dir = std::env::temp_dir().join(format!(
+            "idx-snapshot-v1-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("ownership.db");
+        let mut snapshot = same_date_snapshot(Vec::new());
+        snapshot.release_count = 1;
+        snapshot.latest_row_count = 2;
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(crate::ownership::db::SCHEMA_V1).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            insert_release(
+                &conn,
+                &OwnershipRelease {
+                    id: 0,
+                    source_url: None,
+                    sha256: snapshot.latest_release_sha256.clone(),
+                    as_of_date: snapshot.latest_as_of_date,
+                    row_count: snapshot.latest_row_count,
+                    imported_at: 1,
+                },
+            )
+            .unwrap();
+            conn.execute_batch(
+                "INSERT INTO entities (canonical_name, created_at, updated_at)
+                 VALUES ('DRS LO KHENG HONG', 0, 0), ('DRS. LO KHENG HONG', 0, 0);",
+            )
+            .unwrap();
+        }
+        let published = super::sha256_hex(&std::fs::read(&db_path).unwrap());
+
+        ensure_schema(&Connection::open(&db_path).unwrap()).unwrap();
+        let local = super::inspect_local_db(&db_path).unwrap().unwrap();
+        assert_ne!(local.file_sha256.as_deref(), Some(published.as_str()));
+        let again = super::inspect_local_db(&db_path).unwrap();
+        assert!(super::same_local_state(Some(&local), again.as_ref()));
+
+        snapshot.replaces_sqlite_sha256 = vec![published];
+        let decision = build_sync_decision(Some(&local), &snapshot, false);
+        assert_eq!(
+            decision.action,
+            OwnershipSyncAction::NoChange,
+            "{}",
+            decision.reason
+        );
+
+        let mut more_history = snapshot.clone();
+        more_history.release_count = 2;
+        let decision = build_sync_decision(Some(&local), &more_history, false);
+        assert_eq!(decision.action, OwnershipSyncAction::Updated);
+
+        let mut next_month = snapshot.clone();
+        next_month.latest_as_of_date = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+        next_month.latest_release_sha256 = "f".repeat(64);
+        let decision = build_sync_decision(Some(&local), &next_month, false);
+        assert_eq!(decision.action, OwnershipSyncAction::Updated);
+        assert!(decision.should_download);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

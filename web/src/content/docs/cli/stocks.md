@@ -92,6 +92,9 @@ less.
 | `insights` | AI insights from the provider |
 | `news` | recent news, this company's first (`ABOUT` = `company`), then general market news (`market`) |
 
+MSN sometimes stops updating a stock's news. When the newest item is over 14
+days old, `news` still prints the list and warns on stderr that it may be stale.
+
 ## Broker summary
 
 ```bash
@@ -203,7 +206,7 @@ idx stocks screen --filter high-dividend --limit 20
 | `large-cap`, `high-volume` | every listed stock, ranked by market cap or volume |
 | `52w-high`, `52w-low` | every listed stock in the top or bottom 5% of its 52-week range |
 | `high-dividend` | MSN's high-dividend list, ranked by trailing 12-month dividend yield (`dividend_yield_pct`) |
-| `low-pe` | MSN's low P/E list in MSN's order, without P/E figures; it can be empty |
+| `low-pe` | MSN's low P/E list in MSN's order, without P/E figures; MSN currently lists no IDX stock, so it is empty, with a warning |
 
 A screen nothing matches prints `No stocks matched this screen.` (`[]` in
 JSON). Rows MSN has not updated since an earlier session rank after current

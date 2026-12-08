@@ -335,7 +335,7 @@ when that is before the current or latest IDX session (from 09:00 WIB on weekday
 price is not from that session: the provider lags, the stock did not trade, or the day was \
 an exchange holiday. When the server \
 runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the \
-regular market trades, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
+regular market trades, \"break\" over the midday break, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
 `halt` (`suspended` or `delisted`, which also sets `behind_session`) and \
 `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 \
 minutes. With a Stockbit login, quotes come from Stockbit's order book, which carries no \
@@ -487,7 +487,8 @@ MSN states in a currency other than rupiah (named in `market_cap_currency`). `52
 bottom 5% of its 52-week range (`week52_position` >= 0.95 or <= 0.05). `high-dividend` ranks MSN's \
 high-dividend list by `dividend_yield_pct`, the trailing 12-month yield in percent, which only \
 this screen carries. `low-pe` is MSN's low P/E list in MSN's order, without P/E figures \
-(compare_stocks has them). An empty `data` means no stock matched. Rows carry \
+(compare_stocks has them); MSN's list currently has no IDX entries, so it comes back empty \
+with a warning. An empty `data` means no stock matched. Rows carry \
 `as_of` and `behind_session` as in get_quotes; behind rows rank after current ones, and rows \
 whose `as_of` is over 7 days old rank last."
     )]
@@ -724,7 +725,8 @@ session: call stockbit_status, then stockbit_login."
         annotations(read_only_hint = true, open_world_hint = true),
         description = "Company data for one IDX ticker: profile, financial statements, \
 earnings, analyst sentiment, insights, and news. News items carry `relevance`: \
-`company` (about this ticker) first, then `market` (general market news). Earnings \
+`company` (about this ticker) first, then `market` (general market news); a warning says \
+when the newest item is over 14 days old, as MSN's feed for a stock can stop updating. Earnings \
 `eps_year_ago_quarter` and `revenue_year_ago_quarter` are the actuals of the same \
 quarter a year before the next quarter to report (with Q4 2026 next, Q4 2025's), \
 null when MSN has none; full-year actuals are the `history` rows whose \

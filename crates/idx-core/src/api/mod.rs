@@ -423,6 +423,17 @@ pub fn shareholder_movement_provider() -> Box<dyn ShareholderMovementProvider> {
     Box::new(stockbit::StockbitProvider::new())
 }
 
+pub(crate) fn now() -> chrono::DateTime<chrono::Utc> {
+    #[cfg(feature = "testing")]
+    if let Some(noon) = mock::today()
+        .and_then(|today| today.and_hms_opt(12, 0, 0))
+        .and_then(|noon| noon.and_local_timezone(idx_offset()).single())
+    {
+        return noon.to_utc();
+    }
+    chrono::Utc::now()
+}
+
 /// Today in WIB, the date IDX trades on.
 pub(crate) fn today_wib() -> chrono::NaiveDate {
     #[cfg(feature = "testing")]

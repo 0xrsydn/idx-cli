@@ -918,7 +918,7 @@ Filters:
   high-dividend                     MSN's high-dividend list, ranked by trailing dividend
                                     yield (dividend_yield_pct, in percent)
   low-pe                            MSN's low P/E list in MSN's order, without P/E figures;
-                                    it can be empty
+                                    empty, with a warning, while MSN lists no IDX stock
 
 large-cap leaves out, with a warning, stocks whose market cap MSN states in a
 currency other than rupiah. Rows behind the latest session rank after current ones,
