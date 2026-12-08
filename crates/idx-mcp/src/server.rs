@@ -943,8 +943,14 @@ and `newer_release_expected` (true once that is over 35 days, since KSEI publish
     async fn ownership_status(&self) -> ToolResult {
         let investor = Investor::new(&self.config);
         let refresh = self.exposure.refresh();
+        let public = self.exposure == Exposure::Public;
         self.blocking(move || {
-            ownership_freshness(investor.status()?, Utc::now().date_naive(), refresh)
+            let mut status =
+                ownership_freshness(investor.status()?, Utc::now().date_naive(), refresh)?;
+            if public && let Some(fields) = status.as_object_mut() {
+                fields.remove("db_path");
+            }
+            Ok(status)
         })
         .await
     }

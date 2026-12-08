@@ -1500,6 +1500,7 @@ fn an_index_has_no_fundamentals_or_company_data() {
         ("earnings", "earnings"),
         ("sentiment", "sentiment"),
         ("insights", "insights"),
+        ("news", "news"),
     ] {
         let (is_error, body) = client.call(
             "get_company",
@@ -1511,6 +1512,28 @@ fn an_index_has_no_fundamentals_or_company_data() {
             body["message"],
             format!("unsupported: ^JKSE: indices do not have {what}")
         );
+    }
+
+    for (symbol, resolved) in [
+        ("IHSG", "^JKSE"),
+        ("^JKSE", "^JKSE"),
+        ("LQ45", "^JKLQ45"),
+        ("^JKLQ45", "^JKLQ45"),
+    ] {
+        for arguments in [
+            json!({"symbol": symbol}),
+            json!({"symbol": symbol, "sections": ["profile", "news"]}),
+            json!({"symbol": symbol, "sections": ["news", "insights"]}),
+        ] {
+            let (is_error, body) = client.call("get_company", arguments.clone());
+            assert!(is_error, "{arguments}: {body}");
+            assert_eq!(body["code"], "UNSUPPORTED", "{arguments}: {body}");
+            let message = body["message"].as_str().expect("an error message");
+            assert!(
+                message.starts_with(&format!("unsupported: {resolved}: indices do not have ")),
+                "{arguments}: {message}"
+            );
+        }
     }
 
     let compared = client.ok("compare_stocks", json!({"symbols": ["BBCA", "IHSG"]}));
@@ -1769,6 +1792,24 @@ fn public_mode_withholds_stockbit_and_sync_and_keeps_flow_on_ipot() {
     assert_eq!(status["populated"], true, "{status}");
     if let Some(next) = status.get("next").and_then(Value::as_str) {
         assert!(!next.contains("idx ownership sync"), "{next}");
+    }
+}
+
+#[test]
+fn ownership_status_shows_the_database_path_only_off_public_mode() {
+    for args in [vec![], vec!["--allow-sync"]] {
+        let mut local = Client::start(&args, true);
+        let status = local.ok("ownership_status", json!({}));
+        let db_path = status["db_path"].as_str().unwrap_or_default();
+        assert!(db_path.ends_with("ownership.db"), "{args:?}: {status}");
+    }
+
+    for seed in [true, false] {
+        let mut public = Client::start(&["--public"], seed);
+        let status = public.ok("ownership_status", json!({}));
+        assert_eq!(status["populated"], seed, "{status}");
+        assert!(status.get("db_path").is_none(), "{status}");
+        assert!(!status.to_string().contains("ownership.db"), "{status}");
     }
 }
 
