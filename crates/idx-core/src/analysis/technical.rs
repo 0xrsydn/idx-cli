@@ -208,4 +208,139 @@ mod tests {
 
         assert_eq!(volume_ratio(&volumes, 5), None);
     }
+
+    mod properties {
+        use chrono::{Days, NaiveDate};
+        use proptest::prelude::*;
+
+        use crate::analysis::report::{TechnicalReport, build_technical_report};
+        use crate::api::types::{Ohlc, Price};
+
+        fn bar() -> impl Strategy<Value = (i64, i64, i64, i64, u64)> {
+            (
+                1..100_000i64,
+                0..2_000i64,
+                any::<prop::sample::Index>(),
+                any::<prop::sample::Index>(),
+                0..2_000_000_000u64,
+            )
+                .prop_map(|(low, span, open_at, close_at, volume)| {
+                    let within_span =
+                        |at: prop::sample::Index| low + at.index(span as usize + 1) as i64;
+                    (
+                        within_span(open_at),
+                        low + span,
+                        low,
+                        within_span(close_at),
+                        volume,
+                    )
+                })
+        }
+
+        fn history() -> impl Strategy<Value = Vec<Ohlc>> {
+            prop::collection::vec(
+                prop_oneof![
+                    4 => bar(),
+                    1 => (1..100_000i64).prop_map(|price| (price, price, price, price, 0u64)),
+                ],
+                1..120,
+            )
+            .prop_map(|bars| {
+                let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+                bars.into_iter()
+                    .enumerate()
+                    .map(|(i, (open, high, low, close, volume))| Ohlc {
+                        date: start.checked_add_days(Days::new(i as u64)).unwrap(),
+                        open: Price::whole(open),
+                        high: Price::whole(high),
+                        low: Price::whole(low),
+                        close: Price::whole(close),
+                        volume,
+                        partial: false,
+                    })
+                    .collect()
+            })
+        }
+
+        fn within(value: Option<f64>, low: f64, high: f64) -> bool {
+            value.is_none_or(|value| {
+                value.is_finite() && value >= low - 1e-6 && value <= high + 1e-6
+            })
+        }
+
+        fn as_json(report: &TechnicalReport) -> serde_json::Value {
+            serde_json::to_value(report).unwrap()
+        }
+
+        proptest! {
+            #[test]
+            fn indicators_stay_within_their_ranges(history in history()) {
+                let report = build_technical_report("BBCA.JK", &history).unwrap();
+                let closes: Vec<f64> = history.iter().map(|bar| bar.close.to_f64()).collect();
+                let low = closes.iter().copied().fold(f64::INFINITY, f64::min);
+                let high = closes.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                prop_assert!(within(report.rsi14, 0.0, 100.0), "rsi14 {:?}", report.rsi14);
+                for (name, value) in [("sma20", report.sma20), ("sma50", report.sma50), ("sma200", report.sma200)] {
+                    prop_assert!(within(value, low, high), "{} {:?} outside closes [{}, {}]", name, value, low, high);
+                }
+                prop_assert!(
+                    within(report.volume.ratio20, 0.0, 20.0),
+                    "the latest volume is at most the 20 summed: {:?}",
+                    report.volume.ratio20
+                );
+                if let (Some(line), Some(signal), Some(histogram)) =
+                    (report.macd.line, report.macd.signal, report.macd.histogram)
+                {
+                    prop_assert!(
+                        (histogram - (line - signal)).abs() <= 1e-9 * line.abs().max(signal.abs()).max(1.0),
+                        "histogram {} is not line {} less signal {}",
+                        histogram,
+                        line,
+                        signal
+                    );
+                    prop_assert!(line.abs() <= high - low + 1e-6, "macd line {} wider than the close range", line);
+                }
+            }
+
+            #[test]
+            fn moving_averages_stay_within_the_closes(
+                closes in prop::collection::vec(1.0..100_000.0f64, 1..80),
+                period in 1usize..40,
+            ) {
+                let low = closes.iter().copied().fold(f64::INFINITY, f64::min);
+                let high = closes.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                for (name, values) in [("sma", super::sma(&closes, period)), ("ema", super::ema(&closes, period))] {
+                    prop_assert_eq!(values.len(), closes.len());
+                    for value in values {
+                        prop_assert!(within(value, low, high), "{}({}) {:?} outside [{}, {}]", name, period, value, low, high);
+                    }
+                }
+                for value in super::rsi(&closes, period) {
+                    prop_assert!(within(value, 0.0, 100.0), "rsi({}) {:?}", period, value);
+                }
+            }
+
+            #[test]
+            fn an_unclosed_bar_changes_nothing_while_completed_bars_exist(
+                history in history(),
+                (open, high, low, close, volume) in bar(),
+            ) {
+                let completed = build_technical_report("BBCA.JK", &history).unwrap();
+                let mut with_partial = history.clone();
+                let next = history.last().unwrap().date.checked_add_days(Days::new(1)).unwrap();
+                with_partial.push(Ohlc {
+                    date: next,
+                    open: Price::whole(open),
+                    high: Price::whole(high),
+                    low: Price::whole(low),
+                    close: Price::whole(close),
+                    volume,
+                    partial: true,
+                });
+                let report = build_technical_report("BBCA.JK", &with_partial).unwrap();
+                prop_assert_eq!(report.as_of, completed.as_of);
+                prop_assert_eq!(as_json(&report), as_json(&completed), "the unclosed bar leaked into the report");
+            }
+        }
+    }
 }

@@ -1177,6 +1177,7 @@ dependencies = [
  "idx-core",
  "owo-colors",
  "predicates",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",

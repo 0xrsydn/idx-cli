@@ -52,7 +52,28 @@ pub struct FundamentalReport {
     pub overall_signal: String,
 }
 
+fn usable(value: Option<f64>) -> Option<f64> {
+    value.filter(|value| (value * 100.0).is_finite())
+}
+
+fn usable_figures(fundamentals: &Fundamentals) -> Fundamentals {
+    Fundamentals {
+        trailing_pe: usable(fundamentals.trailing_pe),
+        forward_pe: usable(fundamentals.forward_pe),
+        price_to_book: usable(fundamentals.price_to_book),
+        return_on_equity: usable(fundamentals.return_on_equity),
+        profit_margins: usable(fundamentals.profit_margins),
+        return_on_assets: usable(fundamentals.return_on_assets),
+        revenue_growth: usable(fundamentals.revenue_growth),
+        earnings_growth: usable(fundamentals.earnings_growth),
+        debt_to_equity: usable(fundamentals.debt_to_equity),
+        current_ratio: usable(fundamentals.current_ratio),
+        ..fundamentals.clone()
+    }
+}
+
 pub fn analyze_growth(fundamentals: &Fundamentals) -> GrowthReport {
+    let fundamentals = &usable_figures(fundamentals);
     let revenue_signal = growth_signal(fundamentals.revenue_growth);
     let earnings_signal = growth_signal(fundamentals.earnings_growth);
     let positive = ["strong", "moderate"];
@@ -91,6 +112,7 @@ pub fn analyze_growth(fundamentals: &Fundamentals) -> GrowthReport {
 }
 
 pub fn analyze_valuation(fundamentals: &Fundamentals) -> ValuationReport {
+    let fundamentals = &usable_figures(fundamentals);
     let ev_ebitda = match (fundamentals.enterprise_value, fundamentals.ebitda) {
         (Some(ev), Some(ebitda)) if ebitda > 0 => Some(round2(ev as f64 / ebitda as f64)),
         _ => None,
@@ -146,6 +168,7 @@ pub fn analyze_valuation(fundamentals: &Fundamentals) -> ValuationReport {
 }
 
 pub fn analyze_risk(fundamentals: &Fundamentals) -> RiskReport {
+    let fundamentals = &usable_figures(fundamentals);
     let de_signal = de_signal(fundamentals.debt_to_equity);
     let current_ratio_signal = cr_signal(fundamentals.current_ratio);
 
@@ -353,11 +376,21 @@ fn ratio_pct(value: Option<f64>) -> Option<f64> {
 }
 
 fn pct_ratio(pct: f64) -> f64 {
-    (pct * 10_000.0).round() / 1_000_000.0
+    let scaled = pct * 10_000.0;
+    if scaled.is_finite() {
+        scaled.round() / 1_000_000.0
+    } else {
+        pct / 100.0
+    }
 }
 
 fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
+    let scaled = value * 100.0;
+    if scaled.is_finite() {
+        scaled.round() / 100.0
+    } else {
+        value
+    }
 }
 
 #[cfg(test)]
@@ -538,5 +571,228 @@ mod tests {
 
         let risk = analyze_risk(&fundamentals);
         assert_eq!(risk.overall_signal, "high risk");
+    }
+
+    #[test]
+    fn figures_that_are_not_finite_read_as_no_data() {
+        let fundamentals = Fundamentals {
+            revenue_growth: Some(f64::NAN),
+            earnings_growth: Some(f64::NEG_INFINITY),
+            debt_to_equity: Some(f64::NAN),
+            current_ratio: Some(f64::INFINITY),
+            return_on_equity: Some(f64::MAX),
+            ..Fundamentals::default()
+        };
+        let report = analyze_fundamental("X.JK", &fundamentals);
+        assert_eq!(
+            report.growth.revenue_signal, "no data",
+            "NaN growth is not contracting"
+        );
+        assert_eq!(report.growth.revenue_growth, None);
+        assert_eq!(report.growth.earnings_growth_pct, None);
+        assert_eq!(
+            report.risk.de_signal, "no data",
+            "NaN debt is not highly leveraged"
+        );
+        assert_eq!(report.risk.debt_to_equity, None);
+        assert_eq!(report.risk.current_ratio, None);
+        assert_eq!(
+            report.valuation.roe, None,
+            "a ratio with no finite percentage is no data"
+        );
+        assert_eq!(report.overall_signal, "no data");
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::{Fundamentals, analyze_fundamental, de_signal};
+
+        const DE_ORDER: [&str; 5] = [
+            "negative equity",
+            "conservative",
+            "moderate",
+            "leveraged",
+            "highly leveraged",
+        ];
+
+        fn figure() -> impl Strategy<Value = Option<f64>> {
+            prop_oneof![
+                1 => Just(None),
+                1 => prop::sample::select(vec![
+                    0.0,
+                    -0.0,
+                    f64::NAN,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::MAX,
+                    f64::MIN,
+                    f64::MIN_POSITIVE,
+                    1e306,
+                    -1e306,
+                    2e306,
+                    0.20,
+                    0.10,
+                    -0.10,
+                    50.0,
+                    100.0,
+                    200.0,
+                ])
+                .prop_map(Some),
+                3 => (-5.0..5.0f64).prop_map(Some),
+                2 => (-500.0..500.0f64).prop_map(Some),
+                1 => any::<f64>().prop_map(Some),
+            ]
+        }
+
+        fn fundamentals() -> impl Strategy<Value = Fundamentals> {
+            (
+                prop::collection::vec(figure(), 10),
+                prop::option::of(any::<i64>()),
+                prop::option::of(any::<i64>()),
+                prop::option::of(any::<u64>()),
+            )
+                .prop_map(|(f, enterprise_value, ebitda, market_cap)| Fundamentals {
+                    trailing_pe: f[0],
+                    forward_pe: f[1],
+                    price_to_book: f[2],
+                    return_on_equity: f[3],
+                    profit_margins: f[4],
+                    return_on_assets: f[5],
+                    revenue_growth: f[6],
+                    earnings_growth: f[7],
+                    debt_to_equity: f[8],
+                    current_ratio: f[9],
+                    enterprise_value,
+                    ebitda,
+                    market_cap,
+                })
+        }
+
+        fn round2(value: f64) -> f64 {
+            (value * 100.0).round() / 100.0
+        }
+
+        fn close(a: f64, b: f64) -> bool {
+            (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+        }
+
+        fn twin_holds(
+            name: &str,
+            input: Option<f64>,
+            ratio: Option<f64>,
+            pct: Option<f64>,
+        ) -> Result<(), TestCaseError> {
+            let usable = input.filter(|value| (value * 100.0).is_finite());
+            prop_assert_eq!(
+                ratio.map(f64::to_bits),
+                usable.map(f64::to_bits),
+                "{}: the ratio is the finite input",
+                name
+            );
+            prop_assert_eq!(
+                pct.is_some(),
+                ratio.is_some(),
+                "{}: a percentage exactly when there is a ratio",
+                name
+            );
+            if let (Some(ratio), Some(pct)) = (ratio, pct) {
+                prop_assert!(pct.is_finite(), "{}: {} is not finite", name, pct);
+                let scaled = ratio * 100.0;
+                let expected = if (scaled * 100.0).is_finite() {
+                    round2(scaled)
+                } else {
+                    scaled
+                };
+                prop_assert!(
+                    close(pct, expected),
+                    "{}: {} is not round2({} * 100)",
+                    name,
+                    pct,
+                    ratio
+                );
+            }
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn every_percentage_is_its_ratio_times_a_hundred_rounded(f in fundamentals()) {
+                let report = analyze_fundamental("X.JK", &f);
+                twin_holds("revenue_growth", f.revenue_growth, report.growth.revenue_growth, report.growth.revenue_growth_pct)?;
+                twin_holds("earnings_growth", f.earnings_growth, report.growth.earnings_growth, report.growth.earnings_growth_pct)?;
+                twin_holds("roe", f.return_on_equity, report.valuation.roe, report.valuation.roe_pct)?;
+                twin_holds("net_margin", f.profit_margins, report.valuation.net_margin, report.valuation.net_margin_pct)?;
+                twin_holds("roa", f.return_on_assets, report.risk.roa, report.risk.roa_pct)?;
+
+                let usable = f.debt_to_equity.filter(|value| (value * 100.0).is_finite());
+                let risk = &report.risk;
+                prop_assert_eq!(risk.debt_to_equity_pct.is_some(), usable.is_some());
+                prop_assert_eq!(risk.debt_to_equity.is_some(), usable.is_some());
+                if let (Some(input), Some(ratio), Some(pct)) = (usable, risk.debt_to_equity, risk.debt_to_equity_pct) {
+                    prop_assert!(ratio.is_finite() && pct.is_finite(), "{} -> {} / {}", input, ratio, pct);
+                    let expected = if (input * 100.0).is_finite() { round2(input) } else { input };
+                    prop_assert!(close(pct, expected), "debt_to_equity_pct {} is not round2({})", pct, input);
+                    prop_assert!(
+                        (ratio * 100.0 - pct).abs() <= 0.005 + 1e-9 * pct.abs().max(1.0),
+                        "debt_to_equity {} is not debt_to_equity_pct {} over a hundred",
+                        ratio,
+                        pct
+                    );
+                }
+            }
+
+            #[test]
+            fn more_debt_never_reads_as_less_leverage(a in figure(), b in figure()) {
+                let usable = |value: Option<f64>| value.filter(|value| (value * 100.0).is_finite());
+                let (Some(low), Some(high)) = (usable(a), usable(b)) else {
+                    return Ok(());
+                };
+                let (low, high) = if low <= high { (low, high) } else { (high, low) };
+                let rank = |value: f64| DE_ORDER.iter().position(|signal| *signal == de_signal(Some(value)));
+                prop_assert!(rank(low).is_some() && rank(high).is_some());
+                prop_assert!(
+                    rank(low) <= rank(high),
+                    "{} reads {} but {} reads {}",
+                    low,
+                    de_signal(Some(low)),
+                    high,
+                    de_signal(Some(high))
+                );
+            }
+
+            #[test]
+            fn every_signal_is_one_the_report_documents(f in fundamentals()) {
+                let report = analyze_fundamental("X.JK", &f);
+                let one_of = |signal: &str, allowed: &[&str]| allowed.contains(&signal);
+                let growth = ["strong", "moderate", "slow", "declining", "contracting", "no data"];
+                let pe = ["deep value", "undervalued", "fairly valued", "premium", "expensive", "no data"];
+                let pb = ["deep value", "undervalued", "fairly valued", "expensive", "no data"];
+                let roe = ["excellent", "strong", "adequate", "weak", "negative", "no data"];
+                let margin = ["excellent", "healthy", "adequate", "thin", "negative", "no data"];
+                let ev = ["undervalued", "fairly valued", "premium", "expensive", "no data"];
+                let de = ["negative equity", "conservative", "moderate", "leveraged", "highly leveraged", "no data"];
+                let cr = ["strong", "adequate", "tight", "weak", "no data"];
+                let checks: [(&str, &str, &[&str]); 14] = [
+                    ("revenue", &report.growth.revenue_signal, &growth),
+                    ("earnings", &report.growth.earnings_signal, &growth),
+                    ("growth", &report.growth.overall_signal, &["growing", "shrinking", "mixed", "incomplete data", "no data"]),
+                    ("pe", &report.valuation.pe_signal, &pe),
+                    ("pb", &report.valuation.pb_signal, &pb),
+                    ("roe", &report.valuation.roe_signal, &roe),
+                    ("margin", &report.valuation.margin_signal, &margin),
+                    ("ev_ebitda", &report.valuation.ev_ebitda_signal, &ev),
+                    ("valuation", &report.valuation.overall_signal, &["undervalued", "fairly valued", "expensive", "no data"]),
+                    ("de", &report.risk.de_signal, &de),
+                    ("current_ratio", &report.risk.current_ratio_signal, &cr),
+                    ("risk", &report.risk.overall_signal, &["low risk", "moderate risk", "high risk", "incomplete data", "no data"]),
+                    ("overall", &report.overall_signal, &["healthy", "weak", "mixed", "no data"]),
+                    ("ev_ebitda finite", if report.valuation.ev_ebitda.is_none_or(f64::is_finite) { "ok" } else { "infinite" }, &["ok"]),
+                ];
+                for (name, signal, allowed) in checks {
+                    prop_assert!(one_of(signal, allowed), "{} signal {:?} is not one of {:?} for {:?}", name, signal, allowed, f);
+                }
+            }
+        }
     }
 }
