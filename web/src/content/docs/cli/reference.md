@@ -921,7 +921,8 @@ Filters:
                                     it can be empty
 
 large-cap leaves out, with a warning, stocks whose market cap MSN states in a
-currency other than rupiah. Rows behind the latest session rank after current ones.
+currency other than rupiah. Rows behind the latest session rank after current ones,
+and rows last traded over a week ago rank last.
 
 Examples:
   idx stocks screen --filter large-cap --limit 10

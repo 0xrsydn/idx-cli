@@ -89,6 +89,11 @@ impl Quote {
             .or(self.currency.as_deref())
             .unwrap_or("IDR")
     }
+
+    pub fn last_traded_over_a_week_before(&self, now: DateTime<chrono::Utc>) -> bool {
+        self.as_of
+            .is_some_and(|as_of| now.signed_duration_since(as_of) > chrono::Duration::days(7))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

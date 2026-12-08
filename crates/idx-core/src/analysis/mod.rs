@@ -4,17 +4,19 @@ pub mod report;
 pub mod signals;
 pub mod technical;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::api::history_provider;
-use crate::api::types::{Fundamentals, Interval, Period};
+use crate::api::types::{Fundamentals, Interval, Ohlc, Period};
 use crate::broker::types::{BrokerBoard, BrokerInvestor, BrokerRange};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::HistoryProviderKind;
 use crate::error::IdxError;
-use crate::market::{HistorySource, is_behind_session, latest_session, on_idx_clock};
+use crate::market::{
+    HistorySource, is_behind_session, latest_session, mark_unclosed_bars, on_idx_clock,
+};
 use bandar::{BandarReport, analyze_bandar, check_top};
 use fundamental::{
     FundamentalReport, GrowthReport, RiskReport, ValuationReport, analyze_fundamental,
@@ -136,7 +138,7 @@ impl Analysis<'_> {
         let resolved = idx.resolve(symbol)?;
         let mut report = idx.market().with_history_fallback(source, |source| {
             let provider = history_provider(source.provider, idx.config.verbose);
-            let bucket = format!("{}-technical-v2", source.provider.as_str());
+            let bucket = format!("{}-technical-v3", source.provider.as_str());
             cached_fetch(
                 &idx.cache,
                 CacheSpec {
@@ -149,7 +151,7 @@ impl Analysis<'_> {
                 },
                 policy,
                 || provider.history(&resolved, &Period::OneYear, &Interval::Day),
-                |history| build_technical_report(&resolved, &history),
+                |history| completed_day_report(&resolved, history, Utc::now()),
             )
         })?;
         if on_idx_clock(&resolved) {
@@ -243,5 +245,178 @@ impl Analysis<'_> {
             || idx.provider.market().fundamentals(&resolved),
             |fundamentals| Ok(analyzer(&resolved, &fundamentals)),
         )
+    }
+}
+
+fn completed_day_report(
+    resolved: &str,
+    history: Vec<Ohlc>,
+    now: DateTime<Utc>,
+) -> Result<TechnicalReport, IdxError> {
+    build_technical_report(
+        resolved,
+        &mark_unclosed_bars(resolved, history, &Interval::Day, now),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Datelike, Days, NaiveDate, Utc, Weekday};
+
+    use super::completed_day_report;
+    use super::report::{TechnicalReport, build_technical_report};
+    use crate::api::types::{Ohlc, Price};
+    use crate::market::{is_behind_session, latest_session};
+
+    const FRIDAY: &str = "2026-12-04";
+    const MONDAY: &str = "2026-12-07";
+
+    fn wib(raw: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(&format!("{raw}+07:00"))
+            .expect("valid WIB time")
+            .to_utc()
+    }
+
+    fn day(raw: &str) -> NaiveDate {
+        raw.parse().expect("valid date")
+    }
+
+    fn completed_weekdays_until_friday() -> Vec<Ohlc> {
+        let mut dates = Vec::new();
+        let mut date = day(FRIDAY);
+        while dates.len() < 60 {
+            if !matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+                dates.push(date);
+            }
+            date = date - Days::new(1);
+        }
+        dates.reverse();
+        dates
+            .into_iter()
+            .enumerate()
+            .map(|(i, date)| {
+                let close = 9000 + 25 * (i as i64 % 7) + 10 * i as i64;
+                Ohlc {
+                    date,
+                    open: Price::whole(close - 25),
+                    high: Price::whole(close + 50),
+                    low: Price::whole(close - 50),
+                    close: Price::whole(close),
+                    volume: 216_000_000 + (i as u64 % 5) * 1_000_000,
+                    partial: false,
+                }
+            })
+            .collect()
+    }
+
+    fn with_monday_bar(completed: &[Ohlc]) -> Vec<Ohlc> {
+        let mut history = completed.to_vec();
+        history.push(Ohlc {
+            date: day(MONDAY),
+            open: Price::whole(9500),
+            high: Price::whole(9525),
+            low: Price::whole(8900),
+            close: Price::whole(8925),
+            volume: 9_000_000,
+            partial: false,
+        });
+        history
+    }
+
+    fn indicators(report: &TechnicalReport) -> [Option<f64>; 5] {
+        [
+            report.rsi14,
+            report.macd.line,
+            report.macd.signal,
+            report.macd.histogram,
+            report.volume.ratio20,
+        ]
+    }
+
+    #[test]
+    fn todays_unfinished_bar_is_left_out_while_idx_is_trading() {
+        let completed = completed_weekdays_until_friday();
+        let up_to_friday =
+            build_technical_report("BBCA.JK", &completed).expect("report on completed sessions");
+        let now = wib(&format!("{MONDAY}T09:26:00"));
+
+        let report = completed_day_report("BBCA.JK", with_monday_bar(&completed), now)
+            .expect("report during Monday's session");
+
+        assert_eq!(report.as_of, day(FRIDAY), "Monday's session has not closed");
+        assert!(
+            !is_behind_session(report.as_of, latest_session(now)),
+            "Friday is the latest completed session at 09:26 WIB on Monday"
+        );
+        assert_eq!(report.current_price, up_to_friday.current_price);
+        assert_eq!(report.volume.current, up_to_friday.volume.current);
+        assert_eq!(
+            indicators(&report),
+            indicators(&up_to_friday),
+            "RSI, MACD and the volume ratio run over completed sessions only"
+        );
+        let ratio = report.volume.ratio20.expect("20 sessions of volume");
+        assert!(
+            ratio > 0.9,
+            "9M traded by 09:26 against a 216M daily average is not a volume collapse: {ratio}"
+        );
+    }
+
+    #[test]
+    fn todays_bar_counts_once_the_session_has_closed() {
+        let completed = completed_weekdays_until_friday();
+        let up_to_friday =
+            build_technical_report("BBCA.JK", &completed).expect("report on completed sessions");
+        let now = wib(&format!("{MONDAY}T16:15:00"));
+
+        let report = completed_day_report("BBCA.JK", with_monday_bar(&completed), now)
+            .expect("report after Monday's close");
+
+        assert_eq!(report.as_of, day(MONDAY));
+        assert_eq!(report.current_price, Price::whole(8925));
+        assert_eq!(report.volume.current, 9_000_000);
+        assert!(!is_behind_session(report.as_of, latest_session(now)));
+        assert!(
+            report.volume.ratio20.is_some_and(|ratio| ratio < 0.1),
+            "{:?}",
+            report.volume.ratio20
+        );
+        assert_ne!(report.rsi14, up_to_friday.rsi14);
+        assert_ne!(report.macd.histogram, up_to_friday.macd.histogram);
+    }
+
+    #[test]
+    fn an_index_on_the_idx_clock_leaves_out_its_unfinished_bar_too() {
+        let completed = completed_weekdays_until_friday();
+        let report = completed_day_report(
+            "^JKSE",
+            with_monday_bar(&completed),
+            wib(&format!("{MONDAY}T11:00:00")),
+        )
+        .expect("index report");
+        assert_eq!(report.as_of, day(FRIDAY));
+    }
+
+    #[test]
+    fn a_symbol_off_the_idx_clock_keeps_every_bar() {
+        let completed = completed_weekdays_until_friday();
+        let report = completed_day_report(
+            "^GSPC",
+            with_monday_bar(&completed),
+            wib(&format!("{MONDAY}T09:26:00")),
+        )
+        .expect("non-IDX report");
+        assert_eq!(report.as_of, day(MONDAY));
+    }
+
+    #[test]
+    fn a_series_of_only_todays_unfinished_bar_still_reports_it() {
+        let only_today = with_monday_bar(&[]);
+        let report =
+            completed_day_report("NEWS.JK", only_today, wib(&format!("{MONDAY}T09:26:00")))
+                .expect("a first day of trading has no completed session to fall back on");
+        assert_eq!(report.as_of, day(MONDAY));
+        assert_eq!(report.current_price, Price::whole(8925));
+        assert_eq!(indicators(&report), [None; 5]);
     }
 }

@@ -39,7 +39,7 @@ pub struct VolumeSnapshot {
 }
 
 pub fn build_technical_report(symbol: &str, history: &[Ohlc]) -> Result<TechnicalReport, IdxError> {
-    let history = traded_sessions(history);
+    let history = traded_sessions(completed_sessions(history));
     let latest = *history
         .last()
         .ok_or_else(|| IdxError::ParseError(format!("no history available for {symbol}")))?;
@@ -91,6 +91,14 @@ pub fn build_technical_report(symbol: &str, history: &[Ohlc]) -> Result<Technica
             overall,
         },
     })
+}
+
+fn completed_sessions(history: &[Ohlc]) -> &[Ohlc] {
+    let completed = history
+        .iter()
+        .rposition(|bar| !bar.partial)
+        .map_or(history.len(), |last| last + 1);
+    &history[..completed]
 }
 
 fn traded_sessions(history: &[Ohlc]) -> Vec<&Ohlc> {
@@ -230,6 +238,30 @@ mod tests {
             13,
             "the first bar, 8 sessions in September, 4 in October"
         );
+    }
+
+    #[test]
+    fn test_build_technical_report_leaves_out_a_trailing_partial_bar() {
+        let mut history = truk_history();
+        history.retain(|bar| bar.date <= date("2026-10-21"));
+        let completed = build_technical_report("TRUK.JK", &history).expect("report should build");
+        history.push(Ohlc {
+            date: date("2026-10-22"),
+            open: Price::whole(6025),
+            high: Price::whole(7225),
+            low: Price::whole(6025),
+            close: Price::whole(7225),
+            volume: 1_000,
+            partial: true,
+        });
+
+        let report = build_technical_report("TRUK.JK", &history).expect("report should build");
+
+        assert_eq!(report.as_of, completed.as_of);
+        assert_eq!(report.current_price, completed.current_price);
+        assert_eq!(report.volume.current, completed.volume.current);
+        assert_eq!(report.rsi14, completed.rsi14);
+        assert_eq!(report.macd.histogram, completed.macd.histogram);
     }
 
     #[test]

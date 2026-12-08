@@ -159,6 +159,35 @@ mod tests {
     }
 
     #[test]
+    fn an_index_quote_without_a_volume_reports_none_instead_of_zero() {
+        let raw = include_str!("../../../tests/fixtures/chart_jkse_1d.json");
+        assert!(raw.contains(r#""regularMarketVolume":0"#));
+        let quote = parse_quote_from_str("^JKSE", raw).expect("quote parsed");
+        assert_eq!(
+            quote.volume, None,
+            "Yahoo sends 0 for ^JKSE while billions of shares trade"
+        );
+        let json = serde_json::to_value(&quote).unwrap();
+        assert!(json["volume"].is_null(), "{json}");
+
+        let with_volume = raw.replace(
+            r#""regularMarketVolume":0"#,
+            r#""regularMarketVolume":2981000000"#,
+        );
+        let quote = parse_quote_from_str("^JKSE", &with_volume).expect("quote parsed");
+        assert_eq!(quote.volume, Some(2_981_000_000));
+
+        let stock = include_str!("../../../tests/fixtures/chart_bbca_1d.json");
+        assert!(stock.contains(r#""regularMarketVolume": 12300000"#));
+        let untraded = stock.replace(
+            r#""regularMarketVolume": 12300000"#,
+            r#""regularMarketVolume": 0"#,
+        );
+        let quote = parse_quote_from_str("BBCA.JK", &untraded).expect("quote parsed");
+        assert_eq!(quote.volume, Some(0), "a stock that has not traded reads 0");
+    }
+
+    #[test]
     fn a_stock_quote_stays_whole_and_takes_yahoos_percentage() {
         let raw = include_str!("../../../tests/fixtures/chart_bbca_1wk_live.json");
         let quote = parse_quote_from_str("BBCA.JK", raw).expect("quote parsed");
