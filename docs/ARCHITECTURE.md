@@ -117,3 +117,20 @@ code keeps are its tests.
 - Index order books (`^JKSE`, `^JKLQ45`) carry fractional index levels and empty
   bid/offer ladders; `OrderBook` keeps two decimals for `^JK*` indices and whole
   rupiah for stocks.
+
+## Verification and Nix layout
+
+- Property-based testing runs in two tiers:
+  - **Tier 1 (`proptest`, inside `nix flake check -L`):** fast deterministic
+    suites in `crates/` with committed regression seeds under
+    `crates/*/proptest-regressions/`. Guards parsers, normalization, ownership
+    migrations, analysis math, and CLI formatting on every PR.
+  - **Tier 2 (`ephyra`, opt-in via `nix develop .#verify`):** isolated crate
+    under `verify/` (excluded from root `Cargo.toml` so `ephyra 0.0.1` never
+    enters root `Cargo.lock` or `cargo package`). Run `ephyra test` and
+    `ephyra check` inside `verify/` for coverage-guided generator verification;
+    promote any bug uncovered there into a permanent Tier 1 regression test.
+- `flake.nix` uses `flake-parts` (`nix/{packages,checks,devshells}.nix`) with
+  `partitions.dev.extraInputsFlake = ./dev`, so dev-only flake inputs (such as
+  `ephyra` in `dev/flake.nix`) stay in `dev/flake.lock` and never bloat
+  downstream consumers' `flake.lock`.

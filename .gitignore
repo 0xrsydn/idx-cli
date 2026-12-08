@@ -28,3 +28,9 @@ out.txt
 
 # macOS Finder metadata
 .DS_Store
+
+# ephyra runtime artifacts (reports, observations, coverage, profiles).
+# Regressions are the reproducers of failures found; keep them trackable.
+**/.ephyra/*
+!/verify/.ephyra/regressions/
+*.profraw
