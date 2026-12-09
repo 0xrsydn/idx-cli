@@ -15,6 +15,7 @@ export default defineConfig({
 			head: [
 				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
 				{ tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },
+				{ tag: 'link', attrs: { rel: 'alternate', type: 'application/rss+xml', title: 'idx releases', href: '/changelog.xml' } },
 				{
 					tag: 'script',
 					content:
@@ -51,7 +52,7 @@ export default defineConfig({
 			sidebar: [
 				{
 					label: 'Start',
-					items: ['start/install', 'start/quickstart', 'start/config'],
+					items: ['start/install', 'start/quickstart', 'start/config', 'start/upgrading', 'start/troubleshooting'],
 				},
 				{
 					label: 'CLI',
@@ -62,6 +63,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Overview', slug: 'mcp' },
 						'mcp/setup',
+						'mcp/hosting',
 						'mcp/tools',
 					],
 				},
@@ -79,6 +81,7 @@ export default defineConfig({
 			plugins: [
 				starlightLlmsTxt({
 					projectName: 'idx-cli',
+					exclude: ['changelog', 'changelog/**', 'cli/reference'],
 					details: [
 						'- `idx` is a CLI; `idx-mcp` is an MCP server over the same library. Both read the same config, cache and ownership database.',
 						'- Output is JSON whenever stdout is not a terminal. Errors are one JSON object on stderr; exit codes: 2 invalid input, 3 not found, 4 upstream unavailable or blocked, 5 unsupported, 6 Cloudflare challenge from idx.co.id (retry later), 1 other.',

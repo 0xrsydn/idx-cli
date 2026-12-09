@@ -3,11 +3,12 @@ import Default from '@astrojs/starlight/components/PageTitle.astro';
 
 const { id } = Astro.locals.starlightRoute.entry;
 const markdownPath = `/${id === 'index' ? 'index' : id}.md`;
+const showMarkdown = id !== '404';
 ---
 
 <div class="title-row">
 	<Default />
-	<a class="md-link" href={markdownPath} title="This page as Markdown, for agents">Markdown</a>
+	{showMarkdown && <a class="md-link" href={markdownPath} title="This page as Markdown, for agents">Markdown</a>}
 </div>
 
 <style>

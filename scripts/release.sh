@@ -241,7 +241,7 @@ cmd_prepare() {
   done
   if [[ -f "${root}/web/scripts/gen-changelog.sh" ]]; then
     bash "${root}/web/scripts/gen-changelog.sh" "${root}/CHANGELOG.md" \
-      >"${root}/web/src/content/docs/changelog.md"
+      "${root}/web/src/content/docs/changelog"
   fi
   (cd "$root" && cargo update --workspace --offline --quiet)
   if [[ -f "${root}/verify/Cargo.lock" ]]; then

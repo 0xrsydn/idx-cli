@@ -115,6 +115,19 @@ h1#_top { font-family: var(--font-display); font-weight: 400; text-transform: up
 	body:has(#starlight__sidebar:popover-open) { overflow: hidden; }
 }
 
+/* Changelog index entries: the version headings keep no Markdown marker. */
+body:has(.rel-date) .sl-markdown-content h2::before { content: none; }
+
+.rel-date { font-family: var(--font-mono); font-size: var(--sl-text-xs); font-weight: 400; color: var(--dim); }
+.rel-badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border: 1px solid var(--down); color: var(--down); font-family: var(--font-mono); font-size: var(--sl-text-xs); }
+.rel-badge::before { content: ''; width: 6px; height: 6px; background: currentColor; }
+.sl-markdown-content .rel-badge + a { margin-inline-start: 0.75rem; }
+
+/* 404. */
+.nf { display: flex; flex-direction: column; gap: 1rem; max-width: 46rem; }
+.nf ul { margin: 0; padding-inline-start: 1.2em; }
+.nf kbd { padding: 1px 6px; border: 1px solid var(--line-strong); background: var(--panel); }
+
 /* On this page. */
 starlight-toc a[aria-current='true'] { color: var(--amber); }
 starlight-toc h2, mobile-starlight-toc .toggle { text-transform: uppercase; letter-spacing: 0.1em; font-size: var(--sl-text-xs); font-weight: 400; color: var(--dim); }

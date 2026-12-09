@@ -196,8 +196,8 @@
             diff -u ${../web/src/content/docs/cli/reference.md} reference.md
             bash ${../web/scripts/gen-mcp-tools.sh} ${../crates/idx-mcp/tests/golden/tools.json} > tools.md
             diff -u ${../web/src/content/docs/mcp/tools.md} tools.md
-            bash ${../web/scripts/gen-changelog.sh} ${../CHANGELOG.md} > changelog.md
-            diff -u ${../web/src/content/docs/changelog.md} changelog.md
+            bash ${../web/scripts/gen-changelog.sh} ${../CHANGELOG.md} changelog
+            diff -ru ${../web/src/content/docs/changelog} changelog
             touch "$out"
           '';
         # CHANGELOG.md and changes/unreleased/ entries are well formed, and
