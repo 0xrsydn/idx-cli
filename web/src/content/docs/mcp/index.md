@@ -74,6 +74,9 @@ body, so the agent can decide whether to retry:
 | `get_ownership_changes` `limit` | 300 per page (default 200); page with `offset` |
 | concurrent tool calls | 4 over stdio, 16 over HTTP (`--max-concurrent`) |
 
+Running the HTTP transport, behind a proxy or as a public server:
+[Host idx-mcp](/mcp/hosting/).
+
 ## Ownership data
 
 Ownership tools need a populated database. Either run `idx ownership sync`

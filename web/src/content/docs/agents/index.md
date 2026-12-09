@@ -22,6 +22,7 @@ What an agent needs to know:
   cached data offline), `4` provider unavailable or blocked, retry later (but for `AUTHERROR` run
   `idx stockbit login` instead), `5`
   unsupported, `6` Cloudflare challenge from idx.co.id, retry later, `1` other.
+  [Troubleshooting](/start/troubleshooting/) covers each code.
 - Tickers are IDX codes (`BBCA`); `.JK` is optional. Several tickers can be
   passed at once to `stocks quote` and `stocks compare`.
 - `stocks intraday` and `--provider stockbit` read Stockbit's public page,

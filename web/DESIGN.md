@@ -35,6 +35,8 @@ place to follow the market.
 /start/install            npm, curl, Cargo, Nix; helper tools; Windows note
 /start/quickstart         first stocks and ownership commands
 /start/config             config file, env vars, precedence
+/start/upgrading          per channel upgrade, restart clients, breaking changes
+/start/troubleshooting    error codes and common failures
 /cli/stocks               guide: quote, history, analysis, screen, compare
 /cli/ownership            guide: sync, ticker, entity, search, changes, graph,
                           self-serve import
@@ -42,10 +44,13 @@ place to follow the market.
 /cli/reference            generated: every command and flag
 /mcp                      what idx-mcp serves, envelope, limits
 /mcp/setup                one tab per client (see below)
+/mcp/hosting              HTTP transport, public mode, proxy, metrics
 /mcp/tools                generated: the 21 tools (plus opt-in ownership_sync)
 /agents                   using idx from an agent: contract, recipes, skill file
 /agents/install.md        instructions an agent follows to install and register idx
 /about                    data sources, freshness, disclaimer, license
+/changelog                index, one page per version (generated)
+/changelog.xml            release feed
 /llms.txt, /llms-full.txt generated
 ```
 
@@ -141,6 +146,7 @@ what the tool feels like in use.
 | Page | Source | How |
 | --- | --- | --- |
 | `/cli/reference` | `idx --help` per command | a script runs the built binary and writes Markdown |
+| `/changelog`, `/changelog/X.Y.Z` | `CHANGELOG.md` | `gen-changelog.sh` writes an index and one page per release, with an Upgrading block and linked PRs |
 | `/mcp/tools` | `crates/idx-mcp/tests/golden/tools.json` | rendered at build time from the golden |
 | Board, chart, register, site card | real `idx` runs | copied by hand into `src/data/capture.ts` with their dates; refresh after a new month |
 | Install, guides | hand-written | reviewed when the README changes |

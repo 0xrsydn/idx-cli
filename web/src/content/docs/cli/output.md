@@ -37,6 +37,32 @@ stdout is not a terminal, and with `--no-color`.
 | `6` | Cloudflare challenge (`CLOUDFLARECHALLENGE`), on commands that read idx.co.id | retry later, or from another network |
 | `1` | anything else | read the message |
 
+## Error codes
+
+Every failure carries one of these in the `code` field. They are stable, so a
+script may branch on them; [Troubleshooting](/start/troubleshooting/) says what
+to do about each.
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `INVALIDINPUT` | 2 | A bad argument, ticker or date range |
+| `CONFIGERROR` | 2 | The config file or an environment variable is wrong |
+| `SYMBOLNOTFOUND` | 3 | The ticker or investor is unknown, or ownership data is not downloaded |
+| `NOMARKETDATA` | 3 | The source has no rows for that session or period |
+| `CACHEMISS` | 3 | `--offline` and the answer is not cached |
+| `HTTP` | 4 | An upstream answered with an error |
+| `RATELIMITED` | 4 | Too many requests; back off |
+| `PROVIDERUNAVAILABLE` | 4 | The provider is down |
+| `OFFLINE` | 4 | `--offline` and the network was needed |
+| `AUTHERROR` | 4 | The Stockbit session ended; sign in again |
+| `UPSTREAMBLOCKED` | 4 | A CDN refused the request |
+| `UNSUPPORTED` | 5 | That source does not carry this data |
+| `CLOUDFLARECHALLENGE` | 6 | idx.co.id answered with a Cloudflare challenge |
+| `IO` | 1 | A local file could not be read or written |
+| `PARSEERROR` | 1 | A response could not be parsed |
+| `DATABASEERROR` | 1 | The ownership database failed |
+| `PDFPARSEERROR` | 1 | A KSEI PDF could not be read |
+
 ## Pipes
 
 ```bash
