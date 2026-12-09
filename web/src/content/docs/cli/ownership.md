@@ -25,7 +25,8 @@ the snapshot. `idx ownership releases` lists the months you have.
 idx ownership ticker BBCA               # holders of one stock, with concentration
 idx ownership entity "ANTHONI SALIM"    # every holding of one investor
 idx ownership search salim              # find investor names
-idx ownership changes --from 2026-08-31 --to 2026-09-30
+read -r to from < <(idx -o json ownership releases | jq -r '[.[0:2][].as_of_date] | join(" ")')
+idx ownership changes --ticker TMPO --from "$from" --to "$to"   # who moved
 idx ownership concentration --top 20    # most concentrated stocks (by HHI)
 idx ownership cross-holders --min-tickers 3
 idx ownership graph BBCA --depth 2      # ownership network; --format dot for Graphviz

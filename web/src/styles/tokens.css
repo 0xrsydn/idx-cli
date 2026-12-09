@@ -1,0 +1,80 @@
+/* idx design tokens: the Board. A trading terminal's price board, in two
+   themes: the screen (dark) and the printout (light). Components read only the
+   semantic tokens. Starlight sets data-theme on <html>. */
+
+:root {
+	--font-display: 'Departure Mono', 'JetBrains Mono', ui-monospace, monospace;
+	--font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+	--text-2xs: 0.6875rem; /* 11  labels, status bar */
+	--text-xs: 0.75rem;    /* 12  notes, table heads */
+	--text-sm: 0.8125rem;  /* 13  code, dense rows */
+	--text-md: 0.875rem;   /* 14  body */
+	--text-lg: 1rem;       /* 16  lede */
+	--text-xl: 1.25rem;    /* 20  panel titles (display) */
+	--text-2xl: clamp(1.5rem, 1rem + 1.6vw, 2.125rem);  /* figures, h2 (display) */
+	--text-3xl: clamp(1.875rem, 0.9rem + 3.4vw, 3.375rem); /* h1 (display) */
+	--leading-tight: 1.08;
+	--leading-body: 1.6;
+	--tracking-label: 0.1em;
+
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 20px;
+	--space-6: 24px;
+	--space-8: 32px;
+	--space-10: 40px;
+	--space-14: 56px;
+	--cell: clamp(16px, 2.6vw, 32px); /* padding of one board cell */
+
+	--hit: 44px;
+	--page: 1280px;
+	--measure: 76ch;
+
+	--ease: cubic-bezier(0.2, 0, 0, 1);
+	--dur-1: 100ms;
+	--dur-flash: 700ms;
+	--dur-ack: 1400ms;
+}
+
+:root, [data-theme='dark'] {
+	color-scheme: dark;
+	--bg: #080907;
+	--panel: #0e100c;
+	--raise: #161912;
+	--line: #23261d;
+	--line-strong: #3a3e30;
+	--text: #d9d6c3;
+	--dim: #8b8a76;
+	--amber: #ffb000;
+	--on-amber: #080907;
+	--cyan: #5cc8ff;
+	--up: #3ddc84;
+	--down: #ff5f52;
+	--up-wash: #0f2e1c;
+	--down-wash: #3a1512;
+	--brand: #e01b2f;
+	--focus: #ffb000;
+}
+
+[data-theme='light'] {
+	color-scheme: light;
+	--bg: #f3f0e4;
+	--panel: #e9e5d4;
+	--raise: #dfdac6;
+	--line: #c9c3ac;
+	--line-strong: #8d8872;
+	--text: #1c1b15;
+	--dim: #5f5c4c;
+	--amber: #8f5200;
+	--on-amber: #f3f0e4;
+	--cyan: #005f8a;
+	--up: #0d6b38;
+	--down: #b3231c;
+	--up-wash: #cfe6d3;
+	--down-wash: #f0d2cc;
+	--brand: #ce1126;
+	--focus: #8f5200;
+}

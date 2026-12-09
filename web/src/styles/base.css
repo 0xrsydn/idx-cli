@@ -1,0 +1,10 @@
+/* Page base for standalone pages. The docs get theirs from Starlight. */
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font-variant-ligatures: none; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: var(--text-md); line-height: var(--leading-body); }
+pre, code, kbd, samp { font-family: inherit; }
+pre { margin: 0; }
+a { color: inherit; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+::selection { background: var(--amber); color: var(--on-amber); }

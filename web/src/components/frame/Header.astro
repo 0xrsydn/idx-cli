@@ -1,0 +1,28 @@
+---
+import DocSearch from './DocSearch.astro';
+import StatusBar from './StatusBar.astro';
+
+const section = Astro.url.pathname.split('/')[1] ?? '';
+const links = [
+	{ label: 'Start', href: '/start/install/', on: section === 'start' },
+	{ label: 'CLI', href: '/cli/stocks/', on: section === 'cli' },
+	{ label: 'MCP', href: '/mcp/', on: section === 'mcp' },
+	{ label: 'Agents', href: '/agents/', on: section === 'agents' },
+	{ label: 'Changelog', href: '/changelog/', on: section === 'changelog' },
+];
+---
+
+<div class="frame-head">
+	<StatusBar />
+	<div class="frame-bar">
+		<nav class="ix-fn frame-fn" aria-label="Sections">
+			{links.map((l) => <a href={l.href} aria-current={l.on ? 'page' : undefined}>{l.label}</a>)}
+		</nav>
+		<DocSearch />
+	</div>
+</div>
+
+<script>
+	import '../../scripts/chrome';
+	import '../../scripts/search';
+</script>

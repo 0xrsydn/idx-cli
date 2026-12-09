@@ -1,6 +1,6 @@
 ---
 title: Set up idx-mcp
-description: Add idx-mcp to Claude Code, Codex, Cursor, opencode, pi, Hermes or any MCP client.
+description: Add idx-mcp to Claude Code, Codex, Cursor, opencode, pi, Hermes or any MCP client, or use the hosted server.
 sidebar:
   label: Setup
 ---
@@ -18,7 +18,8 @@ Install idx-cli and its MCP server for me by following https://idx.rasyidanaf.co
 ```
 :::
 
-Or set it up yourself:
+Or set it up yourself. To try idx with nothing installed, skip to the
+[hosted server](#use-the-hosted-server).
 
 ## 1. Get the server
 
@@ -35,8 +36,11 @@ nix profile install github:0xrsydn/idx-cli#idx-mcp
 
 <McpClientTabs />
 
-The Claude Code, Codex, opencode, pi and Hermes setups are the ones
-`tests/agents/agent-smoke.sh` drives with the real agents.
+`tests/agents/agent-smoke.sh` drives Claude Code, Codex, opencode, pi and
+Hermes with these setups. Restart your client after you add the server.
+
+The Claude Code command registers idx for all your projects. Drop
+`--scope user` to register it for the current directory only.
 
 ## 3. Get ownership data
 
@@ -59,6 +63,44 @@ It should call `get_shareholders` and answer with the free float and
 DWIMURIA INVESTAMA ANDALAN, the largest holder.
 
 See [all tools](/mcp/tools/).
+
+## Use the hosted server
+
+A public idx-mcp runs at `https://idx.rasyidanaf.com/mcp` over Streamable
+HTTP, with no sign-in. There is nothing to install and no ownership sync to
+run: the server refreshes its own ownership database every day, and
+`ownership_status` reports its latest release.
+
+```bash
+claude mcp add --scope user --transport http idx https://idx.rasyidanaf.com/mcp
+```
+
+In a client configured by JSON, such as Cursor:
+
+```json
+{
+  "mcpServers": {
+    "idx": { "url": "https://idx.rasyidanaf.com/mcp" }
+  }
+}
+```
+
+Any client that speaks Streamable HTTP takes the same URL.
+
+The hosted server gives 14 of the tools: `get_quotes`, `get_price_history`,
+`get_company`, `screen_stocks`, `analyze_stock`, `compare_stocks`,
+`get_broker_summary`, `analyze_bandar`, `get_foreign_flow`,
+`get_shareholders`, `get_investor_holdings`, `get_ownership_changes`,
+`search_investors` and `ownership_status`. It has no Stockbit tools (order
+book, intraday, corporate actions, insider movements), because a Stockbit
+session is personal, and no `ownership_sync`. For those, run idx-mcp on your
+own machine as above.
+
+Each IP address may send 60 requests a minute; past that the answer is `429`
+with `Retry-After`. Request bodies are limited to 1 MiB.
+`https://idx.rasyidanaf.com/healthz` reports the server's version and its
+latest ownership release. The server is offered as is, with no promise of
+uptime.
 
 ## Serve it over HTTP
 

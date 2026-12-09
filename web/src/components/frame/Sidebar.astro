@@ -1,0 +1,32 @@
+---
+import type { StarlightRouteData } from '@astrojs/starlight/route-data';
+
+type Entry = StarlightRouteData['sidebar'][number];
+interface Props {
+	entries?: Entry[];
+}
+const root = !Astro.props.entries;
+const entries = Astro.props.entries ?? Astro.locals.starlightRoute.sidebar;
+const groups = entries.filter((e) => e.type === 'group');
+const links = entries.filter((e) => e.type === 'link');
+---
+
+{groups.map((g) => g.type === 'group' && (
+	<section class="tree-group">
+		<p class="tree-label">{g.label}</p>
+		<Astro.self entries={g.entries} />
+	</section>
+))}
+{links.length > 0 && (
+	<section class="tree-group">
+		{root && groups.length > 0 && <p class="tree-label">More</p>}
+		<ul class="tree">
+			{links.map((l) => l.type === 'link' && (
+				<li><a href={l.href} aria-current={l.isCurrent ? 'page' : undefined} {...l.attrs}>{l.label}</a></li>
+			))}
+		</ul>
+	</section>
+)}
+{root && (
+	<p class="tree-foot"><a href="https://github.com/0xrsydn/idx-cli">GitHub</a><a href="/">Home</a></p>
+)}
