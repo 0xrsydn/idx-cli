@@ -274,6 +274,10 @@ impl Cache {
         }))
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn entry_path(&self, data_type: &str, symbol: &str) -> PathBuf {
         self.root
             .join(safe_file_name(data_type))

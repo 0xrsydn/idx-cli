@@ -77,6 +77,15 @@ impl BrokerSummaryProvider for IpotProvider {
         let html = self.client.fetch_html(&broker_summary_url(code, query))?;
         summary_from_html(code, &html)
     }
+
+    fn probe_broker_summary(
+        &self,
+        code: &str,
+        query: &BrokerQuery,
+    ) -> Result<BrokerSummaryRaw, IdxError> {
+        let html = self.client.probe_html(&broker_summary_url(code, query))?;
+        summary_from_html(code, &html)
+    }
 }
 
 #[cfg(test)]

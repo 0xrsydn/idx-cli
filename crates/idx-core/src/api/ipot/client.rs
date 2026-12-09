@@ -29,6 +29,14 @@ impl IpotClient {
     }
 
     pub(super) fn fetch_html(&self, url: &str) -> Result<String, IdxError> {
+        self.fetch_html_with(url, SERVER_ERROR_ATTEMPTS)
+    }
+
+    pub(super) fn probe_html(&self, url: &str) -> Result<String, IdxError> {
+        self.fetch_html_with(url, 1)
+    }
+
+    fn fetch_html_with(&self, url: &str, server_error_attempts: u32) -> Result<String, IdxError> {
         let mut pause = FIRST_PAUSE;
         for attempt in 1..=ATTEMPTS {
             if attempt > 1 {
@@ -45,7 +53,7 @@ impl IpotClient {
                 Ok(ok) => return ok.into_body().read_to_string().map_err(request_error),
                 Err(ureq::Error::StatusCode(429)) => return Err(IdxError::RateLimited),
                 Err(ureq::Error::StatusCode(code)) if code >= 500 => {
-                    if attempt >= SERVER_ERROR_ATTEMPTS {
+                    if attempt >= server_error_attempts {
                         return Err(server_down(code, attempt));
                     }
                 }
@@ -60,8 +68,12 @@ impl IpotClient {
 }
 
 fn server_down(code: u16, tries: u32) -> IdxError {
+    let tries = match tries {
+        1 => "1 try".to_string(),
+        n => format!("{n} tries"),
+    };
     IdxError::ProviderUnavailable(Some(format!(
-        "{SOURCE} answered HTTP {code} on {tries} tries; its server is down, try again later"
+        "{SOURCE} answered HTTP {code} on {tries}; its server is down, try again later"
     )))
 }
 
@@ -87,6 +99,39 @@ mod tests {
         Status(&'static str),
         Page(&'static str),
         Silence,
+    }
+
+    fn serve_kept_alive() -> (String, Receiver<()>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://{}/data.php", listener.local_addr().unwrap());
+        let (connections, accepted) = channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                connections.send(()).unwrap();
+                std::thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    loop {
+                        let mut line = String::new();
+                        loop {
+                            line.clear();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" {
+                                break;
+                            }
+                        }
+                        let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+                        if writer.write_all(reply.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (url, accepted)
     }
 
     fn serve(script: Vec<Answer>) -> (String, Receiver<()>) {
@@ -142,6 +187,39 @@ mod tests {
             err.to_string(),
             "provider unavailable: IPOT (indopremier.com) answered HTTP 502 on 2 tries; its \
              server is down, try again later"
+        );
+    }
+
+    #[test]
+    fn a_probe_takes_the_first_bad_gateway_as_the_answer() {
+        let (url, requests) = serve(vec![Answer::Status("502 Bad Gateway")]);
+        let err = IpotClient::new().probe_html(&url).unwrap_err();
+        assert_eq!(requests.try_iter().count(), 1);
+        assert!(
+            matches!(err, IdxError::ProviderUnavailable(Some(_))),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("HTTP 502 on 1 try;"), "{err}");
+    }
+
+    #[test]
+    fn a_probe_still_rides_out_a_passing_nginx_404() {
+        let (url, requests) = serve(vec![Answer::Status("404 Not Found"), Answer::Page("ok")]);
+        assert_eq!(IpotClient::new().probe_html(&url).unwrap(), "ok");
+        assert_eq!(requests.try_iter().count(), 2);
+    }
+
+    #[test]
+    fn one_client_reuses_its_connection_across_requests() {
+        let (url, connections) = serve_kept_alive();
+        let client = IpotClient::new();
+        for _ in 0..3 {
+            assert_eq!(client.fetch_html(&url).unwrap(), "ok");
+        }
+        assert_eq!(
+            connections.try_iter().count(),
+            1,
+            "a kept client pays one connect (and TLS handshake) for every request"
         );
     }
 

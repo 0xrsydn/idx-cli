@@ -576,16 +576,14 @@ mod tests {
     }
 
     fn idx_with_empty_cache() -> Idx {
-        let config = crate::config::CoreConfig::default();
-        Idx {
-            provider: crate::api::default_provider(config.provider, false),
-            config,
-            cache: crate::cache::Cache::at(std::env::temp_dir().join(format!(
+        Idx::with_cache(
+            crate::config::CoreConfig::default(),
+            crate::cache::Cache::at(std::env::temp_dir().join(format!(
                 "idx-flow-offline-{}-{}",
                 std::process::id(),
                 fastrand::u64(..)
             ))),
-        }
+        )
     }
 
     #[test]

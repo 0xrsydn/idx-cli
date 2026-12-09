@@ -15,6 +15,10 @@ Decisions the code cannot show by itself; behavior is in the tests.
 - The API is blocking (`ureq`, `rusqlite`). Async frontends call it through
   `spawn_blocking`; revisit only if an HTTP frontend needs high concurrency.
   No async rewrite of the providers, and no hosted service.
+- A long-lived frontend keeps one `Idx`, which builds each HTTP client once
+  and reuses its connections. Independent sections and symbols fan out on
+  scoped threads (`runtime::fan_out`), which hand their warnings back in
+  input order. IPOT calls stay sequential, so an outage costs one request.
 - An agent never reads the MCP server's stderr, so idx-mcp returns a call's
   warnings in the result.
 

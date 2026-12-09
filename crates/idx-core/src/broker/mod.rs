@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use crate::api::ipot::BrokerSummaryRaw;
-use crate::api::{broker_provider, today_wib};
+use crate::api::today_wib;
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use types::{BrokerBoard, BrokerInvestor, BrokerQuery, BrokerRange, BrokerSummary};
@@ -100,7 +100,7 @@ impl Broker<'_> {
             query.investor.as_str(),
             query.board.as_str()
         );
-        let provider = broker_provider();
+        let provider = self.idx.broker_client();
         cached_fetch(
             &self.idx.cache,
             CacheSpec {
@@ -121,8 +121,9 @@ impl Broker<'_> {
             },
             policy,
             || {
-                outage::through_cooldown(&self.idx.cache, policy, || {
-                    provider.broker_summary(&code, query)
+                outage::through_cooldown(&self.idx.cache, policy, |ask| match ask {
+                    outage::Ask::WithRetries => provider.broker_summary(&code, query),
+                    outage::Ask::Once => provider.probe_broker_summary(&code, query),
                 })
                 .and_then(|raw| check_echoed_dates(query, raw))
             },
