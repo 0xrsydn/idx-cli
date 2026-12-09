@@ -8,6 +8,8 @@ pub mod stockbit;
 pub mod types;
 pub mod yahoo;
 
+use std::sync::Arc;
+
 use chrono::FixedOffset;
 
 use crate::broker::types::BrokerQuery;
@@ -61,6 +63,14 @@ pub trait BrokerSummaryProvider {
         code: &str,
         query: &BrokerQuery,
     ) -> Result<ipot::BrokerSummaryRaw, IdxError>;
+
+    fn probe_broker_summary(
+        &self,
+        code: &str,
+        query: &BrokerQuery,
+    ) -> Result<ipot::BrokerSummaryRaw, IdxError> {
+        self.broker_summary(code, query)
+    }
 }
 
 /// Every stock's trading summary for one session (IDX's own site).
@@ -107,6 +117,25 @@ pub trait ShareholderMovementProvider {
     ) -> Result<crate::movements::types::MovementPage, IdxError>;
 }
 
+pub trait StockbitApi:
+    IntradayProvider
+    + OrderBookProvider
+    + CorporateActionProvider
+    + ShareholderMovementProvider
+    + Send
+    + Sync
+{
+}
+impl<T> StockbitApi for T where
+    T: IntradayProvider
+        + OrderBookProvider
+        + CorporateActionProvider
+        + ShareholderMovementProvider
+        + Send
+        + Sync
+{
+}
+
 pub trait FundamentalsProvider {
     fn fundamentals(&self, symbol: &str) -> Result<Fundamentals, IdxError>;
 }
@@ -114,8 +143,8 @@ pub trait FundamentalsProvider {
 /// Core provider trait — quote + fundamentals only.
 /// History is a separate capability (`HistoryProvider`) not all providers support
 /// (e.g. MSN Finance/Charts returns 404 for IDX/XIDX stocks).
-pub trait MarketDataProvider: QuoteProvider + FundamentalsProvider {}
-impl<T> MarketDataProvider for T where T: QuoteProvider + FundamentalsProvider {}
+pub trait MarketDataProvider: QuoteProvider + FundamentalsProvider + Send + Sync {}
+impl<T> MarketDataProvider for T where T: QuoteProvider + FundamentalsProvider + Send + Sync {}
 
 pub trait ProfileProvider {
     fn profile(&self, symbol: &str) -> Result<CompanyProfile, IdxError>;
@@ -159,16 +188,35 @@ pub trait ScreenerProvider {
     fn screener(&self, scope: &ScreenerScope) -> Result<Vec<Quote>, IdxError>;
 }
 
+trait CompanyDataProvider:
+    ProfileProvider
+    + FinancialsProvider
+    + EarningsProvider
+    + SentimentProvider
+    + InsightsProvider
+    + NewsProvider
+    + ScreenerProvider
+    + Send
+    + Sync
+{
+}
+impl<T> CompanyDataProvider for T where
+    T: ProfileProvider
+        + FinancialsProvider
+        + EarningsProvider
+        + SentimentProvider
+        + InsightsProvider
+        + NewsProvider
+        + ScreenerProvider
+        + Send
+        + Sync
+{
+}
+
 pub struct SelectedProvider {
     kind: ProviderKind,
-    market: Box<dyn MarketDataProvider>,
-    profile: Option<Box<dyn ProfileProvider>>,
-    financials: Option<Box<dyn FinancialsProvider>>,
-    earnings: Option<Box<dyn EarningsProvider>>,
-    sentiment: Option<Box<dyn SentimentProvider>>,
-    insights: Option<Box<dyn InsightsProvider>>,
-    news: Option<Box<dyn NewsProvider>>,
-    screener: Option<Box<dyn ScreenerProvider>>,
+    market: Arc<dyn MarketDataProvider>,
+    company: Option<Arc<dyn CompanyDataProvider>>,
 }
 
 impl SelectedProvider {
@@ -180,46 +228,38 @@ impl SelectedProvider {
         self.market.as_ref()
     }
 
-    pub fn profile_provider(&self, subject: &str) -> Result<&dyn ProfileProvider, IdxError> {
-        self.profile
+    fn company(&self, subject: &str) -> Result<&dyn CompanyDataProvider, IdxError> {
+        self.company
             .as_deref()
             .ok_or_else(|| msn_capability_error(subject))
+    }
+
+    pub fn profile_provider(&self, subject: &str) -> Result<&dyn ProfileProvider, IdxError> {
+        Ok(self.company(subject)?)
     }
 
     pub fn financials_provider(&self, subject: &str) -> Result<&dyn FinancialsProvider, IdxError> {
-        self.financials
-            .as_deref()
-            .ok_or_else(|| msn_capability_error(subject))
+        Ok(self.company(subject)?)
     }
 
     pub fn earnings_provider(&self, subject: &str) -> Result<&dyn EarningsProvider, IdxError> {
-        self.earnings
-            .as_deref()
-            .ok_or_else(|| msn_capability_error(subject))
+        Ok(self.company(subject)?)
     }
 
     pub fn sentiment_provider(&self, subject: &str) -> Result<&dyn SentimentProvider, IdxError> {
-        self.sentiment
-            .as_deref()
-            .ok_or_else(|| msn_capability_error(subject))
+        Ok(self.company(subject)?)
     }
 
     pub fn insights_provider(&self, subject: &str) -> Result<&dyn InsightsProvider, IdxError> {
-        self.insights
-            .as_deref()
-            .ok_or_else(|| msn_capability_error(subject))
+        Ok(self.company(subject)?)
     }
 
     pub fn news_provider(&self, subject: &str) -> Result<&dyn NewsProvider, IdxError> {
-        self.news
-            .as_deref()
-            .ok_or_else(|| msn_capability_error(subject))
+        Ok(self.company(subject)?)
     }
 
     pub fn screener_provider(&self, subject: &str) -> Result<&dyn ScreenerProvider, IdxError> {
-        self.screener
-            .as_deref()
-            .ok_or_else(|| msn_capability_error(subject))
+        Ok(self.company(subject)?)
     }
 }
 
@@ -295,20 +335,23 @@ fn mock_enabled() -> bool {
 }
 
 #[cfg(feature = "testing")]
-fn mock_market(provider: ProviderKind) -> Option<Box<dyn MarketDataProvider>> {
+fn mock_market(provider: ProviderKind) -> Option<Arc<dyn MarketDataProvider>> {
     match provider {
-        ProviderKind::Stockbit => Some(Box::new(mock::MockStockbitProvider)),
-        _ => Some(Box::new(mock::MockProvider::from_fixtures(provider))),
+        ProviderKind::Stockbit => Some(Arc::new(mock::MockStockbitProvider)),
+        _ => Some(Arc::new(mock::MockProvider::from_fixtures(provider))),
     }
 }
 
 #[cfg(not(feature = "testing"))]
-fn mock_market(_provider: ProviderKind) -> Option<Box<dyn MarketDataProvider>> {
+fn mock_market(_provider: ProviderKind) -> Option<Arc<dyn MarketDataProvider>> {
     None
 }
 
 #[cfg(feature = "testing")]
-fn mock_history(provider: ProviderKind, verbose: bool) -> Option<Box<dyn HistoryProvider>> {
+fn mock_history(
+    provider: ProviderKind,
+    verbose: bool,
+) -> Option<Box<dyn HistoryProvider + Send + Sync>> {
     match provider {
         ProviderKind::Stockbit => Some(Box::new(mock::MockStockbitProvider)),
         _ => Some(Box::new(
@@ -318,7 +361,10 @@ fn mock_history(provider: ProviderKind, verbose: bool) -> Option<Box<dyn History
 }
 
 #[cfg(not(feature = "testing"))]
-fn mock_history(_provider: ProviderKind, _verbose: bool) -> Option<Box<dyn HistoryProvider>> {
+fn mock_history(
+    _provider: ProviderKind,
+    _verbose: bool,
+) -> Option<Box<dyn HistoryProvider + Send + Sync>> {
     None
 }
 
@@ -335,36 +381,21 @@ fn build_selected_provider(
     match provider {
         ProviderKind::Yahoo => SelectedProvider {
             kind: ProviderKind::Yahoo,
-            market: mock.unwrap_or_else(|| Box::new(yahoo::YahooProvider::new(verbose))),
-            profile: None,
-            financials: None,
-            earnings: None,
-            sentiment: None,
-            insights: None,
-            news: None,
-            screener: None,
+            market: mock.unwrap_or_else(|| Arc::new(yahoo::YahooProvider::new(verbose))),
+            company: None,
         },
-        ProviderKind::Msn => SelectedProvider {
-            kind: ProviderKind::Msn,
-            market: mock.unwrap_or_else(|| Box::new(msn::MsnProvider::new(verbose))),
-            profile: Some(Box::new(msn::MsnProvider::new(verbose))),
-            financials: Some(Box::new(msn::MsnProvider::new(verbose))),
-            earnings: Some(Box::new(msn::MsnProvider::new(verbose))),
-            sentiment: Some(Box::new(msn::MsnProvider::new(verbose))),
-            insights: Some(Box::new(msn::MsnProvider::new(verbose))),
-            news: Some(Box::new(msn::MsnProvider::new(verbose))),
-            screener: Some(Box::new(msn::MsnProvider::new(verbose))),
-        },
+        ProviderKind::Msn => {
+            let msn = Arc::new(msn::MsnProvider::new(verbose));
+            SelectedProvider {
+                kind: ProviderKind::Msn,
+                market: mock.unwrap_or_else(|| msn.clone()),
+                company: Some(msn),
+            }
+        }
         ProviderKind::Stockbit => SelectedProvider {
             kind: ProviderKind::Stockbit,
-            market: mock.unwrap_or_else(|| Box::new(stockbit::StockbitProvider::new())),
-            profile: None,
-            financials: None,
-            earnings: None,
-            sentiment: None,
-            insights: None,
-            news: None,
-            screener: None,
+            market: mock.unwrap_or_else(|| Arc::new(stockbit::StockbitProvider::new())),
+            company: None,
         },
     }
 }
@@ -375,7 +406,7 @@ fn msn_capability_error(subject: &str) -> IdxError {
     ))
 }
 
-pub fn broker_provider() -> Box<dyn BrokerSummaryProvider> {
+pub fn broker_provider() -> Box<dyn BrokerSummaryProvider + Send + Sync> {
     #[cfg(feature = "testing")]
     if mock::enabled() {
         return Box::new(mock::MockBrokerProvider);
@@ -391,31 +422,7 @@ pub fn trading_summary_provider() -> Box<dyn TradingSummaryProvider> {
     Box::new(idx::IdxSiteProvider)
 }
 
-pub fn intraday_provider() -> Box<dyn IntradayProvider> {
-    #[cfg(feature = "testing")]
-    if mock::enabled() {
-        return Box::new(mock::MockStockbitProvider);
-    }
-    Box::new(stockbit::StockbitProvider::new())
-}
-
-pub fn orderbook_provider() -> Box<dyn OrderBookProvider> {
-    #[cfg(feature = "testing")]
-    if mock::enabled() {
-        return Box::new(mock::MockStockbitProvider);
-    }
-    Box::new(stockbit::StockbitProvider::new())
-}
-
-pub fn corporate_action_provider() -> Box<dyn CorporateActionProvider> {
-    #[cfg(feature = "testing")]
-    if mock::enabled() {
-        return Box::new(mock::MockStockbitProvider);
-    }
-    Box::new(stockbit::StockbitProvider::new())
-}
-
-pub fn shareholder_movement_provider() -> Box<dyn ShareholderMovementProvider> {
+pub fn stockbit_provider() -> Box<dyn StockbitApi> {
     #[cfg(feature = "testing")]
     if mock::enabled() {
         return Box::new(mock::MockStockbitProvider);
@@ -472,7 +479,10 @@ pub fn history_source(
 }
 
 /// The history provider for a source from `history_source`.
-pub fn history_provider(source: ProviderKind, verbose: bool) -> Box<dyn HistoryProvider> {
+pub fn history_provider(
+    source: ProviderKind,
+    verbose: bool,
+) -> Box<dyn HistoryProvider + Send + Sync> {
     if mock_enabled()
         && let Some(mock) = mock_history(source, verbose)
     {
@@ -567,6 +577,19 @@ mod tests {
         assert!(provider.insights_provider("BBCA.JK").is_ok());
         assert!(provider.news_provider("BBCA.JK").is_ok());
         assert!(provider.screener_provider("screen").is_ok());
+    }
+
+    #[test]
+    fn msn_serves_quotes_and_company_data_from_one_client() {
+        let provider = build_selected_provider(ProviderKind::Msn, false, false);
+        let company = provider.company.as_ref().expect("msn serves company data");
+        assert!(
+            std::ptr::addr_eq(
+                std::sync::Arc::as_ptr(&provider.market),
+                std::sync::Arc::as_ptr(company)
+            ),
+            "one MSN client, so its connections are reused"
+        );
     }
 
     #[cfg(feature = "testing")]

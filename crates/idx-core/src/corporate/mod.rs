@@ -8,7 +8,7 @@ pub mod types;
 
 use chrono::{NaiveDate, Utc};
 
-use crate::api::{corporate_action_provider, stockbit, today_wib};
+use crate::api::{stockbit, today_wib};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use types::{ActionKind, CalendarRange, CorporateAction};
@@ -88,7 +88,7 @@ impl Corporate<'_> {
                 "name at least one kind of corporate action".to_string(),
             ));
         }
-        let provider = corporate_action_provider();
+        let provider = self.idx.stockbit_client();
         let subject = resolved.unwrap_or("corporate actions");
         let mut merged = Fetched {
             data: Vec::new(),

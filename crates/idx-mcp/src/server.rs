@@ -1,11 +1,11 @@
-//! MCP tools over idx-core. Each call runs on a blocking thread with a fresh
-//! `Idx` (as one CLI invocation would), so tools share the CLI's on-disk
-//! cache and ownership database.
+//! MCP tools over idx-core. Each call runs on a blocking thread against one
+//! `Idx` the server keeps, so calls reuse its HTTP connections, and tools
+//! share the CLI's on-disk cache and ownership database.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use chrono::{NaiveDate, Utc};
@@ -57,6 +57,7 @@ pub const STOCKBIT_TOOLS: [&str; 7] = [
     "get_shareholder_movements",
 ];
 const NEWS_LIMIT: usize = 10;
+const SECTION_THREADS: usize = 6;
 const SCREEN_LIMIT: usize = 50;
 const SEARCH_LIMIT: usize = 20;
 const CHANGES_LIMIT: usize = 200;
@@ -193,9 +194,34 @@ fn ownership_freshness(
 
 type ToolResult = Result<CallToolResult, ErrorData>;
 
+struct SharedIdx {
+    config: CoreConfig,
+    built: Mutex<Option<Arc<Idx>>>,
+}
+
+impl SharedIdx {
+    fn new(config: CoreConfig) -> Self {
+        Self {
+            config,
+            built: Mutex::new(None),
+        }
+    }
+
+    fn get(&self) -> Result<Arc<Idx>, IdxError> {
+        let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(idx) = built.as_ref() {
+            return Ok(idx.clone());
+        }
+        let idx = Arc::new(Idx::new(self.config.clone())?);
+        *built = Some(idx.clone());
+        Ok(idx)
+    }
+}
+
 #[derive(Clone)]
 pub struct IdxServer {
     config: CoreConfig,
+    idx: Arc<SharedIdx>,
     exposure: Exposure,
     slots: Arc<Semaphore>,
     hot: Option<Arc<Hot>>,
@@ -214,6 +240,7 @@ impl IdxServer {
             tool_router.remove_route(tool);
         }
         Self {
+            idx: Arc::new(SharedIdx::new(config.clone())),
             config,
             exposure,
             slots: Arc::new(Semaphore::new(max_concurrent)),
@@ -293,8 +320,8 @@ impl IdxServer {
         T: Serialize + Send + 'static,
         F: FnOnce(&Idx) -> Result<T, IdxError> + Send + 'static,
     {
-        let config = self.config.clone();
-        self.blocking(move || f(&Idx::new(config)?)).await
+        let idx = self.idx.clone();
+        self.blocking(move || f(&*idx.get()?)).await
     }
 
     /// Runs `f` against the ownership database, failing with a hint to sync
@@ -755,29 +782,21 @@ that fail are listed under `errors`; the call fails only if every section fails.
         self.live(move |idx| {
             let financial = idx.financial();
             let policy = CachePolicy::Default;
-            let mut report = SectionReport::new(&symbol);
-            for section in sections {
-                let name = section.as_str();
-                match section {
-                    CompanySection::Profile => report.add(name, financial.profile(&symbol, policy)),
-                    CompanySection::Financials => report.add(
-                        name,
-                        financial.statements(&symbol, &StatementFilter::all(), policy),
-                    ),
-                    CompanySection::Earnings => report.add(
-                        name,
-                        financial.earnings(&symbol, EarningsFilter::default(), policy),
-                    ),
-                    CompanySection::Sentiment => {
-                        report.add(name, financial.sentiment(&symbol, policy))
-                    }
-                    CompanySection::Insights => {
-                        report.add(name, financial.insights(&symbol, policy))
-                    }
-                    CompanySection::News => {
-                        report.add(name, financial.news(&symbol, NEWS_LIMIT, policy))
-                    }
+            let answers = runtime::fan_out(&sections, SECTION_THREADS, |section| match section {
+                CompanySection::Profile => json_of(financial.profile(&symbol, policy)),
+                CompanySection::Financials => {
+                    json_of(financial.statements(&symbol, &StatementFilter::all(), policy))
                 }
+                CompanySection::Earnings => {
+                    json_of(financial.earnings(&symbol, EarningsFilter::default(), policy))
+                }
+                CompanySection::Sentiment => json_of(financial.sentiment(&symbol, policy)),
+                CompanySection::Insights => json_of(financial.insights(&symbol, policy)),
+                CompanySection::News => json_of(financial.news(&symbol, NEWS_LIMIT, policy)),
+            });
+            let mut report = SectionReport::new(&symbol);
+            for (section, answer) in sections.iter().zip(answers) {
+                report.add(section.as_str(), answer);
             }
             report.finish()
         })
@@ -805,20 +824,18 @@ are listed under `errors`; the call fails only if every analysis fails."
         self.live(move |idx| {
             let analysis = idx.analysis();
             let policy = CachePolicy::Default;
-            let mut report = SectionReport::new(&symbol);
-            for kind in kinds {
-                let name = kind.as_str();
-                match kind {
-                    AnalysisKind::Technical => {
-                        let source = analysis.technical_source(None);
-                        report.add(name, analysis.technical(&symbol, source, policy))
-                    }
-                    AnalysisKind::Growth => report.add(name, analysis.growth(&symbol, policy)),
-                    AnalysisKind::Valuation => {
-                        report.add(name, analysis.valuation(&symbol, policy))
-                    }
-                    AnalysisKind::Risk => report.add(name, analysis.risk(&symbol, policy)),
+            let answers = runtime::fan_out(&kinds, SECTION_THREADS, |kind| match kind {
+                AnalysisKind::Technical => {
+                    let source = analysis.technical_source(None);
+                    json_of(analysis.technical(&symbol, source, policy))
                 }
+                AnalysisKind::Growth => json_of(analysis.growth(&symbol, policy)),
+                AnalysisKind::Valuation => json_of(analysis.valuation(&symbol, policy)),
+                AnalysisKind::Risk => json_of(analysis.risk(&symbol, policy)),
+            });
+            let mut report = SectionReport::new(&symbol);
+            for (kind, answer) in kinds.iter().zip(answers) {
+                report.add(kind.as_str(), answer);
             }
             report.finish()
         })
@@ -1014,8 +1031,8 @@ impl SectionReport {
         }
     }
 
-    fn add<T: Serialize>(&mut self, name: &str, result: Result<T, IdxError>) {
-        match result.and_then(to_json) {
+    fn add(&mut self, name: &str, result: Result<Value, IdxError>) {
+        match result {
             Ok(value) => {
                 self.sections.insert(name.to_string(), value);
             }
@@ -1265,6 +1282,10 @@ fn bounded_limit(
     }
 }
 
+fn json_of<T: Serialize>(result: Result<T, IdxError>) -> Result<Value, IdxError> {
+    result.and_then(to_json)
+}
+
 fn to_json<T: Serialize>(value: T) -> Result<Value, IdxError> {
     serde_json::to_value(value).map_err(|err| IdxError::ParseError(err.to_string()))
 }
@@ -1429,6 +1450,56 @@ ownership_sync before answering"
         for text in [synced, withheld, public] {
             assert!(text.len() < 2000, "clients cut long instructions short");
         }
+    }
+
+    #[tokio::test]
+    async fn warnings_from_parallel_sections_reach_the_answer_once_in_section_order() {
+        let sections = ["profile", "financials", "earnings", "news"];
+        let answer = blocking(move || {
+            let callers = std::thread::current().id();
+            let on_workers = runtime::fan_out(&sections, SECTION_THREADS, |section| {
+                std::thread::sleep(std::time::Duration::from_millis(match *section {
+                    "profile" => 60,
+                    _ => 5,
+                }));
+                runtime::warn(format!("{section} served stale"));
+                runtime::warn("MSN is slow today");
+                std::thread::current().id() != callers
+            });
+            Ok(json!({ "on_workers": on_workers }))
+        })
+        .await
+        .unwrap();
+        let body = answer.structured_content.expect("a structured answer");
+        assert_eq!(
+            body["on_workers"],
+            json!([true, true, true, true]),
+            "{body}"
+        );
+        assert_eq!(
+            body["warnings"],
+            json!([
+                "profile served stale",
+                "MSN is slow today",
+                "financials served stale",
+                "earnings served stale",
+                "news served stale",
+            ]),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn every_call_uses_the_one_idx_the_server_built() {
+        let shared = SharedIdx::new(CoreConfig::default());
+        let first = shared.get().unwrap();
+        let later: Vec<Arc<Idx>> = std::thread::scope(|scope| {
+            let calls: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| shared.get().unwrap()))
+                .collect();
+            calls.into_iter().map(|call| call.join().unwrap()).collect()
+        });
+        assert!(later.iter().all(|idx| Arc::ptr_eq(idx, &first)));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::cell::RefCell;
 
 use chrono::Utc;
 
-use crate::api::{ShareholderMovementProvider, shareholder_movement_provider, stockbit};
+use crate::api::{ShareholderMovementProvider, stockbit};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
 use crate::runtime;
@@ -48,7 +48,7 @@ impl Movements<'_> {
             let (resolved, _) = self.idx.idx_code(symbol, "shareholder movements")?;
             query.symbol = Some(resolved);
         }
-        let provider = shareholder_movement_provider();
+        let provider = self.idx.stockbit_client();
         let subject = query
             .symbol
             .clone()
@@ -66,7 +66,7 @@ impl Movements<'_> {
                 source: stockbit::SOURCE,
             },
             policy,
-            || read_pages(provider.as_ref(), &query, &partial),
+            || read_pages(provider, &query, &partial),
             Ok,
         );
         let fetched = match (result, partial.into_inner()) {

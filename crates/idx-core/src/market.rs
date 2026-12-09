@@ -7,10 +7,7 @@ use std::str::FromStr;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
 
 use crate::api::types::{Interval, Intraday, Ohlc, OrderBook, Period, Quote};
-use crate::api::{
-    ScreenerScope, ScreenerUniverse, history_provider, history_source, idx_offset,
-    intraday_provider, orderbook_provider, stockbit,
-};
+use crate::api::{ScreenerScope, ScreenerUniverse, history_source, idx_offset, stockbit};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::{HistoryProviderKind, ProviderKind};
 use crate::error::IdxError;
@@ -67,7 +64,6 @@ impl Market<'_> {
             _ => idx.config.quote_ttl,
         };
         let session = quote_session(Utc::now());
-        let yahoo = std::cell::OnceCell::new();
         let mut seen = std::collections::HashSet::with_capacity(symbols.len());
         let mut quotes = Vec::with_capacity(symbols.len());
         let mut failures = Vec::new();
@@ -77,12 +73,9 @@ impl Market<'_> {
                 continue;
             }
             let (provider, bucket) = match quote_route(idx.provider.kind(), &resolved) {
-                ProviderKind::Yahoo if idx.provider.kind() != ProviderKind::Yahoo => (
-                    yahoo.get_or_init(|| {
-                        crate::api::default_provider(ProviderKind::Yahoo, idx.config.verbose)
-                    }),
-                    "yahoo-quote".to_string(),
-                ),
+                ProviderKind::Yahoo if idx.provider.kind() != ProviderKind::Yahoo => {
+                    (idx.yahoo_quotes(), "yahoo-quote".to_string())
+                }
                 _ => (&idx.provider, bucket.clone()),
             };
             let fetched = cached_fetch(
@@ -129,7 +122,7 @@ impl Market<'_> {
     ) -> Result<Fetched<Intraday>, IdxError> {
         let idx = self.idx;
         let resolved = idx.resolve(symbol)?;
-        let provider = intraday_provider();
+        let provider = idx.stockbit_client();
         let mut day = cached_fetch(
             &idx.cache,
             CacheSpec {
@@ -183,7 +176,7 @@ impl Market<'_> {
         let resolved = idx.resolve(symbol)?;
         let key = format!("{resolved}-{}-{}", period.as_str(), interval.as_str());
         self.with_history_fallback(source, |source| {
-            let provider = history_provider(source.provider, idx.config.verbose);
+            let provider = idx.history_client(source.provider);
             let bucket = format!("{}-history", source.provider.as_str());
             cached_fetch(
                 &idx.cache,
@@ -235,7 +228,7 @@ impl Market<'_> {
     ) -> Result<Fetched<OrderBook>, IdxError> {
         let idx = self.idx;
         let resolved = idx.resolve(symbol)?;
-        let provider = orderbook_provider();
+        let provider = idx.stockbit_client();
         cached_fetch(
             &idx.cache,
             CacheSpec {

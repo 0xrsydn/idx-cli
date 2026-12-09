@@ -1,12 +1,17 @@
 //! The `Idx` entry point and the cache policy shared by live-data lookups.
 
+use std::sync::OnceLock;
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::api::{SelectedProvider, default_provider};
+use crate::api::{
+    BrokerSummaryProvider, HistoryProvider, SelectedProvider, StockbitApi, broker_provider,
+    default_provider, history_provider, stockbit_provider,
+};
 use crate::cache::Cache;
-use crate::config::CoreConfig;
+use crate::config::{CoreConfig, ProviderKind};
 use crate::error::IdxError;
 use crate::runtime;
 
@@ -65,17 +70,60 @@ pub struct Idx {
     pub(crate) config: CoreConfig,
     pub(crate) provider: SelectedProvider,
     pub(crate) cache: Cache,
+    pub(crate) clients: Clients,
+}
+
+#[derive(Default)]
+pub(crate) struct Clients {
+    broker: OnceLock<Box<dyn BrokerSummaryProvider + Send + Sync>>,
+    stockbit: OnceLock<Box<dyn StockbitApi>>,
+    yahoo_quotes: OnceLock<SelectedProvider>,
+    yahoo_history: OnceLock<Box<dyn HistoryProvider + Send + Sync>>,
+    msn_history: OnceLock<Box<dyn HistoryProvider + Send + Sync>>,
+    stockbit_history: OnceLock<Box<dyn HistoryProvider + Send + Sync>>,
 }
 
 impl Idx {
     pub fn new(config: CoreConfig) -> Result<Self, IdxError> {
         let cache = Cache::at(config.cache_dir()?);
+        Ok(Self::with_cache(config, cache))
+    }
+
+    pub(crate) fn with_cache(config: CoreConfig, cache: Cache) -> Self {
         let provider = default_provider(config.provider, config.verbose);
-        Ok(Self {
+        Self {
             config,
             provider,
             cache,
-        })
+            clients: Clients::default(),
+        }
+    }
+
+    pub(crate) fn broker_client(&self) -> &dyn BrokerSummaryProvider {
+        self.clients.broker.get_or_init(broker_provider).as_ref()
+    }
+
+    pub(crate) fn stockbit_client(&self) -> &dyn StockbitApi {
+        self.clients
+            .stockbit
+            .get_or_init(stockbit_provider)
+            .as_ref()
+    }
+
+    pub(crate) fn yahoo_quotes(&self) -> &SelectedProvider {
+        self.clients
+            .yahoo_quotes
+            .get_or_init(|| default_provider(ProviderKind::Yahoo, self.config.verbose))
+    }
+
+    pub(crate) fn history_client(&self, source: ProviderKind) -> &dyn HistoryProvider {
+        let slot = match source {
+            ProviderKind::Yahoo => &self.clients.yahoo_history,
+            ProviderKind::Msn => &self.clients.msn_history,
+            ProviderKind::Stockbit => &self.clients.stockbit_history,
+        };
+        slot.get_or_init(|| history_provider(source, self.config.verbose))
+            .as_ref()
     }
 
     pub fn config(&self) -> &CoreConfig {
@@ -401,16 +449,41 @@ mod tests {
     }
 
     fn offline_idx() -> super::Idx {
-        let config = crate::config::CoreConfig::default();
-        super::Idx {
-            provider: crate::api::default_provider(config.provider, false),
-            config,
-            cache: Cache::at(std::env::temp_dir().join(format!(
+        super::Idx::with_cache(
+            crate::config::CoreConfig::default(),
+            Cache::at(std::env::temp_dir().join(format!(
                 "idx-client-index-{}-{}",
                 std::process::id(),
                 fastrand::u64(..)
             ))),
-        }
+        )
+    }
+
+    #[test]
+    fn one_idx_serves_calls_on_many_threads_with_the_clients_it_built_once() {
+        fn shared_across_threads<T: Send + Sync>() {}
+        shared_across_threads::<super::Idx>();
+
+        let idx = offline_idx();
+        let address = |client: &dyn crate::api::BrokerSummaryProvider| {
+            std::ptr::from_ref(client).cast::<()>() as usize
+        };
+        let first = address(idx.broker_client());
+        let from_threads: Vec<usize> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| address(idx.broker_client())))
+                .collect();
+            workers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        assert!(from_threads.iter().all(|&address| address == first));
+        assert!(std::ptr::addr_eq(
+            idx.history_client(crate::config::ProviderKind::Yahoo),
+            idx.history_client(crate::config::ProviderKind::Yahoo)
+        ));
+        assert!(std::ptr::addr_eq(
+            idx.stockbit_client(),
+            idx.stockbit_client()
+        ));
     }
 
     fn unsupported_message<T>(result: Result<super::Fetched<T>, IdxError>) -> String {

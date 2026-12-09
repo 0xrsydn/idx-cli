@@ -8,7 +8,6 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::api::history_provider;
 use crate::api::types::{Fundamentals, Interval, Ohlc, Period};
 use crate::broker::types::{BrokerBoard, BrokerInvestor, BrokerRange};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
@@ -23,6 +22,8 @@ use fundamental::{
     analyze_growth, analyze_risk, analyze_valuation,
 };
 use report::{TechnicalReport, build_technical_report};
+
+const COMPARE_THREADS: usize = 4;
 
 /// Analysis reports. Reports are cached as computed, not their inputs.
 pub struct Analysis<'a> {
@@ -146,7 +147,7 @@ impl Analysis<'_> {
         let idx = self.idx;
         let resolved = idx.resolve(symbol)?;
         let mut report = idx.market().with_history_fallback(source, |source| {
-            let provider = history_provider(source.provider, idx.config.verbose);
+            let provider = idx.history_client(source.provider);
             let bucket = format!("{}-technical-v3", source.provider.as_str());
             cached_fetch(
                 &idx.cache,
@@ -206,16 +207,22 @@ impl Analysis<'_> {
         policy: CachePolicy,
     ) -> Result<Comparison, IdxError> {
         let mut seen = std::collections::HashSet::with_capacity(symbols.len());
+        let mut resolved = Vec::with_capacity(symbols.len());
+        for symbol in symbols {
+            let symbol = self.idx.resolve(symbol.as_ref())?;
+            if seen.insert(symbol.clone()) {
+                resolved.push(symbol);
+            }
+        }
+        let answers = crate::runtime::fan_out(&resolved, COMPARE_THREADS, |symbol| {
+            self.fundamental(symbol, policy)
+        });
         let mut reports = Vec::new();
         let mut failures = Vec::new();
-        for symbol in symbols {
-            let resolved = self.idx.resolve(symbol.as_ref())?;
-            if !seen.insert(resolved.clone()) {
-                continue;
-            }
-            match self.fundamental(&resolved, policy) {
+        for (symbol, answer) in resolved.into_iter().zip(answers) {
+            match answer {
                 Ok(report) => reports.push(report),
-                Err(err) => failures.push((resolved, err)),
+                Err(err) => failures.push((symbol, err)),
             }
         }
 

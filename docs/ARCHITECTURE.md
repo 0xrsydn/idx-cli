@@ -63,12 +63,18 @@ code keeps are its tests.
 - Each such call still cost 5.5 to 9 s (two 502s) or the full timeout, so
   four IPOT-backed MCP calls in a row ran past a client's 120 s limit. The
   timeout is 10 s (a healthy answer takes under 1 s), and an upstream-wide
-  IPOT error is recorded in the cache (`ipot-outage/state.json`, 60 s TTL).
-  While it is fresh, `Broker::summary` answers `PROVIDERUNAVAILABLE` with
-  the recorded detail without a request; the cache makes it hold for
+  IPOT error is recorded in the cache (`ipot-outage-v2/state.json`).
+  While its cooldown runs, `Broker::summary` answers `PROVIDERUNAVAILABLE`
+  with the recorded detail without a request; the cache makes it hold for
   idx-mcp's later tool calls and for the next CLI command alike.
   `CachePolicy::Refresh` (`--no-cache`) asks anyway, and a summary deletes
   the record.
+- With IPOT down for hours (from 2026-12-08), a flat 60 s cooldown still
+  cost a 5 to 30 s stall every minute. The cooldown is 60, 120, 300 and then
+  600 s for each check in a row that finds IPOT down. When a cooldown ends,
+  one call per cache checks with a single request (no retry on a 5xx); calls
+  meanwhile answer at once. An outage whose cooldown ended over 10 minutes
+  ago is forgotten.
 - Data is end of day: IDX hides broker codes during trading.
 - IPOT's foreign net matched IDX's estimate within 0.3 B on BBCA 2026-10-12
   to 16.

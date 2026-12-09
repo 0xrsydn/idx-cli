@@ -25,7 +25,7 @@ used. The [output page](/cli/output/) has the exit codes; this page has what to 
 | `CACHEMISS` | 3 | `--offline` was set and the answer is not cached. Drop `--offline` or warm the cache. |
 | `HTTP` | 4 | An upstream answered with an error. Retry; with `-v` the message names the URL and status. |
 | `RATELIMITED` | 4 | Back off and retry. Over HTTP, `idx-mcp` sends `Retry-After`; the hosted server allows 60 requests a minute per IP. |
-| `PROVIDERUNAVAILABLE` | 4 | The provider is down. Broker, bandar and flow data come from Indo Premier (IPOT); a 502 usually clears in minutes. idx waits 60 seconds before asking IPOT again. |
+| `PROVIDERUNAVAILABLE` | 4 | The provider is down. Broker, bandar and flow data come from Indo Premier (IPOT); a 502 usually clears in minutes. idx waits 60 seconds before asking IPOT again, and longer each time it is still down, up to 10 minutes. |
 | `UPSTREAMBLOCKED` | 4 | A CDN refused the request. Wait, or change network; a Stockbit sign-in blocked by its CDN reads as this, not `AUTHERROR`. |
 | `OFFLINE` | 4 | `--offline` was set and the network was needed. |
 | `AUTHERROR` | 4 | The Stockbit session ended. Run `idx stockbit login`, or call `stockbit_login` from an agent. Retrying does not help. |
