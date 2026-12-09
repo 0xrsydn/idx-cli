@@ -1,0 +1,16 @@
+---
+interface Props {
+	height?: number;
+}
+const { height = 24 } = Astro.props;
+---
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 28" height={height} width={(height * 60) / 28} fill="currentColor" role="img" aria-label="idx">
+	<rect x="3" y="2" width="4" height="4"></rect>
+	<path d="M0 10h7v10h3v4H0v-4h3v-6H0z"></path>
+	<rect x="24" y="2" width="4" height="22"></rect>
+	<rect x="16" y="12" width="10" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="4"></rect>
+	<path d="M32 10h5l9 14h-5z"></path>
+	<path d="M41 10h5l-9 14h-5z"></path>
+	<rect x="50" y="4" width="10" height="20" fill="var(--brand, #e01b2f)" class="cursor"></rect>
+</svg>

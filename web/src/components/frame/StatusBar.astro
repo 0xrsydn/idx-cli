@@ -1,0 +1,20 @@
+---
+import cargoToml from '../../../../Cargo.toml?raw';
+import { ownership } from '../../data/capture';
+import Wordmark from '../Wordmark.astro';
+
+const version = cargoToml.match(/^\[workspace\.package\][\s\S]*?^version = "([^"]+)"/m)?.[1] ?? '';
+---
+
+<div class="ix-status">
+	<a href="/" class="ix-logo" aria-label="idx home"><Wordmark height={20} /></a>
+	<a href="/changelog/" class="ix-status__opt">v{version}</a>
+	<span>JKT <b data-clock>--:--:--</b> WIB</span>
+	<span title="IDX regular trading hours. Exchange holidays are not shown.">IDX <span class="ix-state" data-session data-state="closed">&nbsp;</span></span>
+	<span class="ix-status__opt">KSEI <b>{ownership.snapshot}</b></span>
+	<div class="ix-status__end">
+		<button type="button" class="ix-mini" data-theme-toggle aria-label="Switch between screen and printout theme">theme</button>
+		<a class="ix-mini ix-status__opt" href="https://github.com/0xrsydn/idx-cli">GitHub</a>
+		<slot />
+	</div>
+</div>

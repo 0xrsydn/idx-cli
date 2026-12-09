@@ -78,7 +78,8 @@ idx ownership sync
 idx ownership ticker BBCA
 idx ownership entity "ANTHONI SALIM"
 idx ownership search salim
-idx ownership changes --from 2026-07-31 --to 2026-08-31
+read -r to from < <(idx -o json ownership releases | jq -r '[.[0:2][].as_of_date] | join(" ")')
+idx ownership changes --ticker TMPO --from "$from" --to "$to"
 ```
 
 ## Features
@@ -181,7 +182,7 @@ Install it like `idx` (npm, Cargo, or Nix), then register it with your MCP
 client:
 
 ```bash
-claude mcp add idx -- npx -y idx-mcp   # Claude Code, via npm
+claude mcp add --scope user idx -- npx -y idx-mcp   # Claude Code, via npm
 cargo install idx-mcp                  # or build it (Rust 1.89+)
 nix profile install github:0xrsydn/idx-cli#idx-mcp
 ```

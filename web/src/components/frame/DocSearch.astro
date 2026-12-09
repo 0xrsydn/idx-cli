@@ -1,0 +1,20 @@
+---
+import type { StarlightRouteData } from '@astrojs/starlight/route-data';
+
+type Entry = StarlightRouteData['sidebar'][number];
+
+const flatten = (entries: Entry[], group = ''): { label: string; href: string; group: string }[] =>
+	entries.flatMap((e) => (e.type === 'group' ? flatten(e.entries, e.label) : [{ label: e.label, href: e.href, group }]));
+const pages = flatten(Astro.locals.starlightRoute.sidebar).filter((p) => p.href.startsWith('/') && !p.href.endsWith('.txt'));
+---
+
+<form class="frame-search" role="search" data-search>
+	<label>
+		<span aria-hidden="true">idx&gt;</span>
+		<span class="ix-sr">Search the docs</span>
+		<input type="text" placeholder="search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" />
+		<kbd aria-hidden="true">/</kbd>
+	</label>
+	<div class="frame-results" id="search-results" role="listbox" aria-label="Search results" hidden></div>
+	<script type="application/json" data-pages set:html={JSON.stringify(pages)} />
+</form>

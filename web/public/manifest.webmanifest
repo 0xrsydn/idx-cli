@@ -1,0 +1,14 @@
+{
+	"name": "idx",
+	"short_name": "idx",
+	"description": "Indonesian stock market data and KSEI shareholder ownership, from the terminal or an AI agent.",
+	"start_url": "/",
+	"display": "browser",
+	"background_color": "#080907",
+	"theme_color": "#080907",
+	"icons": [
+		{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+		{ "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	]
+}

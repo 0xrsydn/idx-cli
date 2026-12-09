@@ -3,34 +3,34 @@
 // system fonts.
 import satori from 'satori';
 import sharp from 'sharp';
-import plex400 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff?inline';
-import plex600 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff?inline';
+import departure from '@fontsource/departure-mono/files/departure-mono-latin-400-normal.woff?inline';
 import mono400 from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff?inline';
 import mono700 from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff?inline';
+import { ownership } from '../data/capture';
 
 const W = 1200;
 const H = 630;
 const PAD = 72;
 
 const c = {
-	bg: '#0d0e10',
-	surface: '#16181c',
-	line: '#2c3036',
-	text: '#e8eaed',
-	soft: '#c3c8cf',
-	muted: '#9aa1ab',
-	dim: '#6f7782',
-	accent: '#ce1126',
-	link: '#ff6b6f',
+	bg: '#080907',
+	surface: '#0e100c',
+	line: '#23261d',
+	text: '#d9d6c3',
+	soft: '#d9d6c3',
+	muted: '#8b8a76',
+	dim: '#8b8a76',
+	accent: '#ffb000',
+	link: '#ffb000',
+	cursor: '#e01b2f',
 };
 
-const sans = 'IBM Plex Sans';
+const sans = 'Departure Mono';
 const mono = 'JetBrains Mono';
 
 const font = (dataUrl: string) => Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
 const fonts = [
-	{ name: sans, data: font(plex400), weight: 400 as const },
-	{ name: sans, data: font(plex600), weight: 600 as const },
+	{ name: sans, data: font(departure), weight: 400 as const },
 	{ name: mono, data: font(mono400), weight: 400 as const },
 	{ name: mono, data: font(mono700), weight: 700 as const },
 ];
@@ -53,7 +53,7 @@ const wordmark = h(
 	'div',
 	{ alignItems: 'center', gap: 4, fontFamily: mono, fontWeight: 700, fontSize: 40, color: c.text },
 	'idx',
-	h('div', { width: 17, height: 36, background: c.accent }),
+	h('div', { width: 17, height: 36, background: c.cursor }),
 );
 
 const footer = (left: string, right?: string) =>
@@ -71,14 +71,12 @@ const frame = (...children: Child[]) =>
 		h('div', { position: 'absolute', top: 64, right: PAD, bottom: 52, left: PAD, flexDirection: 'column' }, ...children),
 	);
 
-// BBCA from the 2026-09-30 KSEI snapshot, the same capture as the landing page's
-// ownership spotlight (src/pages/index.astro). Refresh both together.
 const spotlight = {
-	ticker: 'BBCA',
-	snapshot: '2026-09-30',
-	top: { name: 'DWIMURIA INVESTAMA ANDALAN', pct: 54.94 },
-	others: [1.15, 1.07, 1.02],
-	freeFloat: 41.82,
+	ticker: ownership.ticker,
+	snapshot: ownership.snapshot,
+	top: { name: ownership.holders[0].name, pct: ownership.holders[0].pct },
+	others: ownership.holders.slice(1).map((holder) => holder.pct),
+	freeFloat: ownership.freeFloatPct,
 };
 
 /** The site card: the tagline over BBCA's ownership split. */
@@ -102,9 +100,9 @@ export function siteCard(): Promise<Buffer> {
 			h('div', { justifyContent: 'space-between', alignItems: 'center' }, wordmark, h('div', { fontFamily: mono, fontSize: 20, color: c.dim }, `KSEI snapshot ${s.snapshot}`)),
 			h(
 				'div',
-				{ flexDirection: 'column', marginTop: 36, fontFamily: sans, fontWeight: 600, fontSize: 52, lineHeight: 1.18 },
-				h('div', {}, 'Indonesian stocks and ownership,'),
-				h('div', { color: c.muted }, 'in your terminal and your agent.'),
+				{ flexDirection: 'column', marginTop: 36, fontFamily: sans, fontWeight: 400, fontSize: 40, lineHeight: 1.25, textTransform: 'uppercase' },
+				h('div', { color: c.accent }, 'Indonesian stocks and ownership,'),
+				h('div', {}, 'in your terminal and your agent.'),
 			),
 			h('div', { marginTop: 34, fontFamily: mono, fontSize: 24, color: c.soft }, h('span', { color: c.dim, marginRight: 14 }, '$'), `idx ownership ticker ${s.ticker}`),
 			h(
@@ -138,9 +136,9 @@ export function docsCard(page: { section: string; title: string; description?: s
 			wordmark,
 			h('div', { flexGrow: 1 }),
 			h('div', { fontFamily: mono, fontSize: 24, letterSpacing: 2, color: c.link }, page.section.toUpperCase()),
-			h('div', { marginTop: 18, fontFamily: sans, fontWeight: 600, fontSize: page.title.length > 22 ? 64 : 76, lineHeight: 1.1, maxWidth: 1000 }, page.title),
+			h('div', { marginTop: 18, fontFamily: sans, fontWeight: 400, fontSize: page.title.length > 22 ? 64 : 76, lineHeight: 1.1, maxWidth: 1000 }, page.title),
 			...(page.description
-				? [h('div', { marginTop: 24, fontFamily: sans, fontSize: 32, lineHeight: 1.35, color: c.muted, maxWidth: 1000 }, page.description)]
+				? [h('div', { marginTop: 24, fontFamily: mono, fontSize: 28, lineHeight: 1.35, color: c.muted, maxWidth: 1000 }, page.description)]
 				: []),
 			h('div', { flexGrow: 1 }),
 			h('div', { height: 2, background: c.line, marginBottom: 26 }),

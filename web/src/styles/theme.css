@@ -1,61 +1,150 @@
-/* idx theme: neutral greys, one red accent (Indonesian flag red), Plex + JetBrains Mono. */
+/* Starlight wears the Board: it reads the idx tokens (tokens.css), sets
+   everything in mono, and loses every rounded corner. */
 :root {
-	--sl-font: 'IBM Plex Sans', system-ui, sans-serif;
-	--sl-font-mono: 'JetBrains Mono', ui-monospace, monospace;
-	--sl-color-accent-low: #2a0a0e;
-	--sl-color-accent: #ce1126;
-	--sl-color-accent-high: #ff8a8d;
-	/* Starlight's "tip" aside uses purple; keep it on the accent. */
-	--sl-color-purple-low: #2a1216;
-	--sl-color-purple: #ff6b6f;
-	--sl-color-purple-high: #ffd6d7;
-	--sl-color-white: #ffffff;
-	--sl-color-gray-1: #e8eaed;
-	--sl-color-gray-2: #c3c8cf;
-	--sl-color-gray-3: #9aa1ab;
-	--sl-color-gray-4: #5f6670;
-	--sl-color-gray-5: #2c3036;
-	--sl-color-gray-6: #16181c;
-	--sl-color-black: #0d0e10;
+	--sl-font: var(--font-mono);
+	--sl-font-mono: var(--font-mono);
+	--sl-text-base: 0.875rem;
+	--sl-text-body: 0.875rem;
+	--sl-text-sm: 0.8125rem;
+	--sl-text-xs: 0.75rem;
+	--sl-text-code: 0.8125rem;
+	--sl-text-h1: 2.125rem;
+	--sl-text-h2: 1.375rem;
+	--sl-text-h3: 1.0625rem;
+	--sl-text-h4: 0.9375rem;
+	--sl-line-height: 1.7;
+	--sl-content-width: 46rem;
+	--sl-color-white: var(--text);
+	--sl-color-gray-1: var(--text);
+	--sl-color-gray-2: var(--text);
+	--sl-color-gray-3: var(--dim);
+	--sl-color-gray-4: var(--line-strong);
+	--sl-color-gray-5: var(--line);
+	--sl-color-gray-6: var(--panel);
+	--sl-color-gray-7: var(--panel);
+	--sl-color-black: var(--bg);
+	--sl-color-accent-low: var(--raise);
+	--sl-color-accent: var(--amber);
+	--sl-color-accent-high: var(--amber);
+	--sl-color-text-accent: var(--amber);
+	--sl-color-text-invert: var(--on-amber);
+	--sl-color-bg-nav: var(--bg);
+	--sl-color-bg-sidebar: var(--bg);
+	--sl-color-bg-inline-code: var(--panel);
+	--sl-color-hairline-light: var(--line);
+	--sl-color-hairline: var(--line);
+	--sl-color-hairline-shade: var(--line);
+	--sl-shadow-sm: none;
+	--sl-shadow-md: none;
+	--sl-shadow-lg: none;
 }
 
-:root[data-theme='light'] {
-	--sl-color-accent-low: #fde3e4;
-	--sl-color-accent: #b30f21;
-	--sl-color-accent-high: #6e0a15;
-	--sl-color-purple-low: #fde3e4;
-	--sl-color-purple: #b30f21;
-	--sl-color-purple-high: #6e0a15;
-	--sl-color-white: #0d0e10;
-	--sl-color-gray-1: #16181c;
-	--sl-color-gray-2: #2c3036;
-	--sl-color-gray-3: #4b525c;
-	--sl-color-gray-4: #7c838d;
-	--sl-color-gray-5: #c9ced5;
-	--sl-color-gray-6: #eef0f2;
-	--sl-color-gray-7: #f7f8f9;
-	--sl-color-black: #ffffff;
+body { font-variant-ligatures: none; }
+.sl-markdown-content { font-size: 0.9375rem; }
+::selection { background: var(--amber); color: var(--on-amber); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* The frame: our own header, command bar, sidebar tree and menu button
+   (src/components/frame), laid out by Starlight's page frame. */
+:root { --sl-nav-height: 5.5rem; --sl-sidebar-width: 15.5rem; }
+header.header { padding: 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.frame-head { display: flex; flex-direction: column; height: 100%; }
+.frame-head .ix-status { flex: none; height: 2.75rem; min-height: 0; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.frame-bar { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.frame-fn { flex: none; flex-wrap: nowrap; }
+.frame-fn a { min-height: 0; height: 100%; border-bottom: 0; }
+.frame-search { position: relative; flex: 1; display: flex; min-width: 0; }
+.frame-search label { flex: 1; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 var(--space-4); color: var(--amber); font-size: var(--text-sm); cursor: text; }
+.frame-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; caret-color: var(--amber); }
+.frame-search input::placeholder { color: var(--dim); }
+.frame-search:focus-within { box-shadow: inset 0 0 0 1px var(--amber); }
+.frame-search kbd { padding: 0 6px; background: var(--dim); color: var(--bg); font-family: inherit; font-size: var(--text-2xs); font-weight: 700; }
+.frame-search:focus-within kbd { visibility: hidden; }
+.frame-results { position: absolute; top: 100%; inset-inline: 0; max-height: min(70vh, 34rem); overflow-y: auto; background: var(--bg); border: 1px solid var(--amber); border-top: 0; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.frame-results__label { padding: var(--space-2) var(--space-4); font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--dim); background: var(--panel); border-block: 1px solid var(--line); }
+.frame-results__note { padding: var(--space-3) var(--space-4); font-size: var(--text-sm); color: var(--dim); }
+.frame-results a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-4); padding: var(--space-2) var(--space-4); border-bottom: 1px dashed var(--line); text-decoration: none; font-size: var(--text-sm); color: var(--text); }
+.frame-results a b { font-weight: 700; }
+.frame-results a span { color: var(--dim); font-size: var(--text-xs); }
+.frame-results a p { grid-column: 1 / -1; margin: 0; color: var(--dim); font-size: var(--text-xs); line-height: 1.5; }
+.frame-results a mark { background: none; color: var(--amber); }
+.frame-results a:hover, .frame-results a[aria-selected='true'] { background: var(--amber); color: var(--on-amber); }
+.frame-results a:is(:hover, [aria-selected='true']) :is(span, p, mark) { color: var(--on-amber); }
+
+.frame-menu { position: fixed; z-index: var(--sl-z-index-navbar); top: 0.375rem; inset-inline-end: 0.75rem; }
+.frame-menu:has(~ :popover-open) { border-color: var(--amber); color: var(--amber); }
+.frame-menu:has(~ :popover-open) .frame-menu__open, .frame-menu:not(:has(~ :popover-open)) .frame-menu__close { display: none; }
+@media (min-width: 50rem) { .frame-menu { display: none; } }
+@media (max-width: 49.99rem) {
+	.frame-fn, .frame-head .ix-status__opt { display: none; }
+	.frame-head .ix-status { padding-inline-end: 5.5rem; gap: var(--space-3); }
+	.frame-head .ix-status > span:first-of-type { display: none; }
 }
 
-.sl-markdown-content code:not(:where(.not-content *)) {
-	font-size: 0.875em;
+.sidebar-pane { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.sidebar-content { padding: var(--space-4) var(--space-4) var(--space-8); gap: 0; }
+.tree-group + .tree-group { margin-top: var(--space-5); }
+.tree-label { margin: 0 0 var(--space-1); font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--dim); }
+.tree-label::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-end: var(--space-2); background: var(--amber); }
+.tree { list-style: none; margin: 0; padding: 0; }
+.tree > li { display: flex; align-items: stretch; }
+.tree > li::before { content: '|-'; flex: none; align-self: center; margin-inline-end: var(--space-2); color: var(--line-strong); }
+.tree > li:last-child::before { content: '`-'; }
+.tree a { flex: 1; min-width: 0; display: flex; align-items: center; min-height: 2rem; padding: 0 var(--space-2); text-decoration: none; font-size: var(--text-sm); color: var(--text); }
+.tree a:hover { color: var(--amber); }
+.tree a[aria-current='page'] { background: var(--amber); color: var(--on-amber); font-weight: 700; }
+.tree-foot { display: flex; gap: var(--space-2); margin: var(--space-6) 0 0; }
+.tree-foot a { display: inline-flex; align-items: center; min-height: 2rem; padding: 0 var(--space-3); border: 1px solid var(--line); text-decoration: none; text-transform: uppercase; font-size: var(--text-2xs); letter-spacing: 0.04em; color: var(--dim); }
+.tree-foot a:hover { border-color: var(--amber); color: var(--amber); }
+@media (min-width: 50rem) { .tree-foot { display: none; } }
+
+/* Headings: the title in the display face, sections marked like Markdown. */
+h1#_top { font-family: var(--font-display); font-weight: 400; text-transform: uppercase; color: var(--amber); line-height: 1.1; }
+.sl-markdown-content :is(h2, h3, h4) { font-weight: 700; color: var(--text); }
+.sl-markdown-content h2 { font-family: var(--font-display); font-weight: 400; text-transform: uppercase; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.sl-markdown-content h2::before { content: '## '; color: var(--dim); }
+.sl-markdown-content h3::before { content: '### '; color: var(--dim); font-weight: 400; }
+.sl-markdown-content a { text-underline-offset: 3px; }
+.sl-markdown-content a:hover { background: var(--amber); color: var(--on-amber); text-decoration: none; }
+.sl-markdown-content code:not(:where(.not-content *)) { font-size: 0.9375em; color: var(--amber); border: 1px solid var(--line); border-radius: 0; padding: 0.05rem 0.3rem; }
+.sl-markdown-content blockquote { border-inline-start: 2px solid var(--amber); color: var(--text); }
+
+/* The sidebar is a popover on narrow screens; keep the page behind it still,
+   which Starlight's own menu button rule did before we replaced it. */
+@media (max-width: 49.99rem) {
+	body:has(#starlight__sidebar:popover-open) { overflow: hidden; }
 }
 
-/* Prev/next links: Starlight's are card-sized with a 2xl title; keep them compact. */
-.pagination-links {
-	gap: 0.75rem;
-}
-.pagination-links > a {
-	padding: 0.625rem 0.875rem;
-	box-shadow: none;
-	font-size: var(--sl-text-xs);
-	color: var(--sl-color-gray-3);
-	line-height: 1.4;
-}
-.pagination-links .link-title {
-	font-size: var(--sl-text-base);
-	font-weight: 600;
-}
-.pagination-links svg {
-	--sl-icon-size: 1rem !important;
-}
+/* On this page. */
+starlight-toc a[aria-current='true'] { color: var(--amber); }
+starlight-toc h2, mobile-starlight-toc .toggle { text-transform: uppercase; letter-spacing: 0.1em; font-size: var(--sl-text-xs); font-weight: 400; color: var(--dim); }
+
+/* Tables: a ruled board. */
+.sl-markdown-content table { font-size: var(--sl-text-sm); }
+.sl-markdown-content th { font-weight: 400; font-size: var(--sl-text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); border-bottom: 1px solid var(--line-strong); }
+.sl-markdown-content td { border-bottom: 1px dashed var(--line); }
+
+/* Code blocks and tabs. */
+.expressive-code .frame { box-shadow: none; }
+.expressive-code pre { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+starlight-tabs [role='tab'] { text-transform: uppercase; font-size: var(--sl-text-xs); letter-spacing: 0.04em; }
+starlight-tabs [role='tab'][aria-selected='true'] { color: var(--amber); border-color: var(--amber); font-weight: 700; }
+
+/* Asides: a titled box. */
+.starlight-aside { background: var(--panel); border: 1px solid var(--aside, var(--line-strong)); border-inline-start-width: 1px; border-radius: 0; color: var(--text); }
+.starlight-aside--note { --aside: var(--cyan); }
+.starlight-aside--tip { --aside: var(--amber); }
+.starlight-aside--caution { --aside: var(--amber); }
+.starlight-aside--danger { --aside: var(--down); }
+.starlight-aside__title { color: var(--aside, var(--text)); font-size: var(--sl-text-xs); font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; }
+.starlight-aside__icon { display: none; }
+.starlight-aside__title::before { content: '[!]'; }
+.starlight-aside--tip .starlight-aside__title::before { content: '[>]'; }
+.starlight-aside__content a { color: var(--amber); }
+
+/* Prev/next: two keys. */
+.pagination-links { gap: 0.75rem; }
+.pagination-links > a { padding: 0.625rem 0.875rem; border-radius: 0; box-shadow: none; border-color: var(--line-strong); font-size: var(--sl-text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); line-height: 1.4; }
+.pagination-links > a:hover { border-color: var(--amber); }
+.pagination-links .link-title { font-size: var(--sl-text-base); font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--text); }
+.pagination-links svg { --sl-icon-size: 1rem !important; }

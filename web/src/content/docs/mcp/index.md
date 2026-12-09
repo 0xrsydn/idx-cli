@@ -4,7 +4,7 @@ description: idx-mcp serves idx's stock and ownership data to AI agents over MCP
 ---
 
 `idx-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
-server over stdio. It gives an agent the same data as the `idx` CLI, as
+server, over stdio or Streamable HTTP. It gives an agent the same data as the `idx` CLI, as
 [21 tools](/mcp/tools/) (plus an opt-in `ownership_sync`): quotes, today's
 session by the minute, the order book, corporate actions and insider movements (with a Stockbit
 login), price history, screening, company data, analysis, comparison, broker summaries,
@@ -13,7 +13,8 @@ bandarmology, foreign flow, and the KSEI ownership queries.
 It shares idx's [config, cache and ownership database](/start/config/#files-idx-keeps),
 so `idx ownership sync` in a terminal also feeds the server.
 
-[Set it up in your agent →](/mcp/setup/)
+[Set it up in your agent →](/mcp/setup/), or point your client at the
+[hosted server](/mcp/setup/#use-the-hosted-server) with nothing installed.
 
 ## Results
 
@@ -71,7 +72,7 @@ body, so the agent can decide whether to retry:
 | `screen_stocks` `limit` | 200 |
 | `search_investors` `limit` | 100 |
 | `get_ownership_changes` `limit` | 300 per page (default 200); page with `offset` |
-| concurrent tool calls | 4 |
+| concurrent tool calls | 4 over stdio, 16 over HTTP (`--max-concurrent`) |
 
 ## Ownership data
 

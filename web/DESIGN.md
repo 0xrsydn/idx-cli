@@ -15,7 +15,9 @@ case for the install prompt is still to do.
 4. Stay correct as the CLI changes. Reference pages are generated from the
    tested sources, not written by hand.
 
-Non-goals: a blog, a hosted API, live market data on the site, user accounts.
+Non-goals: a blog, user accounts, a market data site. The landing page asks
+the public idx-mcp server for a few quotes as a demo of the tool; it is not a
+place to follow the market.
 
 ## Audiences
 
@@ -40,7 +42,7 @@ Non-goals: a blog, a hosted API, live market data on the site, user accounts.
 /cli/reference            generated: every command and flag
 /mcp                      what idx-mcp serves, envelope, limits
 /mcp/setup                one tab per client (see below)
-/mcp/tools                generated: the 11 tools (plus opt-in ownership_sync)
+/mcp/tools                generated: the 21 tools (plus opt-in ownership_sync)
 /agents                   using idx from an agent: contract, recipes, skill file
 /agents/install.md        instructions an agent follows to install and register idx
 /about                    data sources, freshness, disclaimer, license
@@ -78,7 +80,7 @@ repo and are linked, not copied.
 │  Add idx to your agent                                               │
 │  [Claude Code] [Codex] [Cursor] [opencode] [pi] [Hermes] [other]     │
 │  ┌──────────────────────────────────────────────────────┐ [copy]     │
-│  │ claude mcp add idx -- npx -y idx-mcp                 │            │
+│  │ claude mcp add --scope user idx -- npx -y idx-mcp    │            │
 │  └──────────────────────────────────────────────────────┘            │
 │  "Who are BBCA's largest holders, and what changed last month?"      │
 │   → get_shareholders, get_ownership_changes                          │
@@ -97,22 +99,42 @@ repo and are linked, not copied.
 On mobile the terminal moves below the hero text and the feature columns
 stack.
 
-## Visual direction
+## Visual direction: the Board
 
-- **Mood:** a quiet terminal tool. Dark by default with a light theme,
-  monospace for anything that's a command or output, generous whitespace,
-  no stock-photo charts.
-- **Colour:** neutral greys plus one accent. Proposal: the red of the
-  Indonesian flag (`#CE1126`) for links and the primary button, with green
-  and red only for price moves, matching the CLI's table colours.
-- **Type:** system UI font for text, a monospace stack
-  (`JetBrains Mono`, falling back to `ui-monospace`) for code. No web font
-  is required for the first version.
-- **Terminal panels:** static HTML rendered from real `idx` output, not
-  images or GIFs, so they are copyable, searchable and readable by agents.
-  Each panel shows the capture date.
-- **Logo:** a wordmark, `idx` in monospace with a block cursor. No IDX or
-  KSEI marks; the footer and `/about` say the project is unaffiliated.
+The site looks like the price board of a trading terminal, because that is
+what the tool feels like in use.
+
+- **One system.** `src/styles/tokens.css` holds the palette, type scale,
+  spacing and motion for both themes. The landing page uses the components in
+  `src/styles/kit.css` (`ix-` classes); Starlight reads the same tokens
+  through `src/styles/theme.css`; the Open Graph cards use the same hexes.
+- **Grid.** Every page is one ruled sheet of cells divided by 1px lines.
+  Nothing has a rounded corner or a shadow.
+- **Colour.** Near-black, a warm off-white for text, and amber for whatever
+  matters: figures, the primary action, the current item. Green and red mark
+  price moves only, always with a sign. Cyan is for notes. The red block
+  cursor in the wordmark is the only brand red. The light theme is the same
+  board as a printout on paper.
+- **Type.** Everything is monospace. Departure Mono, a pixel face, sets
+  headlines and large figures; JetBrains Mono sets the rest, with ligatures
+  off so ASCII art lines up.
+- **Real data.** Panels show real `idx` output with its date, kept in
+  `src/data/capture.ts`. The landing page's quote board and command line then
+  ask the public idx-mcp server (`/mcp`) for the latest: the saved snapshot
+  shows at once, the live answer replaces it, and a failure leaves the
+  snapshot with a note. One request when the board first scrolls into view,
+  then only when the visitor asks.
+- **Motion.** In characters, not in easing curves: the tape, a blinking
+  cursor, digits that settle into place, a chart drawn column by column, a
+  `[|]` spinner, a slow ASCII field behind the headline. All of it stops under
+  `prefers-reduced-motion`.
+- **Actions are keys.** A button is a key cap or a ruled box in capitals. The
+  command line takes `/` from anywhere on the landing page.
+- **Logo.** `idx` and a block cursor, drawn as SVG paths
+  (`src/components/Wordmark.astro`, `src/assets/wordmark-*.svg`) so it does
+  not depend on an installed font. `public/favicon.svg` is the app icon;
+  `scripts/gen-icons.mjs` writes the PNG sizes from it. No IDX or KSEI marks;
+  the footer and `/about` say the project is unaffiliated.
 
 ## Content sources and drift
 
@@ -120,7 +142,7 @@ stack.
 | --- | --- | --- |
 | `/cli/reference` | `idx --help` per command | a script runs the built binary and writes Markdown |
 | `/mcp/tools` | `crates/idx-mcp/tests/golden/tools.json` | rendered at build time from the golden |
-| Terminal panels, BBCA table | real `idx` runs | copied by hand and labelled with their date; refresh after a new month |
+| Board, chart, register, site card | real `idx` runs | copied by hand into `src/data/capture.ts` with their dates; refresh after a new month |
 | Install, guides | hand-written | reviewed when the README changes |
 | Open Graph cards (`/og.png`, `/og/<page>.png`) | `src/og/cards.ts` | rendered at build time (satori + sharp); the site card's BBCA split is refreshed with the terminal panels |
 
@@ -160,7 +182,7 @@ site. The site becomes the one place for user docs.
 Each tab gives one copyable command or config block, plus where the file
 lives:
 
-- **Claude Code:** `claude mcp add idx -- npx -y idx-mcp`.
+- **Claude Code:** `claude mcp add --scope user idx -- npx -y idx-mcp`.
 - **Codex:** `~/.codex/config.toml`, `[mcp_servers.idx]`.
 - **Cursor / VS Code:** `mcp.json`.
 - **opencode:** `opencode.json`, `mcp.idx` with `type: "local"`.

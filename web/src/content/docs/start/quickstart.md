@@ -32,7 +32,8 @@ idx ownership ticker BBCA             # who holds BBCA
 idx ownership entity "ANTHONI SALIM"  # everything one investor holds
 idx ownership search salim            # find investor names
 idx ownership releases                # which months you have
-idx ownership changes --from 2026-08-31 --to 2026-09-30
+read -r to from < <(idx -o json ownership releases | jq -r '[.[0:2][].as_of_date] | join(" ")')
+idx ownership changes --ticker TMPO --from "$from" --to "$to"   # the latest two months
 ```
 
 ## JSON

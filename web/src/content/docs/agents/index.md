@@ -19,7 +19,8 @@ What an agent needs to know:
 - On failure stdout is empty and stderr holds one JSON object,
   `{"error": true, "code": "...", "message": "..."}`.
 - Exit codes say what to do next: `2` fix the input, `3` not found (or no
-  cached data offline), `4` provider unavailable or blocked, retry later, `5`
+  cached data offline), `4` provider unavailable or blocked, retry later (but for `AUTHERROR` run
+  `idx stockbit login` instead), `5`
   unsupported, `6` Cloudflare challenge from idx.co.id, retry later, `1` other.
 - Tickers are IDX codes (`BBCA`); `.JK` is optional. Several tickers can be
   passed at once to `stocks quote` and `stocks compare`.
@@ -43,8 +44,8 @@ idx ownership ticker BBCA | jq '{holders: [.holders[] | {name, pct: (.percentage
 idx ownership entity "ANTHONI SALIM"
 
 # holder changes between the two latest months
-idx -o json ownership releases | jq -r '.[0:2][].as_of_date'
-idx ownership changes --from 2026-08-31 --to 2026-09-30
+read -r to from < <(idx -o json ownership releases | jq -r '[.[0:2][].as_of_date] | join(" ")')
+idx ownership changes --from "$from" --to "$to"
 ```
 
 Percentages in ownership output are basis points (`5494` = 54.94%).
