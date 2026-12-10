@@ -1262,6 +1262,150 @@ fn config_prints_json_only_when_json_is_asked_for() {
     );
 }
 
+fn default_output_bin(root: &Path) -> Command {
+    let mut cmd = bin_with_root(root);
+    cmd.env_remove("IDX_OUTPUT")
+        .env("IDX_USE_MOCK_PROVIDER", "1")
+        .env("IDX_CACHE_QUOTE_TTL", "0");
+    cmd
+}
+
+fn assert_quote_table(cmd: &mut Command, case: &str) {
+    let output = cmd.output().expect("run quote");
+    assert!(output.status.success(), "{case}: {output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    assert!(
+        stdout.contains("SYMBOL") && !stdout.starts_with('[') && !stdout.starts_with('{'),
+        "{case}: expected a table, got {stdout}"
+    );
+}
+
+#[test]
+fn output_defaults_to_json_and_a_fresh_config_does_not_pin_it() {
+    let root = test_env_dir("default-json-output");
+    let quotes = run_success_json(default_output_bin(&root).args(["stocks", "quote", "BBCA"]));
+    assert_eq!(quotes[0]["symbol"], "BBCA.JK", "{quotes}");
+
+    default_output_bin(&root)
+        .args(["config", "init"])
+        .assert()
+        .success();
+    let raw = fs::read_to_string(root.join("config/idx/config.toml")).unwrap();
+    assert!(
+        !raw.contains("output"),
+        "a generated config leaves output to the built-in json default: {raw}"
+    );
+    let quotes = run_success_json(default_output_bin(&root).args(["stocks", "quote", "BBCA"]));
+    assert_eq!(quotes[0]["symbol"], "BBCA.JK", "{quotes}");
+
+    let path = default_output_bin(&root)
+        .args(["config", "path"])
+        .output()
+        .unwrap();
+    let path = String::from_utf8(path.stdout).unwrap();
+    assert!(
+        path.trim_end().ends_with("config.toml") && !path.starts_with('{'),
+        "`$(idx config path)` stays plain text under the json default: {path}"
+    );
+
+    run_error_json_for(
+        default_output_bin(&root).args(["stocks", "quote", "../x"]),
+        "INVALIDINPUT",
+        "errors on stderr follow the json default",
+    );
+}
+
+#[test]
+fn table_flag_prints_tables_over_env_and_config_json() {
+    let root = test_env_dir("table-flag");
+    default_output_bin(&root)
+        .args(["config", "set", "general.output", "json"])
+        .assert()
+        .success();
+    for (case, args) in [
+        (
+            "before the subcommand",
+            &["--table", "stocks", "quote", "BBCA"][..],
+        ),
+        (
+            "after the subcommand",
+            &["stocks", "quote", "BBCA", "--table"][..],
+        ),
+    ] {
+        assert_quote_table(
+            default_output_bin(&root)
+                .env("IDX_OUTPUT", "json")
+                .args(args),
+            case,
+        );
+    }
+    assert_quote_table(
+        default_output_bin(&root).args(["--table", "stocks", "quote", "BBCA"]),
+        "over config output = json",
+    );
+
+    let error = default_output_bin(&root)
+        .env("IDX_OUTPUT", "json")
+        .args(["--table", "stocks", "quote", "../x"])
+        .output()
+        .unwrap();
+    assert!(!error.status.success(), "{error:?}");
+    let stderr = String::from_utf8(error.stderr).unwrap();
+    assert!(
+        stderr.starts_with("Error: "),
+        "--table errors are human text: {stderr}"
+    );
+}
+
+#[test]
+fn table_flag_conflicts_with_output_flag() {
+    let root = test_env_dir("table-flag-conflict");
+    for args in [
+        &["--table", "-o", "json", "stocks", "quote", "BBCA"][..],
+        &["-o", "jsonl", "stocks", "quote", "BBCA", "--table"][..],
+        &["stocks", "--table", "quote", "BBCA", "-o", "json"][..],
+    ] {
+        let error = run_error_json_for(
+            default_output_bin(&root).args(args),
+            "INVALIDINPUT",
+            "--table with -o is a clap conflict",
+        );
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("cannot be used with")),
+            "{error}"
+        );
+    }
+    default_output_bin(&root)
+        .args(["--table", "-o", "table", "stocks", "quote", "BBCA"])
+        .assert()
+        .failure()
+        .code(2)
+        .stdout("")
+        .stderr(predicate::str::contains("cannot be used with"));
+}
+
+#[test]
+fn explicit_auto_output_is_still_json_when_piped() {
+    let root = test_env_dir("explicit-auto-output");
+    for (case, cmd) in [
+        (
+            "-o auto",
+            default_output_bin(&root).args(["-o", "auto", "stocks", "quote", "BBCA"]),
+        ),
+        (
+            "IDX_OUTPUT=auto",
+            default_output_bin(&root)
+                .env("IDX_OUTPUT", "auto")
+                .args(["stocks", "quote", "BBCA"]),
+        ),
+    ] {
+        let quotes = run_success_json(cmd);
+        assert_eq!(quotes[0]["symbol"], "BBCA.JK", "{case}: {quotes}");
+    }
+}
+
 #[test]
 fn config_set_and_get_ownership_db_path_round_trip() {
     let root = test_env_dir("config-ownership-db-path");

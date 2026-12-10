@@ -31,7 +31,7 @@ in scripts. Ask for JSON with `-o json`, `IDX_OUTPUT=json`, or
 provider = "msn"           # msn | yahoo | stockbit
 history_provider = "auto"  # auto | yahoo | msn | stockbit
 exchange = "JK"
-output = "auto"            # auto | table | json | jsonl
+# output = "json"          # json (default) | table | jsonl | auto
 color = true
 
 [cache]
@@ -89,6 +89,8 @@ shareholder movements. Past that the error is reported. A refused Stockbit
 session is always an `AUTHERROR`; run `idx stockbit login` again.
 
 :::note
-A config created by `idx config init` before v0.3 pins `output = "table"`.
-Run `idx config set general.output auto` to get JSON when piped.
+A config created by `idx config init` before v0.7 pins `output = "auto"`
+(tables in a terminal), and one created before v0.3 pins `output = "table"`.
+Run `idx config set general.output json` for the JSON default, or keep
+`auto` for tables in a terminal and JSON when piped.
 :::

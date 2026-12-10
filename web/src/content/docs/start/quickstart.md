@@ -38,13 +38,16 @@ idx ownership changes --ticker TMPO --from "$from" --to "$to"   # the latest two
 
 ## JSON
 
-In a terminal idx prints tables. When its output is piped or captured it
-prints JSON, so scripts and agents need no flag:
+idx prints JSON by default, in a terminal and when piped, so scripts and
+agents need no flag. Add `--table` for a human-readable table:
 
 ```bash
 idx stocks quote BBCA BBRI | jq -r '.[] | "\(.symbol) \(.price)"'
-idx -o json stocks quote BBCA        # force JSON in a terminal
+idx --table stocks quote BBCA        # a table instead of JSON
 ```
+
+Set `general.output = "table"` (or `"auto"`: tables in a terminal, JSON when
+piped) to change the default.
 
 See [Output and exit codes](/cli/output/) for the full contract.
 

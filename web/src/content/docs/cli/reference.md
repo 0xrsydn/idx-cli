@@ -29,9 +29,12 @@ Commands:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -90,7 +93,8 @@ Commands:
   help         Print this message or the help of the given subcommand(s)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -111,7 +115,8 @@ Arguments:
   <SYMBOLS>...  One or more symbols, comma-separated or space-separated; `-` reads them from stdin
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -141,9 +146,12 @@ Arguments:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -192,9 +200,12 @@ Options:
           [default: 10]
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -254,9 +265,12 @@ Options:
           - tender
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -299,12 +313,12 @@ Options:
           First day, YYYY-MM-DD. Default: today
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
-      --no-color
-          Disable colored output
+      --table
+          Print human-readable tables (same as -o table)
 
       --to <TO>
           Last day, YYYY-MM-DD. Default: 30 days after --from (at most 366)
@@ -324,6 +338,9 @@ Options:
           - expose:         Public expose
           - ipo
           - tender
+
+      --no-color
+          Disable colored output
 
   -q, --quiet
           Suppress non-essential output
@@ -363,15 +380,17 @@ Arguments:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+          Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --period <PERIOD>
           [default: 3mo] [possible values: 1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y]
       --interval <INTERVAL>
           [default: 1d] [possible values: 1d, 1wk, 1mo]
-      --no-color
-          Disable colored output
+      --table
+          Print human-readable tables (same as -o table)
       --history-provider <HISTORY_PROVIDER>
           [possible values: auto, yahoo, msn, stockbit]
+      --no-color
+          Disable colored output
   -q, --quiet
           Suppress non-essential output
   -v, --verbose...
@@ -404,7 +423,9 @@ Options:
       --history-provider <HISTORY_PROVIDER>
           [possible values: auto, yahoo, msn, stockbit]
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+          Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table
+          Print human-readable tables (same as -o table)
       --no-color
           Disable colored output
   -q, --quiet
@@ -436,7 +457,8 @@ Arguments:
   <SYMBOL>  Single ticker symbol (e.g. BBCA)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -461,7 +483,8 @@ Arguments:
   <SYMBOL>  Single ticker symbol (e.g. BBCA)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -486,7 +509,8 @@ Arguments:
   <SYMBOL>  Single ticker symbol (e.g. BBCA)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -511,7 +535,8 @@ Arguments:
   <SYMBOL>  Single ticker symbol (e.g. BBCA)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -541,18 +566,18 @@ Options:
           One session, YYYY-MM-DD. Default: the latest session with trades
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
       --from <FROM>
           First session of a range, YYYY-MM-DD (at most 366 days)
 
+      --table
+          Print human-readable tables (same as -o table)
+
       --no-color
           Disable colored output
-
-  -q, --quiet
-          Suppress non-essential output
 
       --to <TO>
           Last session of the range, YYYY-MM-DD. Default: today
@@ -567,8 +592,8 @@ Options:
 
           [default: all]
 
-  -v, --verbose...
-          Increase verbosity (-v, -vv)
+  -q, --quiet
+          Suppress non-essential output
 
       --board <BOARD>
           Which board's trades to count; `regular` leaves out negotiated block trades
@@ -580,6 +605,9 @@ Options:
           - negotiated: Negotiated market (NG): pre-arranged block trades
 
           [default: all]
+
+  -v, --verbose...
+          Increase verbosity (-v, -vv)
 
       --provider <PROVIDER>
           Market data provider [default: general.provider, else msn]
@@ -618,18 +646,18 @@ Options:
           One session, YYYY-MM-DD. Default: the latest session with trades
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
       --from <FROM>
           First session of a range, YYYY-MM-DD (at most 366 days)
 
+      --table
+          Print human-readable tables (same as -o table)
+
       --no-color
           Disable colored output
-
-  -q, --quiet
-          Suppress non-essential output
 
       --to <TO>
           Last session of the range, YYYY-MM-DD. Default: today
@@ -644,8 +672,8 @@ Options:
 
           [default: all]
 
-  -v, --verbose...
-          Increase verbosity (-v, -vv)
+  -q, --quiet
+          Suppress non-essential output
 
       --board <BOARD>
           Which board's trades to count; `regular` leaves out negotiated block trades
@@ -658,18 +686,21 @@ Options:
 
           [default: all]
 
+  -v, --verbose...
+          Increase verbosity (-v, -vv)
+
       --provider <PROVIDER>
           Market data provider [default: general.provider, else msn]
 
           [possible values: yahoo, msn, stockbit]
 
-      --offline
-          Run without network requests
-
       --top <TOP>
           Tier behind the headline signal: 1, 3, 5 or 10 brokers per side
 
           [default: 5]
+
+      --offline
+          Run without network requests
 
       --no-cache
           Bypass local cache
@@ -700,21 +731,24 @@ Options:
           Latest sessions to show (default 10, at most 60)
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
       --from <FROM>
           First session of a range, YYYY-MM-DD (at most 92 days)
 
+      --table
+          Print human-readable tables (same as -o table)
+
       --no-color
           Disable colored output
 
-  -q, --quiet
-          Suppress non-essential output
-
       --to <TO>
           Last session of the range, YYYY-MM-DD. Default: today
+
+  -q, --quiet
+          Suppress non-essential output
 
       --source <SOURCE>
           Where the figures come from. Default: ipot, or idx when IPOT is down
@@ -759,7 +793,8 @@ Arguments:
   <SYMBOL>
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -780,8 +815,9 @@ Arguments:
   <SYMBOL>
 
 Options:
-  -o, --output <OUTPUT>           Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>           Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --statement <STATEMENT>...  Limit output to one or more statements [possible values: income, balance, cashflow]
+      --table                     Print human-readable tables (same as -o table)
       --no-color                  Disable colored output
   -q, --quiet                     Suppress non-essential output
   -v, --verbose...                Increase verbosity (-v, -vv)
@@ -808,10 +844,11 @@ Arguments:
 
 Options:
       --forecast             Only include forward earnings rows
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --history              Only include historical earnings rows
-      --no-color             Disable colored output
+      --table                Print human-readable tables (same as -o table)
       --annual               Only include annual periods
+      --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
       --quarterly            Only include quarterly periods
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -837,7 +874,8 @@ Arguments:
   <SYMBOL>
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -858,7 +896,8 @@ Arguments:
   <SYMBOL>
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -880,7 +919,8 @@ Arguments:
 
 Options:
       --limit <LIMIT>        [default: 10]
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -899,8 +939,9 @@ Usage: idx stocks screen [OPTIONS]
 
 Options:
       --filter <FILTER>      Screen to run (see Filters below) [default: top-performers]
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --limit <LIMIT>        Most rows to return [default: 50]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -938,7 +979,8 @@ Arguments:
   <SYMBOLS>...  One or more symbols, comma-separated or space-separated; `-` reads them from stdin
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -959,7 +1001,7 @@ Examples:
 ```text
 Manage configuration in ~/.config/idx/config.toml (or $XDG_CONFIG_HOME/idx/config.toml).
 
-Results print as plain text, even when piped, so `$(idx config path)` works in scripts. Ask for JSON with `-o json`, `IDX_OUTPUT=json`, or `general.output = "json"`.
+Unlike other commands, results print as plain text by default, even when piped, so `$(idx config path)` works in scripts. Ask for JSON with `-o json`, `IDX_OUTPUT=json`, or `general.output = "json"`.
 
 Usage: idx config [OPTIONS] <COMMAND>
 
@@ -972,9 +1014,12 @@ Commands:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -1019,7 +1064,8 @@ Create default configuration file
 Usage: idx config init [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1040,7 +1086,8 @@ Arguments:
   <KEY>  Key such as general.provider (see `idx config --help`)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1062,7 +1109,8 @@ Arguments:
   <VALUE>
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1080,7 +1128,8 @@ Print configuration file path
 Usage: idx config path [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1103,7 +1152,8 @@ Commands:
   help   Print this message or the help of the given subcommand(s)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1121,7 +1171,8 @@ Show cache usage information
 Usage: idx cache info [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1139,7 +1190,8 @@ Clear all cached files
 Usage: idx cache clear [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1180,9 +1232,12 @@ Commands:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -1224,12 +1279,13 @@ Usage: idx ownership discover [OPTIONS]
 
 Options:
       --family <FAMILY>      Report family to discover: above1 (default), all, above5, or investor-type [default: above1]
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --limit <LIMIT>        Maximum number of discovered report URLs to print [default: 6]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
-  -q, --quiet                Suppress non-essential output
       --require-data-page    Fail if the IDX data page cannot be read, instead of warning and listing older announcements. The newest above-1% reports are only on that page
       --list-file <FILE>     Read the IDX data page's file list from this saved JSON instead of fetching anything; repeatable. For when IDX challenges curl: open https://www.idx.co.id/primary/list/id/perusahaan-tercatat/data-kepemilikan-saham?lang=id&start=0&length=9999 in a browser and save it
+  -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
       --provider <PROVIDER>  Market data provider [default: general.provider, else msn] [possible values: yahoo, msn, stockbit]
       --offline              Run without network requests
@@ -1255,7 +1311,7 @@ Usage: idx ownership import [OPTIONS]
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
@@ -1265,11 +1321,11 @@ Options:
       --file <FILE>
           Path to a local ownership file: above-1% XLSX or PDF (primary), ZIP/TXT archive (fallback)
 
+      --table
+          Print human-readable tables (same as -o table)
+
       --no-color
           Disable colored output
-
-  -q, --quiet
-          Suppress non-essential output
 
       --source-url <SOURCE_URL>
           With --file: the XLSX or PDF URL the file was downloaded from, recorded as the release's source_url as --url would
@@ -1277,11 +1333,14 @@ Options:
       --fetch-bing <FETCH_BING>
           Fetch Bing institutional data for these symbols
 
-  -v, --verbose...
-          Increase verbosity (-v, -vv)
+  -q, --quiet
+          Suppress non-essential output
 
       --force
           Re-import even if the release SHA-256 has already been seen
+
+  -v, --verbose...
+          Increase verbosity (-v, -vv)
 
       --provider <PROVIDER>
           Market data provider [default: general.provider, else msn]
@@ -1324,12 +1383,15 @@ Options:
           Snapshot manifest location (URL or local path). If omitted, idx falls back through env/config and then the published default URL
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
       --force
           Replace the local DB even when it is already current or newer than the snapshot
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -1373,8 +1435,9 @@ Arguments:
   <SYMBOL>
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --source <SOURCE>      [default: all]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1395,7 +1458,8 @@ Arguments:
   <NAME>  Entity name or part of one, case-insensitive; the best match is shown, and a warning names other matches
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1427,9 +1491,12 @@ Options:
           [default: 20]
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -1467,9 +1534,10 @@ Rank entities by cross-ownership breadth
 Usage: idx ownership cross-holders [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>            Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>            Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --top <TOP>                  [default: 20]
       --min-tickers <MIN_TICKERS>  [default: 2]
+      --table                      Print human-readable tables (same as -o table)
       --no-color                   Disable colored output
   -q, --quiet                      Suppress non-essential output
   -v, --verbose...                 Increase verbosity (-v, -vv)
@@ -1488,9 +1556,10 @@ Usage: idx ownership concentration [OPTIONS]
 
 Options:
       --by <BY>              [default: hhi]
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
-      --no-color             Disable colored output
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --top <TOP>            [default: 20]
+      --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
       --provider <PROVIDER>  Market data provider [default: general.provider, else msn] [possible values: yahoo, msn, stockbit]
@@ -1510,7 +1579,8 @@ Arguments:
   <SYMBOL>
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1534,21 +1604,24 @@ Options:
           Earlier release date, YYYY-MM-DD
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
-      --no-color
-          Disable colored output
+      --table
+          Print human-readable tables (same as -o table)
 
       --to <TO>
           Later release date, YYYY-MM-DD
 
-  -q, --quiet
-          Suppress non-essential output
+      --no-color
+          Disable colored output
 
       --ticker <SYMBOL>
           Only this ticker's changes (e.g. BBCA or bbca.jk)
+
+  -q, --quiet
+          Suppress non-essential output
 
   -v, --verbose...
           Increase verbosity (-v, -vv)
@@ -1591,12 +1664,12 @@ Options:
           First day, YYYY-MM-DD
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
-      --no-color
-          Disable colored output
+      --table
+          Print human-readable tables (same as -o table)
 
       --to <TO>
           Last day, YYYY-MM-DD; with --from, at most 365 days after it
@@ -1604,34 +1677,37 @@ Options:
       --holder <ID>
           One holder's movements, by the id in the HOLDER ID column
 
-  -q, --quiet
-          Suppress non-essential output
+      --no-color
+          Disable colored output
 
       --action <ACTION>
           Only this kind of movement
 
           [possible values: buy, sell, transfer, cross, corporate-action]
 
-  -v, --verbose...
-          Increase verbosity (-v, -vv)
-
-      --provider <PROVIDER>
-          Market data provider [default: general.provider, else msn]
-
-          [possible values: yahoo, msn, stockbit]
+  -q, --quiet
+          Suppress non-essential output
 
       --source <SOURCE>
           Only IDX insider disclosures or KSEI 5% holder changes
 
           [possible values: idx, ksei]
 
-      --offline
-          Run without network requests
+  -v, --verbose...
+          Increase verbosity (-v, -vv)
 
       --pages <PAGES>
           Pages of 50 rows to read (1-10)
 
           [default: 1]
+
+      --provider <PROVIDER>
+          Market data provider [default: general.provider, else msn]
+
+          [possible values: yahoo, msn, stockbit]
+
+      --offline
+          Run without network requests
 
       --no-cache
           Bypass local cache
@@ -1658,8 +1734,9 @@ Arguments:
 
 Options:
       --depth <DEPTH>        Traversal depth (default 2) [default: 2]
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
       --format <FORMAT>      Output format: table or dot (Graphviz) [default: table]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1683,7 +1760,8 @@ Commands:
   help        Print this message or the help of the given subcommand(s)
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1702,7 +1780,8 @@ Usage: idx ownership resolve unresolved [OPTIONS]
 
 Options:
       --limit <LIMIT>        [default: 50]
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1724,7 +1803,8 @@ Arguments:
   <ENTITY>  The canonical entity name to map to
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1746,7 +1826,8 @@ Arguments:
   <MERGE>  Entity ID to merge and delete
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1764,7 +1845,8 @@ List imported KSEI releases
 Usage: idx ownership releases [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1789,9 +1871,12 @@ Commands:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output
@@ -1836,15 +1921,18 @@ Options:
           Use the local page instead of a browser sign-in
 
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
 
           [possible values: auto, table, json, jsonl]
 
-      --no-color
-          Disable colored output
-
       --port <PORT>
           Port for the local page (for `ssh -L`); default 7878, or any free one when no address is set
+
+      --table
+          Print human-readable tables (same as -o table)
+
+      --no-color
+          Disable colored output
 
   -q, --quiet
           Suppress non-essential output
@@ -1875,7 +1963,8 @@ Show whether a session is stored and when its tokens expire
 Usage: idx stockbit status [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1893,7 +1982,8 @@ Delete the stored session
 Usage: idx stockbit logout [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1914,7 +2004,8 @@ Arguments:
   <SHELL>  [possible values: bash, zsh, fish]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)
@@ -1932,7 +2023,8 @@ Show idx-cli version
 Usage: idx version [OPTIONS]
 
 Options:
-  -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+  -o, --output <OUTPUT>      Output format [default: json; auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
+      --table                Print human-readable tables (same as -o table)
       --no-color             Disable colored output
   -q, --quiet                Suppress non-essential output
   -v, --verbose...           Increase verbosity (-v, -vv)

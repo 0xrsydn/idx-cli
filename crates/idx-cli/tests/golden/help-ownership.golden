@@ -28,9 +28,12 @@ Commands:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
           
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output

@@ -550,7 +550,7 @@ _idx() {
 
     case "${cmd}" in
         idx)
-            opts="-o -q -v -V -h --output --no-color --quiet --verbose --provider --offline --no-cache --version --help stocks config cache ownership stockbit completions version help"
+            opts="-o -q -v -V -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --version --help stocks config cache ownership stockbit completions version help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -576,7 +576,7 @@ _idx() {
             return 0
             ;;
         idx__cache)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help info clear help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help info clear help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -602,7 +602,7 @@ _idx() {
             return 0
             ;;
         idx__cache__clear)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -684,7 +684,7 @@ _idx() {
             return 0
             ;;
         idx__cache__info)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -710,7 +710,7 @@ _idx() {
             return 0
             ;;
         idx__completions)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help bash zsh fish"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help bash zsh fish"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -736,7 +736,7 @@ _idx() {
             return 0
             ;;
         idx__config)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help init get set path help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help init get set path help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -762,7 +762,7 @@ _idx() {
             return 0
             ;;
         idx__config__get)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <KEY>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <KEY>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -872,7 +872,7 @@ _idx() {
             return 0
             ;;
         idx__config__init)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -898,7 +898,7 @@ _idx() {
             return 0
             ;;
         idx__config__path)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -924,7 +924,7 @@ _idx() {
             return 0
             ;;
         idx__config__set)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <KEY> <VALUE>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <KEY> <VALUE>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1748,7 +1748,7 @@ _idx() {
             return 0
             ;;
         idx__ownership)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help discover import sync ticker entity search cross-holders concentration flow changes movements graph resolve releases help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help discover import sync ticker entity search cross-holders concentration flow changes movements graph resolve releases help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1774,7 +1774,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__changes)
-            opts="-o -q -v -h --from --to --ticker --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --from --to --ticker --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1812,7 +1812,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__concentration)
-            opts="-o -q -v -h --by --top --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --by --top --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1846,7 +1846,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__cross__holders)
-            opts="-o -q -v -h --top --min-tickers --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --top --min-tickers --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1880,7 +1880,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__discover)
-            opts="-o -q -v -h --family --limit --require-data-page --list-file --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --family --limit --require-data-page --list-file --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1918,7 +1918,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__entity)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <NAME>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <NAME>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1944,7 +1944,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__flow)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1970,7 +1970,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__graph)
-            opts="-o -q -v -h --depth --format --output --no-color --quiet --verbose --provider --offline --no-cache --help <ROOT>"
+            opts="-o -q -v -h --depth --format --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <ROOT>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2270,7 +2270,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__import)
-            opts="-o -q -v -h --url --file --source-url --fetch-bing --force --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --url --file --source-url --fetch-bing --force --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2312,7 +2312,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__movements)
-            opts="-o -q -v -h --from --to --holder --action --source --pages --output --no-color --quiet --verbose --provider --offline --no-cache --help [SYMBOL]"
+            opts="-o -q -v -h --from --to --holder --action --source --pages --output --table --no-color --quiet --verbose --provider --offline --no-cache --help [SYMBOL]"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2362,7 +2362,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__releases)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2388,7 +2388,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__resolve)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help unresolved map merge help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help unresolved map merge help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2484,7 +2484,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__resolve__map)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <ALIAS> <ENTITY>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <ALIAS> <ENTITY>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2510,7 +2510,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__resolve__merge)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <KEEP> <MERGE>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <KEEP> <MERGE>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2536,7 +2536,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__resolve__unresolved)
-            opts="-o -q -v -h --limit --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --limit --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2566,7 +2566,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__search)
-            opts="-o -q -v -h --limit --output --no-color --quiet --verbose --provider --offline --no-cache --help <QUERY>"
+            opts="-o -q -v -h --limit --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <QUERY>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2596,7 +2596,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__sync)
-            opts="-o -q -v -h --manifest --force --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --manifest --force --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2626,7 +2626,7 @@ _idx() {
             return 0
             ;;
         idx__ownership__ticker)
-            opts="-o -q -v -h --source --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --source --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2656,7 +2656,7 @@ _idx() {
             return 0
             ;;
         idx__stockbit)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help login status logout help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help login status logout help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2752,7 +2752,7 @@ _idx() {
             return 0
             ;;
         idx__stockbit__login)
-            opts="-o -q -v -h --no-browser --port --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --no-browser --port --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2782,7 +2782,7 @@ _idx() {
             return 0
             ;;
         idx__stockbit__logout)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2808,7 +2808,7 @@ _idx() {
             return 0
             ;;
         idx__stockbit__status)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2834,7 +2834,7 @@ _idx() {
             return 0
             ;;
         idx__stocks)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help quote intraday orderbook actions calendar history technical growth valuation risk fundamental broker bandar flow profile financials earnings sentiment insights news screen compare help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help quote intraday orderbook actions calendar history technical growth valuation risk fundamental broker bandar flow profile financials earnings sentiment insights news screen compare help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2860,7 +2860,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__actions)
-            opts="-o -q -v -h --kind --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --kind --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2890,7 +2890,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__bandar)
-            opts="-o -q -v -h --date --from --to --investor --board --top --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOLS>..."
+            opts="-o -q -v -h --date --from --to --investor --board --top --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOLS>..."
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2940,7 +2940,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__broker)
-            opts="-o -q -v -h --date --from --to --investor --board --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --date --from --to --investor --board --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2986,7 +2986,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__calendar)
-            opts="-o -q -v -h --from --to --kind --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --from --to --kind --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3024,7 +3024,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__compare)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOLS>..."
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOLS>..."
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3050,7 +3050,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__earnings)
-            opts="-o -q -v -h --forecast --history --annual --quarterly --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --forecast --history --annual --quarterly --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3076,7 +3076,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__financials)
-            opts="-o -q -v -h --statement --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --statement --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3106,7 +3106,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__flow)
-            opts="-o -q -v -h --days --from --to --source --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --days --from --to --source --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3148,7 +3148,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__fundamental)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3174,7 +3174,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__growth)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3536,7 +3536,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__history)
-            opts="-o -q -v -h --period --interval --history-provider --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --period --interval --history-provider --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3574,7 +3574,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__insights)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3600,7 +3600,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__intraday)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3626,7 +3626,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__news)
-            opts="-o -q -v -h --limit --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --limit --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3656,7 +3656,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__orderbook)
-            opts="-o -q -v -h --depth --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --depth --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3686,7 +3686,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__profile)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3712,7 +3712,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__quote)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOLS>..."
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOLS>..."
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3738,7 +3738,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__risk)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3764,7 +3764,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__screen)
-            opts="-o -q -v -h --filter --limit --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --filter --limit --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3798,7 +3798,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__sentiment)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3824,7 +3824,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__technical)
-            opts="-o -q -v -h --history-provider --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --history-provider --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3854,7 +3854,7 @@ _idx() {
             return 0
             ;;
         idx__stocks__valuation)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help <SYMBOL>"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3880,7 +3880,7 @@ _idx() {
             return 0
             ;;
         idx__version)
-            opts="-o -q -v -h --output --no-color --quiet --verbose --provider --offline --no-cache --help"
+            opts="-o -q -v -h --output --table --no-color --quiet --verbose --provider --offline --no-cache --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

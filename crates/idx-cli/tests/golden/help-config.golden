@@ -2,7 +2,7 @@ exit: 0
 --- stdout
 Manage configuration in ~/.config/idx/config.toml (or $XDG_CONFIG_HOME/idx/config.toml).
 
-Results print as plain text, even when piped, so `$(idx config path)` works in scripts. Ask for JSON with `-o json`, `IDX_OUTPUT=json`, or `general.output = "json"`.
+Unlike other commands, results print as plain text by default, even when piped, so `$(idx config path)` works in scripts. Ask for JSON with `-o json`, `IDX_OUTPUT=json`, or `general.output = "json"`.
 
 Usage: idx config [OPTIONS] <COMMAND>
 
@@ -15,9 +15,12 @@ Commands:
 
 Options:
   -o, --output <OUTPUT>
-          Output format [default: auto = table on a terminal, json when piped]
+          Output format [default: json; auto = table on a terminal, json when piped]
           
           [possible values: auto, table, json, jsonl]
+
+      --table
+          Print human-readable tables (same as -o table)
 
       --no-color
           Disable colored output

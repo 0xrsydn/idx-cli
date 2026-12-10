@@ -28,9 +28,9 @@ use idx_core::movements::types::MovementList;
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputSetting {
-    #[default]
     Auto,
     Table,
+    #[default]
     Json,
     Jsonl,
 }
