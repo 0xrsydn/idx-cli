@@ -59,7 +59,7 @@
 3 crates/idx-core/src/ownership/mod.rs
 17 crates/idx-core/src/ownership/parser.rs
 38 crates/idx-core/src/ownership/remote.rs
-7 crates/idx-core/src/ownership/search.rs
+6 crates/idx-core/src/ownership/search.rs
 49 crates/idx-core/src/ownership/snapshot.rs
 177 crates/idx-core/src/ownership/types.rs
 32 crates/idx-core/src/ownership/xlsx.rs

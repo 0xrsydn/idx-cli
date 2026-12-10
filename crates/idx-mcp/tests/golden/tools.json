@@ -431,7 +431,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "entity": {
-          "description": "Investor name or part of it, e.g. \"DWIMURIA\"; the closest match is used.",
+          "description": "Investor name or part of it, e.g. \"DWIMURIA\"; the closest match is used, and `warnings` names other investors that also match.",
           "type": "string"
         }
       },
@@ -776,7 +776,7 @@
           ]
         },
         "query": {
-          "description": "Full-text query over investor names.",
+          "description": "Words of an investor name or KSEI alias, in any order and any case, e.g. \"ANTHONI SALIM\"; every word must match.",
           "type": "string"
         }
       },

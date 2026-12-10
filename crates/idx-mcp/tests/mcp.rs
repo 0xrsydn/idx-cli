@@ -1753,6 +1753,30 @@ fn ownership_tools_read_the_local_database() {
 
     let found = client.ok("search_investors", json!({"query": "DWIMURIA"}));
     assert!(!found["entities"].as_array().unwrap().is_empty(), "{found}");
+    assert!(
+        holdings.get("warnings").is_none(),
+        "the only match is not ambiguous: {holdings}"
+    );
+
+    let found = client.ok("search_investors", json!({"query": "salim anthoni"}));
+    assert_eq!(
+        found["entities"][0]["canonical_name"], "ANTHONI SALIM",
+        "words match in any order: {found}"
+    );
+
+    let ambiguous = client.ok("get_investor_holdings", json!({"entity": "thohir"}));
+    assert_eq!(
+        ambiguous["entity"]["canonical_name"], "GARIBALDI THOHIR",
+        "{ambiguous}"
+    );
+    let warnings = ambiguous["warnings"].to_string();
+    assert!(
+        warnings.contains("TRINUGRAHA THOHIR") && warnings.contains("search_investors"),
+        "the agent learns which other investors match: {ambiguous}"
+    );
+    let exact = client.ok("get_investor_holdings", json!({"entity": "anthoni salim"}));
+    assert_eq!(exact["entity"]["canonical_name"], "ANTHONI SALIM");
+    assert!(exact.get("warnings").is_none(), "{exact}");
 
     let all = client.ok(
         "get_ownership_changes",

@@ -1392,7 +1392,7 @@ Show all holdings for an entity across tickers
 Usage: idx ownership entity [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>  Entity name or part of one, case-insensitive; the shortest match is shown
+  <NAME>  Entity name or part of one, case-insensitive; the best match is shown, and a warning names other matches
 
 Options:
   -o, --output <OUTPUT>      Output format [default: auto = table on a terminal, json when piped] [possible values: auto, table, json, jsonl]
@@ -1414,7 +1414,7 @@ Examples:
 ```text
 Search entities by name or KSEI alias.
 
-Matches canonical names and the raw names KSEI prints (e.g. `PT ASTRA INTERNATIONAL TBK`), case-insensitively. Ranked: exact name, exact alias, prefix, then substring.
+Matches canonical names and the raw names KSEI prints (e.g. `PT ASTRA INTERNATIONAL TBK`) that contain every word of the query in any order, case-insensitively. Ranked: exact name, exact alias, prefix, the whole query in order, then the words in any order.
 
 Usage: idx ownership search [OPTIONS] <QUERY>
 

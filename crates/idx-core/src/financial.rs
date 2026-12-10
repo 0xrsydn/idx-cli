@@ -1,11 +1,11 @@
 //! Company financial data: profile, statements, earnings, sentiment,
 //! insights, and news. These require the MSN provider.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 
 use crate::api::types::{
     CompanyProfile, EarningsData, EarningsReport, FinancialStatements, InsightData, NewsItem,
-    SentimentData,
+    NewsRelevance, SentimentData,
 };
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::error::IdxError;
@@ -305,17 +305,39 @@ fn classify_earnings_period(period_type: &str) -> EarningsPeriodKind {
 }
 
 fn stale_news_warning(symbol: &str, news: &[NewsItem], now: DateTime<Utc>) -> Option<String> {
-    let newest = news
+    let newest = |relevance: NewsRelevance| {
+        news.iter()
+            .filter(|item| item.relevance == relevance)
+            .filter_map(|item| DateTime::parse_from_rfc3339(&item.published_at).ok())
+            .max()
+    };
+    let dated = |at: DateTime<FixedOffset>| {
+        let age = now.signed_duration_since(at).num_days();
+        let day = at.with_timezone(&crate::api::idx_offset()).date_naive();
+        (day, age)
+    };
+    if news
         .iter()
-        .filter_map(|item| DateTime::parse_from_rfc3339(&item.published_at).ok())
-        .max()?;
-    let age = now.signed_duration_since(newest).num_days();
-    (age > STALE_NEWS_DAYS).then(|| {
-        format!(
-            "news for {symbol} may be stale: the newest item from MSN is from {} ({age} days old)",
-            newest.with_timezone(&crate::api::idx_offset()).date_naive()
-        )
-    })
+        .any(|item| item.relevance == NewsRelevance::Company)
+    {
+        let (day, age) = dated(newest(NewsRelevance::Company)?);
+        return (age > STALE_NEWS_DAYS).then(|| {
+            format!(
+                "news for {symbol} may be stale: the newest item about the company from MSN is \
+                 from {day} ({age} days old)"
+            )
+        });
+    }
+    if news.is_empty() {
+        return None;
+    }
+    let newest_market = match newest(NewsRelevance::Market).map(dated) {
+        Some((day, age)) => format!(", the newest from {day} ({age} days old)"),
+        None => String::new(),
+    };
+    Some(format!(
+        "MSN has no news about {symbol} itself: every item is general market news{newest_market}"
+    ))
 }
 
 #[cfg(test)]
@@ -330,6 +352,13 @@ mod tests {
         EarningsData, EarningsReport, FinancialStatements, InstrumentInfo, NewsItem, NewsRelevance,
         StatementSection,
     };
+
+    fn market_news_at(published_at: &str) -> NewsItem {
+        NewsItem {
+            relevance: NewsRelevance::Market,
+            ..news_at(published_at)
+        }
+    }
 
     fn news_at(published_at: &str) -> NewsItem {
         NewsItem {
@@ -359,10 +388,61 @@ mod tests {
         assert_eq!(
             stale_news_warning("TLKM.JK", &news, utc("2026-12-08T05:00:00Z")).as_deref(),
             Some(
-                "news for TLKM.JK may be stale: the newest item from MSN is from 2026-11-12 (26 days old)"
+                "news for TLKM.JK may be stale: the newest item about the company from MSN is \
+                 from 2026-11-12 (26 days old)"
             ),
             "TLKM's MSN feed on 2026-12-08 had nothing newer than 2026-11-12"
         );
+    }
+
+    #[test]
+    fn fresh_market_news_does_not_hide_stale_company_news() {
+        let now = utc("2026-12-08T05:00:00Z");
+        let news = [
+            news_at("2026-09-28T03:00:00Z"),
+            market_news_at("2026-12-07T09:00:00Z"),
+        ];
+        let warning = stale_news_warning("TLKM.JK", &news, now).expect("company news is stale");
+        assert!(warning.contains("2026-09-28 (71 days old)"), "{warning}");
+
+        let news = [
+            news_at("2026-12-01T03:00:00Z"),
+            market_news_at("2026-10-01T09:00:00Z"),
+        ];
+        assert_eq!(
+            stale_news_warning("TLKM.JK", &news, now),
+            None,
+            "old market news does not make fresh company news stale"
+        );
+    }
+
+    #[test]
+    fn news_with_nothing_about_the_company_says_so_however_fresh() {
+        let now = utc("2026-12-08T05:00:00Z");
+        for (news, newest) in [
+            (
+                vec![
+                    market_news_at("2026-12-07T09:00:00Z"),
+                    market_news_at("2026-11-11T09:00:00Z"),
+                ],
+                Some("2026-12-07 (0 days old)"),
+            ),
+            (
+                vec![market_news_at("2026-11-11T09:00:00Z")],
+                Some("2026-11-11 (26 days old)"),
+            ),
+            (vec![market_news_at("undated")], None),
+        ] {
+            let warning = stale_news_warning("TLKM.JK", &news, now).expect("no company news");
+            assert!(
+                warning.contains("no news about TLKM.JK itself"),
+                "{warning}"
+            );
+            match newest {
+                Some(newest) => assert!(warning.contains(newest), "{warning}"),
+                None => assert!(!warning.contains("newest"), "{warning}"),
+            }
+        }
     }
 
     #[test]

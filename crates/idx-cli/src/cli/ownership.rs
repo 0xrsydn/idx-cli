@@ -59,7 +59,7 @@ pub enum OwnershipCommand {
     Entity(EntityArgs),
     /// Search entities by name or KSEI alias.
     #[command(
-        long_about = "Search entities by name or KSEI alias.\n\nMatches canonical names and the raw names KSEI prints (e.g. `PT ASTRA INTERNATIONAL TBK`), case-insensitively. Ranked: exact name, exact alias, prefix, then substring.",
+        long_about = "Search entities by name or KSEI alias.\n\nMatches canonical names and the raw names KSEI prints (e.g. `PT ASTRA INTERNATIONAL TBK`) that contain every word of the query in any order, case-insensitively. Ranked: exact name, exact alias, prefix, the whole query in order, then the words in any order.",
         after_help = "Examples:\n  idx ownership search astra\n  idx ownership search \"PT ASTRA INTERNATIONAL TBK\" --limit 5"
     )]
     Search(SearchArgs),
@@ -148,7 +148,7 @@ pub struct TickerArgs {
 
 #[derive(Debug, Args)]
 pub struct EntityArgs {
-    /// Entity name or part of one, case-insensitive; the shortest match is shown.
+    /// Entity name or part of one, case-insensitive; the best match is shown, and a warning names other matches.
     pub name: String,
 }
 

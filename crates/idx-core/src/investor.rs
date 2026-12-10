@@ -134,7 +134,7 @@ impl Investor {
     }
 
     /// Holdings of the entity whose name best matches `name`: the first
-    /// [`search::search_entities`] result.
+    /// [`search::search_entities`] result; a warning names other close matches.
     pub fn entity(&self, name: &str) -> Result<EntityHoldings, IdxError> {
         let name = name.trim();
         // An empty pattern would match every investor and return an arbitrary one.
@@ -144,10 +144,13 @@ impl Investor {
             ));
         }
         let conn = self.connect()?;
-        let entity = search::search_entities(&conn, name, 1)?
-            .into_iter()
-            .next()
+        let found = search::search_ranked(&conn, name, OTHER_MATCHES_NAMED + 2)?;
+        let (entity, _) = found
+            .first()
             .ok_or_else(|| IdxError::SymbolNotFound(format!("investor {name}")))?;
+        if let Some(warning) = other_matches_warning(name, &found) {
+            crate::runtime::warn(warning);
+        }
         db::query_entity_holdings(&conn, entity.id)
     }
 
@@ -530,6 +533,35 @@ impl OwnershipStatus {
     }
 }
 
+const OTHER_MATCHES_NAMED: usize = 5;
+
+fn other_matches_warning(query: &str, found: &[(Entity, search::MatchRank)]) -> Option<String> {
+    let [(chosen, rank), others @ ..] = found else {
+        return None;
+    };
+    let (_, next_rank) = others.first()?;
+    if rank.is_exact() && !next_rank.is_exact() {
+        return None;
+    }
+    let named: Vec<String> = others
+        .iter()
+        .take(OTHER_MATCHES_NAMED)
+        .map(|(entity, _)| format!("\"{}\"", entity.canonical_name))
+        .collect();
+    let more = if others.len() > OTHER_MATCHES_NAMED {
+        " and more"
+    } else {
+        ""
+    };
+    Some(format!(
+        "\"{query}\" matches more than one investor; these are the holdings of \"{}\". \
+         Others that match: {}{more}. Give a fuller name, or list matches with \
+         search_investors (CLI: idx ownership search)",
+        chosen.canonical_name,
+        named.join(", "),
+    ))
+}
+
 fn lock_path(db_path: &Path) -> PathBuf {
     let mut name = db_path.as_os_str().to_os_string();
     name.push(".lock");
@@ -878,9 +910,78 @@ fn ticker_code(symbol: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConcentrationRank, HolderSource, parse_report_family, ticker_code};
+    use super::{
+        ConcentrationRank, HolderSource, other_matches_warning, parse_report_family, ticker_code,
+    };
     use crate::error::IdxError;
     use crate::ownership::remote::OwnershipReportFamily;
+    use crate::ownership::search::MatchRank;
+    use crate::ownership::types::Entity;
+
+    fn matched(names: &[(&str, MatchRank)]) -> Vec<(Entity, MatchRank)> {
+        names
+            .iter()
+            .zip(1..)
+            .map(|(&(name, rank), id)| {
+                let entity = Entity {
+                    id,
+                    canonical_name: name.to_string(),
+                    entity_type: None,
+                    country: None,
+                };
+                (entity, rank)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_name_lookup_names_the_other_matches_unless_the_choice_is_exact() {
+        use MatchRank::{EveryWordAnyOrder, ExactAlias, ExactName, NamePrefix, WholeQuery};
+
+        let warning = other_matches_warning(
+            "salim",
+            &matched(&[
+                ("SALIM LIM", NamePrefix),
+                ("ANTHONI SALIM", WholeQuery),
+                ("SALIM ANTHONI WIJAYA", EveryWordAnyOrder),
+            ]),
+        )
+        .expect("a prefix match among others is ambiguous");
+        assert!(
+            warning.contains("\"SALIM LIM\"")
+                && warning.contains("\"ANTHONI SALIM\", \"SALIM ANTHONI WIJAYA\".")
+                && warning.contains("search_investors"),
+            "{warning}"
+        );
+
+        let many: Vec<_> = (0..7).map(|n| format!("SALIM {n}")).collect();
+        let many: Vec<_> = many
+            .iter()
+            .map(|name| (name.as_str(), WholeQuery))
+            .collect();
+        let warning = other_matches_warning("salim", &matched(&many)).unwrap();
+        assert!(
+            warning.contains("\"SALIM 5\" and more") && !warning.contains("SALIM 6"),
+            "{warning}"
+        );
+
+        for quiet in [
+            matched(&[("SALIM LIM", NamePrefix)]),
+            matched(&[("SALIM", ExactName), ("ANTHONI SALIM", WholeQuery)]),
+            matched(&[
+                ("ASTRA INTERNATIONAL", ExactAlias),
+                ("ASTRA OTOPARTS", NamePrefix),
+            ]),
+            vec![],
+        ] {
+            assert_eq!(other_matches_warning("salim", &quiet), None, "{quiet:?}");
+        }
+        assert!(
+            other_matches_warning("x", &matched(&[("X", ExactAlias), ("X CORP", ExactAlias)]))
+                .is_some(),
+            "two investors with the same exact alias are ambiguous"
+        );
+    }
 
     #[test]
     fn parses_holder_sources_and_ranks() {

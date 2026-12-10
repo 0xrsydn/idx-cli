@@ -111,7 +111,7 @@ Every IDX holding (above 1%) of one investor, matched by name.
 
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
-| `entity` | string | yes | Investor name or part of it, e.g. "DWIMURIA"; the closest match is used. |
+| `entity` | string | yes | Investor name or part of it, e.g. "DWIMURIA"; the closest match is used, and `warnings` names other investors that also match. |
 
 ## `get_orderbook`
 
@@ -204,7 +204,7 @@ Search investor names in the KSEI ownership database.
 | Input | Type | Required | Description |
 | --- | --- | --- | --- |
 | `limit` | integer | no | Maximum results (default 20, at most 100). |
-| `query` | string | yes | Full-text query over investor names. |
+| `query` | string | yes | Words of an investor name or KSEI alias, in any order and any case, e.g. "ANTHONI SALIM"; every word must match. |
 
 ## `stockbit_login`
 
