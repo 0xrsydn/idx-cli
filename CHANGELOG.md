@@ -9,6 +9,68 @@ Changes that are merged but not yet released live in
 [`changes/unreleased/`](changes/unreleased/), one file per pull request, and are
 folded in here at release time.
 
+## [0.6.1] - 2026-12-10
+
+Faster MCP and quote fetches, intraday Yahoo quote catch-up, JSON-by-default CLI output with `--table`, and cleaner MCP schemas and errors. `idx-mcp` reuses persistent HTTP clients and fetches `get_company`, `analyze_stock`, `compare_stocks`, and multi-ticker quotes in parallel, while IPOT outages back off up to 10 minutes with a single serialized probe. When MSN lags a session behind during trading, `stocks quote` and `get_quotes` catch up from Yahoo while preserving MSN's market cap, average volume, dividend yield, and 52-week bounds. MCP parameter errors now return structured `INVALIDINPUT` responses without redundant prefixes or Rust type names, tool schemas drop invalid `"default": null` annotations and tighten numeric bounds, ownership tools normalize `.JK` tickers and match multi-word investor queries in any order with ambiguity warnings, and stale-news, stale-screen, and dropped-bar warnings are sharper. The CLI now defaults to JSON in a terminal as well as when piped (use `--table` or `-o table` for tables; existing `output = "auto"` configs keep their behavior), and the documentation site adopts "the Board" design with per-release changelog pages.
+
+### Bug Fixes
+
+- `stocks news` and MCP `get_company` for an index (`IHSG`/`^JKSE`, `LQ45`) now fail with `UNSUPPORTED` ("indices do not have news") instead of `SYMBOLNOTFOUND`, matching the other five company sections so default `get_company` calls on an index no longer report `SYMBOLNOTFOUND`. (#127)
+- `ownership_status` now measures `latest_age_days` from the WIB date, so it no longer reads a day short between 00:00 and 07:00 WIB. (#135)
+- While IPOT stays down, idx waits longer between checks: 60 s, then 120 s, 300 s and 600 s at most, back to normal on IPOT's first answer. A check after a cooldown is a single request with no retry on a 5xx, and while one call checks, others answer `PROVIDERUNAVAILABLE` at once instead of each stalling 5 to 30 s. (#138)
+- Ownership lookups (`get_shareholders`, `ownership ticker`, and `ownership flow`) now strip a `.JK` suffix and normalize case/whitespace like `ownership changes` and market tools, so `BBCA.JK` no longer fails with `SYMBOLNOTFOUND`. (#139)
+- Yahoo history parsing now emits a warning naming the count and dropped dates whenever bars with missing OHLC fields are skipped (such as an index bar returning a null close), instead of only warning in verbose mode. Today's not-yet-traded empty bar stays verbose-only. (#139)
+- `idx-mcp` tool schemas no longer emit `"default": null` on optional fields whose JSON Schema `type` does not allow `null`, keeping strict MCP clients happy. (#139)
+- `idx-mcp --public` now rewrites tool and parameter descriptions for `get_quotes`, `get_broker_summary`, `analyze_bandar`, and `get_foreign_flow` (and narrows `get_foreign_flow.source` to `["ipot"]`) so public callers are not told about unavailable local/Stockbit features. (#139)
+- The stale-news warning on `stocks news` and MCP `get_company` news now judges the news about the company itself: fresh general market news no longer hides company news that is weeks old. (#140)
+- `idx-mcp` tool schemas for `screen_stocks.limit`, `get_foreign_flow.days`, `search_investors.limit`, and `get_ownership_changes.limit` now declare `minimum: 1` and their exact runtime `maximum` (`200`, `60`, `100`, and `300`) instead of `minimum: 0` with no upper bound. (#142)
+- `idx-mcp` parameter deserialization `INVALIDINPUT` messages no longer repeat their prefix (`"invalid input: invalid arguments: ..."` now reads `"invalid input: ..."`). (#142)
+
+### Improvements
+
+- idx-mcp keeps one set of HTTP clients for its whole life instead of building them for every tool call, so calls reuse open connections and skip repeated TLS handshakes. MSN data comes from one client instead of eight. (#138)
+- `get_company` fetches its sections and `analyze_stock` its analyses at the same time, and `stocks compare` and `compare_stocks` fetch up to four tickers at once. Output order, partial `errors`/`failures` and `warnings` are unchanged. (#138)
+- `idx ownership search` and MCP `search_investors` match every word of the query in any order, so `SALIM ANTHONI` finds `ANTHONI SALIM`. Exact names, exact aliases and name prefixes still rank first, then the whole query in order, then the words in any order. Search operators such as `OR`, `-` and `*` are plain text. (#140)
+- `idx ownership entity` and MCP `get_investor_holdings` still show the best match, but when a name matches several investors and is not a single exact name or alias match (including when multiple investors share an exact match), a warning names up to five others (`"thohir" matches more than one investor; these are the holdings of "GARIBALDI THOHIR". Others that match: "TRINUGRAHA THOHIR"...`). (#140)
+- `screen_stocks` and `stocks screen` warn when every returned stock last traded over a week ago, naming the newest quote's date, since MSN's list is then out of date. (#140)
+- New global `--table` flag prints human-readable tables (the same as `-o table`); it beats `IDX_OUTPUT` and `general.output`, and passing it with `-o`/`--output` is an argument error. (#141)
+- `idx config init` no longer writes `output = "auto"` into a new config, so a fresh config follows the built-in JSON default. (#141)
+- When MSN returns a behind-session quote (`behind_session: true`) for an unhalted IDX stock outside `--offline` mode, `idx` and `idx-mcp` now check Yahoo's cached quote and serve it (`source: "yahoo"`) whenever Yahoo has a strictly newer trade in the current session. On exchange holidays, non-traded stocks, or Yahoo errors, MSN's quote is kept unchanged. (#142)
+- `stocks quote` and MCP `get_quotes` now preserve `market_cap`, `market_cap_currency`, `avg_volume`, `dividend_yield_pct`, and 52-week range bounds from MSN when Yahoo catches up on a lagging quote (filling any `None` fields Yahoo's chart endpoint omits). (#143)
+- `stocks quote` and MCP `get_quotes` fetch up to four symbols at once on MSN and Yahoo (instead of sequentially), cutting cold multi-ticker quote latency while keeping input order and block/rate-limit short-circuiting unchanged. (#143)
+
+### Output Changes
+
+- `stocks news` and default `get_company` calls for an index (`IHSG`/`^JKSE`, `LQ45`) now return `UNSUPPORTED` instead of `SYMBOLNOTFOUND`. (#127)
+- `idx-mcp --public` now omits `db_path` from `ownership_status` responses so the server's local database path is not exposed to public callers; non-public MCP and CLI output are unchanged. (#127)
+- `ownership_status.latest_age_days` can be one day higher than before during the first seven hours of the WIB day, and `newer_release_expected` flips at the same WIB boundary. (#135)
+- The `PROVIDERUNAVAILABLE` message during an IPOT cooldown now gives the current wait and the seconds left (`idx waits 120 s before asking IPOT again, 95 s left`), with `down N times in a row` once the wait has grown. While another call is checking IPOT it reads `idx is asking IPOT now whether it is back`. A single-try failure reads `on 1 try`. (#138)
+- `idx-mcp` parameter deserialization errors (wrong type, missing required field, or unknown field) now return a structured `{error: true, code: "INVALIDINPUT", message}` error instead of plain text without `structuredContent`. (#139)
+- `idx-mcp` tool schemas drop `"default": null` from optional non-nullable fields; `required` lists and accepted arguments are unchanged. (#139)
+- `idx-mcp` and `idx` history calls now surface a `warnings` entry when Yahoo returns incomplete historical bars and drops them. (#139)
+- The stale-news warning reads `the newest item about the company from MSN is from ...`. When MSN returns only general market news for a stock, `stocks news` and `get_company` now warn `MSN has no news about BBCA.JK itself: every item is general market news, the newest from ...`, however fresh that news is. (#140)
+- MCP `get_investor_holdings` and `screen_stocks` can return the new warnings above in `warnings`; the response shapes are unchanged. The `search_investors` `query` and `get_investor_holdings` `entity` descriptions now say how names match. (#140)
+- The CLI prints JSON by default in a terminal as well as when piped (it used to print tables in a terminal). Errors on stderr follow: a default terminal run now prints one JSON error object instead of `Error: ...` text. Use `--table`, `-o table`, `IDX_OUTPUT=table`, or `general.output = "table"` for tables. (#141)
+- `auto` is still accepted by `-o`, `IDX_OUTPUT` and `general.output` and still means tables in a terminal and JSON when piped, so configs that pin `output = "auto"` (including those written by `idx config init` before this change) keep their behavior. (#141)
+- The `-o, --output` help now reads `Output format [default: json; auto = table on a terminal, json when piped]`, and every command's help and the bash/zsh/fish completions list `--table`. (#141)
+- `stocks quote` and MCP `get_quotes` with the default MSN provider may return `source: "yahoo"` with `behind_session: false` during trading hours when MSN lags a session behind Yahoo. (#142)
+- `idx-mcp` input schemas tighten `minimum` to `1` and add `maximum` on `screen_stocks.limit`, `get_foreign_flow.days`, `search_investors.limit`, and `get_ownership_changes.limit`. (#142)
+- `idx-mcp` `INVALIDINPUT` parameter deserialization messages drop the redundant `invalid arguments: ` prefix. (#142)
+- `idx-mcp` `INVALIDINPUT` messages for bad integer arguments now read `expected a non-negative whole number` instead of exposing Rust type names (`expected usize`, `expected u8`, etc.). (#143)
+
+### Docs
+
+- The website has a new design, "the Board": a monospace price-board look in dark and light themes, its own header, search and sidebar in the docs, and a landing page with a quote board, an ASCII price chart and a command line that asks the public idx-mcp server. (#136)
+- The MCP setup page documents the hosted server at `https://idx.rasyidanaf.com/mcp`: its 14 tools, the 60 requests a minute limit per IP, and how to add it to a client. (#136)
+- The Claude Code setup command registers idx for all projects with `--scope user`, where it registered only the current directory. (#136)
+- The exit code table, the agents page and the skill file say that exit `4` with `AUTHERROR` needs `idx stockbit login`, not a retry. (#136)
+- The `ownership changes` examples no longer use release dates that have left the three-month snapshot. (#136)
+- The changelog has a page per release: `/changelog/` is an index with one line per version, each release lives at `/changelog/X.Y.Z/`, and its breaking changes sit in an `Upgrading` block at the top. Pull requests are linked, and `/changelog.xml` is a release feed. (#137)
+- New pages: [Upgrade](/start/upgrading/), [Troubleshooting](/start/troubleshooting/) with every error code, and [Host idx-mcp](/mcp/hosting/) for the HTTP transport, public mode and metrics. The output page lists all 17 error codes. (#137)
+- The 404 page follows the site's error contract and suggests where to go. (#137)
+
+**Full Changelog**: https://github.com/0xrsydn/idx-cli/compare/v0.6.0...v0.6.1
+
 ## [0.6.0] - 2026-12-08
 
 Hosted MCP over HTTP, cleaner market data, and resilient fallbacks during upstream outages. `idx-mcp --transport http` serves stateless Streamable HTTP with `/healthz`, `/metrics`, per-IP rate limiting, in-flight deduplication, and `--public` hosted mode. Stockbit sign-in supports cookie-only accounts (both in-browser and via DevTools paste), `high-dividend` screens rank by trailing yield, KSEI ownership resolution merges punctuation/apostrophe/space name variants (schema v4) and adds `ownership changes --ticker`, and local `stocks flow` / `get_foreign_flow` falls back automatically to IDX with a shared 60-second IPOT outage cooldown. Two-tier property-based verification (`proptest` in `nix flake check` plus an isolated `ephyra` suite in `nix develop .#verify`) now guards parsers, ownership migrations, analysis, and CLI formatting. Agents and scripts should read **Output Changes** carefully: `--region` is removed from screens, financial statement scales and `debt_to_equity` units are normalized, earnings year-ago quarter fields are renamed, and refused Stockbit sessions no longer serve stale cache as success.

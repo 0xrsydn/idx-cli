@@ -13,7 +13,13 @@ Every release has its own page, so a link such as `/changelog/0.6.0/` keeps
 meaning the same version. The whole history is one printed page; subscribe with
 `/changelog.xml`.
 
-Merged but not released yet: [changes since v0.6.0](https://github.com/0xrsydn/idx-cli/compare/v0.6.0...main).
+Merged but not released yet: [changes since v0.6.1](https://github.com/0xrsydn/idx-cli/compare/v0.6.1...main).
+
+## [0.6.1](/changelog/0.6.1/) <span class="rel-date">2026-12-10</span>
+
+Faster MCP and quote fetches, intraday Yahoo quote catch-up, JSON-by-default CLI output with `--table`, and cleaner MCP schemas and errors.
+
+[Read the notes](/changelog/0.6.1/)
 
 ## [0.6.0](/changelog/0.6.0/) <span class="rel-date">2026-12-08</span>
 
