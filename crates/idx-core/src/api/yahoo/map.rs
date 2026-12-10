@@ -149,7 +149,7 @@ pub(super) fn parse_quote(symbol: &str, chart: &ChartResponse) -> Result<Quote, 
 pub(super) fn parse_history(
     symbol: &str,
     chart: &ChartResponse,
-) -> Result<(Vec<Ohlc>, usize), IdxError> {
+) -> Result<(Vec<Ohlc>, Vec<Option<NaiveDate>>), IdxError> {
     if let Some(err) = chart.chart.error.as_ref() {
         return Err(map_yahoo_error(symbol, "chart", err));
     }
@@ -185,7 +185,7 @@ pub(super) fn parse_history(
     };
 
     let mut out = Vec::new();
-    let mut dropped = 0usize;
+    let mut dropped = Vec::new();
     for (i, ts) in timestamps.iter().enumerate() {
         let open = price_at(&quote.open, i);
         let high = price_at(&quote.high, i);
@@ -210,7 +210,9 @@ pub(super) fn parse_history(
                 partial: false,
             });
         } else {
-            dropped += 1;
+            let date = chrono::DateTime::from_timestamp(*ts, 0)
+                .map(|dt| dt.with_timezone(&exchange_tz).date_naive());
+            dropped.push(date);
         }
     }
 

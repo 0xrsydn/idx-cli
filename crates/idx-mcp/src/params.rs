@@ -26,11 +26,11 @@ pub struct HistoryParams {
     /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Lookback window (default "3mo").
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "period_schema")]
     pub period: Option<String>,
     /// Candle size (default "1d").
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "interval_schema")]
     pub interval: Option<String>,
 }
@@ -40,7 +40,7 @@ pub struct IntradayParams {
     /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Only the latest N minutes (default: the whole session, at most 400).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "intraday_tail_schema")]
     pub tail: Option<usize>,
 }
@@ -50,7 +50,7 @@ pub struct OrderBookParams {
     /// IDX ticker, e.g. "BBCA"; indices as "^JKSE"/"IHSG" or "^JKLQ45"/"LQ45".
     pub symbol: String,
     /// Price levels per side (default 10, at most 50).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "book_depth_schema")]
     pub depth: Option<usize>,
 }
@@ -79,7 +79,7 @@ impl LoginMethod {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoginParams {
     /// "auto" (default): a browser window when idx-mcp's machine has a display and no SSH, else the local page; "browser" or "page" picks one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "login_method_schema")]
     pub method: Option<LoginMethod>,
 }
@@ -88,11 +88,10 @@ pub struct LoginParams {
 #[serde(deny_unknown_fields)]
 pub struct ScreenParams {
     /// Screen to run (default "top-performers").
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "filter_schema")]
     pub filter: Option<String>,
     /// Maximum results (default 50, at most 200).
-    #[serde(default)]
     pub limit: Option<usize>,
 }
 
@@ -134,7 +133,6 @@ pub struct CompanyParams {
     /// IDX ticker, e.g. "BBCA".
     pub symbol: String,
     /// Sections to fetch (default: all).
-    #[serde(default)]
     pub sections: Option<Vec<CompanySection>>,
 }
 
@@ -165,7 +163,6 @@ pub struct AnalyzeParams {
     /// IDX ticker, e.g. "BBCA".
     pub symbol: String,
     /// Analyses to run (default: all).
-    #[serde(default)]
     pub kinds: Option<Vec<AnalysisKind>>,
 }
 
@@ -173,21 +170,18 @@ pub struct AnalyzeParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerScope {
     /// One session, YYYY-MM-DD. Omit date, from and to for the latest session with trades.
-    #[serde(default)]
     pub date: Option<String>,
     /// First session of a range, YYYY-MM-DD (at most 366 days).
-    #[serde(default)]
     pub from: Option<String>,
     /// Last session of the range, YYYY-MM-DD (default today).
-    #[serde(default)]
     pub to: Option<String>,
     /// Whose trades to count, by investor domicile (default "all").
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "investor_schema")]
     pub investor: Option<String>,
     /// Which board's trades to count (default "all"); "regular" leaves out
     /// negotiated block trades.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "board_schema")]
     pub board: Option<String>,
 }
@@ -207,7 +201,7 @@ pub struct BandarParams {
     #[serde(flatten)]
     pub scope: BrokerScope,
     /// Tier behind the headline signal: 1, 3, 5 or 10 brokers per side (default 5).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "top_schema")]
     pub top: Option<u8>,
 }
@@ -217,19 +211,16 @@ pub struct FlowParams {
     /// IDX ticker, e.g. "BBCA".
     pub symbol: String,
     /// Latest sessions (default 10, at most 60). Omit when giving from/to.
-    #[serde(default)]
     pub days: Option<usize>,
     /// First session of a range, YYYY-MM-DD (at most 92 days).
-    #[serde(default)]
     pub from: Option<String>,
     /// Last session of the range, YYYY-MM-DD (default today).
-    #[serde(default)]
     pub to: Option<String>,
     /// Where the figures come from (default "ipot"): "ipot" gives foreign buy, sell and net
     /// value across all boards; "idx" gives exact share counts, the close and the non-regular
     /// share, but needs curl-impersonate and may be blocked (HTTP 403). Omit it to let a local
     /// server fall back to "idx" when IPOT is down; "ipot" never falls back.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "flow_source_schema")]
     pub source: Option<String>,
 }
@@ -239,7 +230,7 @@ pub struct CorporateActionsParams {
     /// IDX ticker, e.g. "BBCA".
     pub symbol: String,
     /// Kinds to list (default: every kind but "ipo"). Each kind is one request to Stockbit.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "action_kinds_schema")]
     pub kinds: Option<Vec<String>>,
 }
@@ -247,13 +238,11 @@ pub struct CorporateActionsParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CorporateCalendarParams {
     /// First day, YYYY-MM-DD (default today).
-    #[serde(default)]
     pub from: Option<String>,
     /// Last day, YYYY-MM-DD (default 30 days after `from`; at most 366 days).
-    #[serde(default)]
     pub to: Option<String>,
     /// Kinds to list (default: every kind). Each kind is one request to Stockbit.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "action_kinds_schema")]
     pub kinds: Option<Vec<String>>,
 }
@@ -261,27 +250,23 @@ pub struct CorporateCalendarParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MovementsParams {
     /// IDX ticker, e.g. "BBCA"; omit for the whole market.
-    #[serde(default)]
     pub symbol: Option<String>,
     /// First day, YYYY-MM-DD.
-    #[serde(default)]
     pub from: Option<String>,
     /// Last day, YYYY-MM-DD.
-    #[serde(default)]
     pub to: Option<String>,
     /// One holder's movements: the `holder_id` of a row.
-    #[serde(default)]
     pub holder_id: Option<String>,
     /// Only this kind of movement; "corporate-action" covers rights issues, private placements and the like.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "movement_action_schema")]
     pub action: Option<String>,
     /// "idx" (insider disclosures, any size) or "ksei" (holders at 5% and above).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "movement_source_schema")]
     pub source: Option<String>,
     /// Pages of 50 rows (default 1, at most 10); each page is one request to Stockbit.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "movement_pages_schema")]
     pub pages: Option<u32>,
 }
@@ -314,7 +299,6 @@ pub struct SearchParams {
     /// Full-text query over investor names.
     pub query: String,
     /// Maximum results (default 20, at most 100).
-    #[serde(default)]
     pub limit: Option<usize>,
 }
 
@@ -325,13 +309,10 @@ pub struct ChangesParams {
     /// Later release date, YYYY-MM-DD.
     pub to: String,
     /// Only this ticker's changes.
-    #[serde(default)]
     pub ticker: Option<String>,
     /// Rows per page (default 200, at most 300); `total` reports the full count.
-    #[serde(default)]
     pub limit: Option<usize>,
     /// Rows to skip, for the next page: the previous response's `next_offset`.
-    #[serde(default)]
     pub offset: Option<usize>,
 }
 

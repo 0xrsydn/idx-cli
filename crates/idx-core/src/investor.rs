@@ -104,7 +104,7 @@ impl Investor {
     /// source (ranks and concentration are recomputed for that source).
     pub fn ticker(&self, symbol: &str, source: HolderSource) -> Result<TickerOwnership, IdxError> {
         let conn = self.connect()?;
-        let symbol = symbol.trim().to_uppercase();
+        let symbol = ticker_code(symbol);
         let mut data = db::query_ticker_holdings(&conn, &symbol)?;
         if data.holders.is_empty() {
             return Err(IdxError::NoMarketData(format!(
@@ -174,7 +174,7 @@ impl Investor {
     /// Institutional (Bing) flow; `None` when no flow data exists.
     pub fn flow(&self, symbol: &str) -> Result<Option<InstitutionalFlow>, IdxError> {
         let conn = self.connect()?;
-        let symbol = symbol.trim().to_uppercase();
+        let symbol = ticker_code(symbol);
         let ticker_id = db::get_ticker_id(&conn, &symbol)?
             .ok_or_else(|| IdxError::SymbolNotFound(symbol.clone()))?;
         db::query_bing_flow(&conn, ticker_id)
@@ -206,10 +206,9 @@ impl Investor {
         let conn = self.connect()?;
         let mut rows = db::query_changes(&conn, &from, &to)?;
         if let Some(ticker) = ticker {
-            let ticker = ticker.trim().to_uppercase();
-            let code = ticker.strip_suffix(".JK").unwrap_or(&ticker);
-            if db::get_ticker_id(&conn, code)?.is_none() {
-                return Err(IdxError::SymbolNotFound(code.to_string()));
+            let code = ticker_code(ticker);
+            if db::get_ticker_id(&conn, &code)?.is_none() {
+                return Err(IdxError::SymbolNotFound(code));
             }
             rows.retain(|row| row.ticker_code == code);
         }
@@ -869,9 +868,17 @@ fn sha256_file(path: &Path) -> Result<String, IdxError> {
     Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+fn ticker_code(symbol: &str) -> String {
+    let symbol = symbol.trim().to_uppercase();
+    match symbol.strip_suffix(".JK") {
+        Some(code) => code.to_string(),
+        None => symbol,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ConcentrationRank, HolderSource, parse_report_family};
+    use super::{ConcentrationRank, HolderSource, parse_report_family, ticker_code};
     use crate::error::IdxError;
     use crate::ownership::remote::OwnershipReportFamily;
 
@@ -887,6 +894,14 @@ mod tests {
             ConcentrationRank::Hhi
         );
         assert!("top2".parse::<ConcentrationRank>().is_err());
+    }
+
+    #[test]
+    fn ownership_ticker_codes_drop_the_market_suffix() {
+        for input in ["BBCA", " bbca ", "BBCA.JK", "bbca.jk", " Bbca.Jk "] {
+            assert_eq!(ticker_code(input), "BBCA", "{input:?}");
+        }
+        assert_eq!(ticker_code("JK"), "JK");
     }
 
     #[test]

@@ -105,6 +105,85 @@ update that database: when ownership_status says `newer_release_expected`, tell 
 data may be a release behind. Percentages ending in _bps are basis points (5494 = 54.94%). \
 Errors carry a stable code, e.g. SYMBOLNOTFOUND, RATELIMITED, INVALIDINPUT, UNSUPPORTED.";
 
+macro_rules! quotes_description {
+    (head) => {
+        "Latest quotes (price, change, volume, 52-week range, market cap) \
+for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true \
+when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the \
+price is not from that session: the provider lags, the stock did not trade, or the day was \
+an exchange holiday. "
+    };
+    (tail) => {
+        "Tickers that fail are listed under `failures`; the call fails only if every \
+ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or \
+AUTHERROR)."
+    };
+}
+
+macro_rules! broker_description {
+    () => {
+        "Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers \
+by lots over a session or date range, each with lots (1 lot = 100 shares), value and average \
+price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can \
+appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the \
+broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign \
+or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is \
+null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs \
+`board` all). `rounded` = true means figures of a million and more carry one decimal of \
+precision. Indo Premier (IPOT) is the only source: PROVIDERUNAVAILABLE means it is down for \
+every ticker, so do not retry other tickers"
+    };
+}
+
+macro_rules! bandar_description {
+    () => {
+        "Bandarmology for one or more IDX tickers from the broker summary: for \
+the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value \
+traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral \
+(within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come \
+strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over \
+end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose \
+gross figures overstate their direction. `method` names the rules applied. With `investor` \
+foreign or domestic, shares are of that side's own buying (`buy_value`) and selling \
+(`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at \
+10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, \
+and `imbalance_bps` weighs the capped shares. The broker summary comes from Indo Premier \
+(IPOT) only: PROVIDERUNAVAILABLE means it is down for every ticker"
+    };
+}
+
+macro_rules! flow_description {
+    (head) => {
+        "Foreign investors' buying and selling of one IDX ticker, session by \
+session (oldest first), with range totals; end of day"
+    };
+    (ipot_fields) => {
+        "`foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, \
+`value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and \
+`non_regular_bps` are null, and `rounded` = true means one decimal of precision."
+    };
+}
+
+const PUBLIC_DESCRIPTIONS: [(&str, &str); 4] = [
+    (
+        "get_quotes",
+        concat!(quotes_description!(head), quotes_description!(tail)),
+    ),
+    ("get_broker_summary", concat!(broker_description!(), ".")),
+    ("analyze_bandar", concat!(bandar_description!(), ".")),
+    (
+        "get_foreign_flow",
+        concat!(
+            flow_description!(head),
+            ", from Indo Premier (IPOT): ",
+            flow_description!(ipot_fields),
+            " When IPOT is down the call answers its error (PROVIDERUNAVAILABLE)."
+        ),
+    ),
+];
+const PUBLIC_FLOW_SOURCE: &str = "Where the figures come from: \"ipot\" (the default and the \
+only source this server serves) gives foreign buy, sell and net value across all boards.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exposure {
     Local { allow_sync: bool },
@@ -239,6 +318,9 @@ impl IdxServer {
         for tool in exposure.withheld_tools() {
             tool_router.remove_route(tool);
         }
+        if exposure == Exposure::Public {
+            describe_for_public(&mut tool_router);
+        }
         Self {
             idx: Arc::new(SharedIdx::new(config.clone())),
             config,
@@ -257,6 +339,7 @@ impl IdxServer {
         self.tool_router
             .call(ToolCallContext::new(self, request, context))
             .await
+            .map(structured_argument_error)
     }
 
     fn shareable(&self, tool: &str) -> bool {
@@ -356,19 +439,17 @@ impl IdxServer {
     #[tool(
         title = "Quotes",
         annotations(read_only_hint = true, open_world_hint = true),
-        description = "Latest quotes (price, change, volume, 52-week range, market cap) \
-for one or more IDX tickers. `as_of` is the last trade in WIB; `behind_session` is true \
-when that is before the current or latest IDX session (from 09:00 WIB on weekdays), so the \
-price is not from that session: the provider lags, the stock did not trade, or the day was \
-an exchange holiday. When the server \
+        description = concat!(
+            quotes_description!(head),
+            "When the server \
 runs with the stockbit provider, quotes also carry `market_status` (\"open\" while the \
 regular market trades, \"break\" over the midday break, else \"close\", with or without a login), `bid`/`offer` (best price, only while the market is open), \
 `halt` (`suspended` or `delisted`, which also sets `behind_session`) and \
 `session_note` (suspended, delisted, no trades); Stockbit data is delayed at least 10 \
 minutes. With a Stockbit login, quotes come from Stockbit's order book, which carries no \
-trade time: `as_of` is null and only `halt` sets `behind_session`. Tickers that fail are listed under `failures`; the call fails only if every \
-ticker fails or the provider refuses this client (such as UPSTREAMBLOCKED, RATELIMITED or \
-AUTHERROR)."
+trade time: `as_of` is null and only `halt` sets `behind_session`. ",
+            quotes_description!(tail)
+        )
     )]
     async fn get_quotes(&self, params: Parameters<SymbolsParams>) -> ToolResult {
         let symbols = match checked_symbols(params.0.symbols) {
@@ -537,17 +618,10 @@ whose `as_of` is over 7 days old rank last."
     #[tool(
         title = "Broker summary",
         annotations(read_only_hint = true, open_world_hint = true),
-        description = "Broker summary for one IDX ticker: the top 10 buyers and top 10 sellers \
-by lots over a session or date range, each with lots (1 lot = 100 shares), value and average \
-price in IDR, plus totals. Buyers and sellers are ranked separately and gross, so a broker can \
-appear on both sides. End of day only (IDX hides broker codes during trading); `kind` is the \
-broker's own status (local, foreign, state_owned), not its clients'. With `investor` foreign \
-or domestic, each row is that broker's foreign or domestic clients' trades, `total_value` is \
-null, and `buy_value`/`sell_value` give what that side bought and sold (`sell_value` needs \
-`board` all). `rounded` = true means figures of a million and more carry one decimal of \
-precision. Indo Premier (IPOT) is the only source: PROVIDERUNAVAILABLE means it is down for \
-every ticker, so do not retry other tickers; get_foreign_flow (and get_orderbook, with a \
-Stockbit session) do not need IPOT."
+        description = concat!(
+            broker_description!(),
+            "; get_foreign_flow (and get_orderbook, with a Stockbit session) do not need IPOT."
+        )
     )]
     async fn get_broker_summary(&self, params: Parameters<BrokerParams>) -> ToolResult {
         let BrokerParams { symbol, scope } = params.0;
@@ -573,19 +647,10 @@ Stockbit session) do not need IPOT."
     #[tool(
         title = "Bandar (broker accumulation) analysis",
         annotations(read_only_hint = true, open_world_hint = true),
-        description = "Bandarmology for one or more IDX tickers from the broker summary: for \
-the top 1, 3, 5 and 10 brokers per side, buy value minus sell value as basis points of value \
-traded (`imbalance_bps`), with a `signal` from big_accumulation (>= +1500) through neutral \
-(within +-500) to big_distribution (<= -1500), headlined by `top` (default 5). Reports come \
-strongest accumulation first; tickers that fail are listed under `failures`. A heuristic over \
-end-of-day broker codes: brokers trade for many clients, and `both_sides` lists brokers whose \
-gross figures overstate their direction. `method` names the rules applied. With `investor` \
-foreign or domestic, shares are of that side's own buying (`buy_value`) and selling \
-(`sell_value`); that needs `board` all. `buy_share_bps` and `sell_share_bps` are capped at \
-10000: on a `rounded` summary the brokers' rounded values can sum past the rounded total, \
-and `imbalance_bps` weighs the capped shares. The broker summary comes from Indo Premier \
-(IPOT) only: PROVIDERUNAVAILABLE means it is down for every ticker; get_foreign_flow does \
-not need it."
+        description = concat!(
+            bandar_description!(),
+            "; get_foreign_flow does not need it."
+        )
     )]
     async fn analyze_bandar(&self, params: Parameters<BandarParams>) -> ToolResult {
         let BandarParams {
@@ -621,15 +686,15 @@ not need it."
     #[tool(
         title = "Foreign flow",
         annotations(read_only_hint = true, open_world_hint = true),
-        description = "Foreign investors' buying and selling of one IDX ticker, session by \
-session (oldest first), with range totals; end of day. With `source` \"ipot\" (default): \
-`foreign_buy_value`, `foreign_sell_value` and `foreign_net_value` in IDR across all boards, \
-`value` traded, and `foreign_share_bps` (foreign share of trading); share counts, close and \
-`non_regular_bps` are null, and `rounded` = true means one decimal of precision. With \
-\"idx\": exact foreign share counts on the regular board, values estimated at the session's \
-average price, the close, `change_bps` and `non_regular_bps`. When `source` is omitted and \
-IPOT is down, a local server answers from \"idx\" instead, with `source` \"idx\" and a \
-`warnings` entry; a public server, or `source` \"ipot\", answers IPOT's error."
+        description = concat!(
+            flow_description!(head),
+            ". With `source` \"ipot\" (default): ",
+            flow_description!(ipot_fields),
+            " With \"idx\": exact foreign share counts on the regular board, values estimated at \
+the session's average price, the close, `change_bps` and `non_regular_bps`. When `source` is \
+omitted and IPOT is down, a local server answers from \"idx\" instead, with `source` \"idx\" \
+and a `warnings` entry; a public server, or `source` \"ipot\", answers IPOT's error."
+        )
     )]
     async fn get_foreign_flow(&self, params: Parameters<FlowParams>) -> ToolResult {
         let FlowParams {
@@ -1058,6 +1123,45 @@ impl SectionReport {
         }
         Ok(Value::Object(out))
     }
+}
+
+fn describe_for_public(router: &mut ToolRouter<IdxServer>) {
+    for (tool, description) in PUBLIC_DESCRIPTIONS {
+        if let Some(route) = router.map.get_mut(tool) {
+            route.attr.description = Some(description.into());
+        }
+    }
+    if let Some(route) = router.map.get_mut("get_foreign_flow") {
+        let schema = Arc::make_mut(&mut route.attr.input_schema);
+        if let Some(source) = schema
+            .get_mut("properties")
+            .and_then(|properties| properties.get_mut("source"))
+            .and_then(Value::as_object_mut)
+        {
+            source.insert("description".into(), json!(PUBLIC_FLOW_SOURCE));
+            source.insert("enum".into(), json!([FlowSource::Ipot.as_str()]));
+        }
+    }
+}
+
+fn structured_argument_error(response: CallToolResponse) -> CallToolResponse {
+    const PREFIX: &str = "failed to deserialize parameters:";
+    let CallToolResponse::Complete(result) = &response else {
+        return response;
+    };
+    if result.is_error != Some(true) || result.structured_content.is_some() {
+        return response;
+    }
+    let Some(detail) = result
+        .content
+        .first()
+        .and_then(|block| block.as_text())
+        .and_then(|text| text.text.strip_prefix(PREFIX))
+    else {
+        return response;
+    };
+    let err = IdxError::InvalidInput(format!("invalid arguments: {}", detail.trim()));
+    CallToolResult::structured_error(Value::Object(error_body(&err))).into()
 }
 
 /// Starts idx-core's background sign-in and adds what the agent does next.
