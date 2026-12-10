@@ -5,7 +5,6 @@ mod output;
 use idx_core::runtime;
 
 use clap::CommandFactory;
-use clap::Parser;
 use clap_complete::{generate, shells};
 
 use crate::cli::{Cli, Commands};
@@ -20,7 +19,7 @@ fn main() {
 }
 
 fn run() -> Result<(), IdxError> {
-    let cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse_args(std::env::args_os()) {
         Ok(cli) => cli,
         Err(err) => return Err(argument_error(err)),
     };
@@ -63,7 +62,7 @@ fn run() -> Result<(), IdxError> {
             }
         }
         Commands::Config(cfg) => {
-            if let Err(err) = cli::config::handle(cfg, config.output_setting) {
+            if let Err(err) = cli::config::handle(cfg, config.requested_output) {
                 emit_error(&err, &config.output);
                 return Err(err);
             }
@@ -122,7 +121,7 @@ fn argument_error(err: clap::Error) -> IdxError {
 
 /// The output format the raw arguments ask for, when they did not parse:
 /// `-o`/`--output` as clap reads it (clustered short flags, the last one
-/// at any subcommand level), then `IDX_OUTPUT`, then auto.
+/// at any subcommand level), then `IDX_OUTPUT`, then the json default.
 fn requested_output_from_args() -> OutputFormat {
     let setting = output_flag(std::env::args_os().collect())
         .or_else(|| {
@@ -147,7 +146,12 @@ fn output_flag(mut args: Vec<std::ffi::OsString>) -> Option<OutputSetting> {
             .ignore_errors(true)
             .try_get_matches_from(args)
             .ok()
-            .and_then(|matches| matches.get_one::<OutputSetting>("output").copied())
+            .and_then(|matches| {
+                matches
+                    .get_one::<OutputSetting>("output")
+                    .copied()
+                    .or_else(|| matches.get_flag("table").then_some(OutputSetting::Table))
+            })
     };
     let mut found = read(&args);
     for _ in 0..args.len() {
@@ -174,7 +178,7 @@ fn output_flag(mut args: Vec<std::ffi::OsString>) -> Option<OutputSetting> {
 
 fn bootstrap_output_format(cli: &Cli) -> OutputFormat {
     let setting = cli
-        .output
+        .requested_output()
         .or_else(|| {
             std::env::var("IDX_OUTPUT")
                 .ok()

@@ -5,7 +5,7 @@ pub mod ownership;
 pub mod stockbit;
 pub mod stocks;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use idx_core::config::ProviderKind;
 
 use crate::output::OutputSetting;
@@ -32,9 +32,16 @@ pub struct Cli {
         long,
         value_enum,
         global = true,
-        help = "Output format [default: auto = table on a terminal, json when piped]"
+        help = "Output format [default: json; auto = table on a terminal, json when piped]"
     )]
     pub output: Option<OutputSetting>,
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "output",
+        help = "Print human-readable tables (same as -o table)"
+    )]
+    pub table: bool,
     #[arg(long, global = true, help = "Disable colored output")]
     pub no_color: bool,
     #[arg(short, long, global = true, help = "Suppress non-essential output")]
@@ -56,6 +63,31 @@ pub struct Cli {
     version: Option<bool>,
     #[command(subcommand)]
     pub command: Commands,
+}
+
+impl Cli {
+    pub fn try_parse_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let cli = Self::try_parse_from(args)?;
+        if cli.table && cli.output.is_some() {
+            return Err(Self::command().error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "the argument '--table' cannot be used with '--output <OUTPUT>'",
+            ));
+        }
+        Ok(cli)
+    }
+
+    pub fn requested_output(&self) -> Option<OutputSetting> {
+        if self.table {
+            Some(OutputSetting::Table)
+        } else {
+            self.output
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]

@@ -71,7 +71,7 @@ idx stocks technical BBCA
 idx stocks fundamental BBCA
 idx stocks compare BBCA BBRI BMRI
 idx stocks intraday BBCA          # today by the minute (Stockbit, delayed)
-idx -o json stocks quote BBCA
+idx --table stocks quote BBCA     # a human-readable table
 
 # Ownership: download the maintained snapshot once, then query locally
 idx ownership sync
@@ -120,10 +120,12 @@ idx ownership changes --ticker TMPO --from "$from" --to "$to"
 
 ### Output
 
-- Tables when you run idx in a terminal; compact JSON when its output is piped
-  or captured, so scripts and AI agents get structured data with no flag
-- `-o table|json|jsonl` (or `IDX_OUTPUT`, or `general.output` in the config)
-  overrides that; `jsonl` prints one array item per line
+- JSON by default, in a terminal and when piped, so scripts and AI agents get
+  structured data with no flag (pretty in a terminal, compact when piped)
+- `--table` (same as `-o table`) prints human-readable tables
+- `-o table|json|jsonl|auto` (or `IDX_OUTPUT`, or `general.output` in the
+  config) sets the format; `jsonl` prints one array item per line, and `auto`
+  prints tables in a terminal and JSON when piped
 - Errors go to stderr, as one JSON object in JSON modes
 
 ## Configuration
@@ -164,8 +166,10 @@ idx stocks screen --filter high-dividend | jq -r '.[].symbol' | idx stocks compa
   `1` other
 - `idx completions <shell>` generates shell completions
 
-If you ran `idx config init` before v0.3, your config pins `output = "table"`;
-change it to `auto` with `idx config set general.output auto`.
+A config created by `idx config init` before v0.7 pins `output = "auto"`
+(tables in a terminal), and one created before v0.3 pins `output = "table"`.
+Switch to the JSON default with `idx config set general.output json`, or keep
+tables in a terminal with `general.output = "auto"`.
 
 ## MCP server
 

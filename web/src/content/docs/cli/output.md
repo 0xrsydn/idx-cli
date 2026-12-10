@@ -7,12 +7,15 @@ description: Tables, JSON, errors and exit codes; the contract scripts and agent
 
 | `-o` | Prints |
 | --- | --- |
-| `auto` (default) | a table when stdout is a terminal, compact JSON otherwise |
-| `table` | a table |
-| `json` | one JSON document |
+| `json` (default) | one JSON document: indented in a terminal, compact when piped |
+| `table` | a table (`--table` is short for `-o table`) |
+| `auto` | a table when stdout is a terminal, compact JSON otherwise |
 | `jsonl` | one JSON value per line (one per array item) |
 
-Set the default with `IDX_OUTPUT` or `general.output`. Colour is off whenever
+`--table` and `-o` cannot be combined. A flag beats `IDX_OUTPUT`, which beats
+`general.output`; with none of them set the output is JSON. Errors on stderr
+follow the same format: one JSON object in JSON modes, `Error: ...` text with
+`table`. Colour is off whenever
 stdout is not a terminal, and with `--no-color`.
 
 ## The contract

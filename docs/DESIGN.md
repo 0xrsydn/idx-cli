@@ -33,8 +33,9 @@ Decisions the code cannot show by itself; behavior is in the tests.
 - The CLI is a Unix filter first and a pretty terminal tool second: agents
   drive it through a shell and pipe it into `jq`, `grep` and Python.
 - idx can only tell whether stdout is a terminal, not whether an agent is
-  calling. A harness that runs commands in a pseudo-terminal gets tables
-  unless it sets `IDX_OUTPUT=json`; a human piping to `less` uses `-o table`.
+  calling, and harnesses often run commands in a pseudo-terminal. So the
+  default is JSON everywhere; a human asks for tables with `--table` (or
+  `-o table`, or `general.output = "auto"` for tables in a terminal only).
   Tables cost 2-5x the bytes of JSON.
 - No `{data, meta}` wrapper in CLI JSON, so `jq` paths stay short and JSONL
   works per record. Freshness goes through MCP; the CLI keeps its stderr

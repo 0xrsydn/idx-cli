@@ -1,6 +1,6 @@
 11 crates/idx-cli/src/cli/stockbit.rs
 5 crates/idx-cli/src/cli/stocks.rs
-2 crates/idx-cli/src/config.rs
+1 crates/idx-cli/src/config.rs
 14 crates/idx-cli/src/main.rs
 2 crates/idx-cli/src/output/json.rs
 9 crates/idx-cli/src/output/mod.rs

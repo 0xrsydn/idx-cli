@@ -8,14 +8,16 @@ An agent can reach idx two ways:
 - **MCP** ([setup](/mcp/setup/)): typed tools with input schemas, the best
   fit for chat-style agents.
 - **The CLI**: for agents that run shell commands. No setup beyond
-  installing `idx`; output is JSON automatically when captured.
+  installing `idx`; output is JSON by default.
 
 ## Using the CLI
 
 What an agent needs to know:
 
-- Output is JSON whenever stdout is not a terminal, so capture it and parse
-  it; no flag is needed. Use `-o jsonl` for long lists.
+- Output is JSON by default, even in a pseudo-terminal, so capture it and
+  parse it; no flag is needed. Use `-o jsonl` for long lists. A user config
+  with `output = "table"` or `"auto"` can change that; pass `-o json` to be
+  sure.
 - On failure stdout is empty and stderr holds one JSON object,
   `{"error": true, "code": "...", "message": "..."}`.
 - Exit codes say what to do next: `2` fix the input, `3` not found (or no
