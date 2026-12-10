@@ -360,6 +360,105 @@ fn tool_definitions_match_golden() {
     );
 }
 
+fn defaults_outside_their_type(schema: &Value, path: &str, found: &mut Vec<String>) {
+    match schema {
+        Value::Object(fields) => {
+            if let Some(default) = fields.get("default") {
+                let allowed = match fields.get("type") {
+                    Some(Value::String(kind)) => vec![kind.as_str()],
+                    Some(Value::Array(kinds)) => kinds.iter().filter_map(Value::as_str).collect(),
+                    _ => vec![],
+                };
+                let kind = match default {
+                    Value::Null => "null",
+                    Value::Bool(_) => "boolean",
+                    Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
+                    Value::Number(_) => "number",
+                    Value::String(_) => "string",
+                    Value::Array(_) => "array",
+                    Value::Object(_) => "object",
+                };
+                let fits = allowed.is_empty()
+                    || allowed.contains(&kind)
+                    || (kind == "integer" && allowed.contains(&"number"));
+                if !fits {
+                    found.push(format!("{path}: default {default} for type {allowed:?}"));
+                }
+            }
+            for (key, value) in fields {
+                defaults_outside_their_type(value, &format!("{path}/{key}"), found);
+            }
+        }
+        Value::Array(items) => {
+            for (n, item) in items.iter().enumerate() {
+                defaults_outside_their_type(item, &format!("{path}/{n}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn no_input_schema_has_a_default_its_type_rejects() {
+    for args in [vec!["--allow-sync"], vec!["--public"]] {
+        let mut client = Client::start(&args, false);
+        let listed = client.request("tools/list", json!({}));
+        let mut found = Vec::new();
+        for tool in listed["tools"].as_array().expect("a tools array") {
+            let name = tool["name"].as_str().unwrap_or_default();
+            defaults_outside_their_type(&tool["inputSchema"], name, &mut found);
+        }
+        assert!(found.is_empty(), "{args:?}: {found:#?}");
+    }
+}
+
+#[test]
+fn arguments_that_do_not_deserialize_are_structured_input_errors() {
+    let cases = [
+        ("get_quotes", json!({"symbols": "BBCA"}), "invalid type"),
+        ("get_price_history", json!({"period": "1mo"}), "symbol"),
+        (
+            "screen_stocks",
+            json!({"filter": "large-cap", "sort": "pe"}),
+            "sort",
+        ),
+        (
+            "analyze_bandar",
+            json!({"symbols": ["BBCA"], "top": "five"}),
+            "invalid type",
+        ),
+        ("get_broker_summary", json!({"symbol": 42}), "invalid type"),
+    ];
+    let mut client = Client::start(&[], false);
+    for (tool, arguments, names) in &cases {
+        let (is_error, body) = client.call(tool, arguments.clone());
+        assert!(is_error, "{tool} {arguments}: {body}");
+        assert_eq!(body["error"], true, "{tool} {arguments}: {body}");
+        assert_eq!(body["code"], "INVALIDINPUT", "{tool} {arguments}: {body}");
+        let message = body["message"].as_str().expect("a message");
+        assert!(message.contains(names), "{tool} {arguments}: {message}");
+        assert!(
+            !message.contains("failed to deserialize"),
+            "{tool} {arguments}: {message}"
+        );
+    }
+    let unknown = client.message(
+        "tools/call",
+        json!({"name": "get_nothing", "arguments": {"symbols": "BBCA"}}),
+    );
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+
+    let http = HttpServer::start(&["--public"], false);
+    for (tool, arguments, _) in &cases {
+        let result = http.result("tools/call", json!({"name": tool, "arguments": arguments}));
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        assert_eq!(
+            result["structuredContent"]["code"], "INVALIDINPUT",
+            "{tool}: {result}"
+        );
+    }
+}
+
 #[test]
 fn get_company_reports_empty_earnings_for_a_stock_msn_does_not_cover() {
     let mut client = Client::start(&[], false);
@@ -677,6 +776,41 @@ fn workarounds_reach_the_agent_as_warnings() {
     let mut client = Client::start_with_env(&[], false, &[TEST_SESSION]);
     let clean = client.ok("get_shareholder_movements", json!({"symbol": "BBCA"}));
     assert!(clean.get("warnings").is_none(), "{clean}");
+}
+
+#[test]
+fn a_session_yahoo_served_without_prices_is_a_warning_not_a_silent_gap() {
+    let mut client = Client::start_with_env(
+        &[],
+        false,
+        &[
+            ("IDX_PROVIDER", "yahoo"),
+            (
+                "IDX_MOCK_YAHOO_HISTORY_FIXTURE",
+                "tests/fixtures/chart_bbca_with_gap.json",
+            ),
+        ],
+    );
+    for attempt in 0..2 {
+        let history = client.ok(
+            "get_price_history",
+            json!({"symbol": "BBCA", "period": "3mo"}),
+        );
+        assert_eq!(
+            history["data"].as_array().map(Vec::len),
+            Some(1),
+            "attempt {attempt}: {history}"
+        );
+        let warnings = history["warnings"]
+            .as_array()
+            .expect("a dropped session is never silent, even from cache");
+        assert!(
+            warnings.iter().any(|w| w
+                .as_str()
+                .is_some_and(|w| w.contains("dropped 1 OHLC row(s)") && w.contains("2024-03-02"))),
+            "attempt {attempt}: {history}"
+        );
+    }
 }
 
 /// The sign-in tool answers at once. With no browser to open (the mock
@@ -1589,6 +1723,13 @@ fn ownership_tools_read_the_local_database() {
     let holders = client.ok("get_shareholders", json!({"ticker": "bbca"}));
     assert_eq!(holders["ticker"]["code"], "BBCA");
     assert!(!holders["holders"].as_array().unwrap().is_empty());
+    for suffixed in ["BBCA.JK", "bbca.jk"] {
+        assert_eq!(
+            client.ok("get_shareholders", json!({ "ticker": suffixed })),
+            holders,
+            "the market tools' `.JK` suffix names the same ticker: {suffixed}"
+        );
+    }
 
     let (is_error, body) = client.call("get_shareholders", json!({"ticker": "ZZZZ"}));
     assert!(is_error, "{body}");
@@ -1792,6 +1933,42 @@ fn public_mode_withholds_stockbit_and_sync_and_keeps_flow_on_ipot() {
     assert_eq!(status["populated"], true, "{status}");
     if let Some(next) = status.get("next").and_then(Value::as_str) {
         assert!(!next.contains("idx ownership sync"), "{next}");
+    }
+}
+
+#[test]
+fn public_tool_list_names_nothing_the_server_withholds() {
+    let mut public = Client::start(&["--public"], false);
+    let tools = public.request("tools/list", json!({}))["tools"].clone();
+    let listed = tools.to_string();
+    for withheld in [
+        "Stockbit",
+        "stockbit",
+        "get_orderbook",
+        "ownership_sync",
+        "local server",
+        "does not need IPOT",
+        "does not need it",
+    ] {
+        assert!(!listed.contains(withheld), "{withheld}: {listed}");
+    }
+    let flow = tools
+        .as_array()
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "get_foreign_flow"))
+        .expect("get_foreign_flow is listed");
+    assert_eq!(
+        flow["inputSchema"]["properties"]["source"]["enum"],
+        json!(["ipot"]),
+        "{flow}"
+    );
+
+    let mut local = Client::start(&[], false);
+    let listed = local.request("tools/list", json!({}))["tools"].to_string();
+    for named in [
+        "get_orderbook, with a Stockbit session",
+        "a local server answers",
+    ] {
+        assert!(listed.contains(named), "a local server keeps {named:?}");
     }
 }
 

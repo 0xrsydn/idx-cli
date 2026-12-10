@@ -1,3 +1,5 @@
+use chrono::NaiveDate;
+
 use crate::api::types::Ohlc;
 #[cfg(any(test, feature = "testing"))]
 use crate::api::types::{Fundamentals, Quote};
@@ -43,18 +45,58 @@ pub(crate) fn parse_fundamentals_from_str(
     parse_fundamentals(symbol, &quote_summary)
 }
 
+const DROPPED_DATES_SHOWN: usize = 5;
+
 pub(super) fn parse_history_with_verbose(
     symbol: &str,
     chart: &ChartResponse,
     verbose: bool,
 ) -> Result<Vec<Ohlc>, IdxError> {
-    let (history, dropped) = parse_history(symbol, chart)?;
-    if dropped > 0 && verbose {
-        crate::runtime::warn(format!(
-            "dropped {dropped} OHLC row(s) from Yahoo response due to missing fields"
-        ));
+    parse_history_reporting(symbol, chart, verbose, crate::api::today_wib())
+}
+
+fn parse_history_reporting(
+    symbol: &str,
+    chart: &ChartResponse,
+    verbose: bool,
+    today: NaiveDate,
+) -> Result<Vec<Ohlc>, IdxError> {
+    let (history, mut dropped) = parse_history(symbol, chart)?;
+    let traded_today = history.last().is_some_and(|bar| bar.date >= today);
+    if !verbose && !traded_today && dropped.last() == Some(&Some(today)) {
+        dropped.pop();
+    }
+    if let Some(warning) = dropped_rows_warning(symbol, &dropped) {
+        crate::runtime::warn(warning);
     }
     Ok(history)
+}
+
+fn dropped_rows_warning(symbol: &str, dropped: &[Option<NaiveDate>]) -> Option<String> {
+    if dropped.is_empty() {
+        return None;
+    }
+    let dates: Vec<String> = dropped.iter().flatten().map(|d| d.to_string()).collect();
+    let mut named = dates
+        .iter()
+        .take(DROPPED_DATES_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if dates.len() > DROPPED_DATES_SHOWN {
+        named.push_str(&format!(" and {} more", dates.len() - DROPPED_DATES_SHOWN));
+    }
+    let count = dropped.len();
+    Some(match named.is_empty() {
+        true => format!(
+            "dropped {count} OHLC row(s) of {symbol} that Yahoo served without prices; \
+             the history skips them"
+        ),
+        false => format!(
+            "dropped {count} OHLC row(s) of {symbol} that Yahoo served without prices \
+             ({named}); the history skips those sessions"
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -90,6 +132,102 @@ mod tests {
         }]
       }
     }"#;
+
+    fn index_chart(first: &str, closes: &[Option<f64>]) -> ChartResponse {
+        let start = first
+            .parse::<chrono::NaiveDate>()
+            .unwrap()
+            .and_hms_opt(2, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        let timestamps: Vec<i64> = (0..closes.len() as i64)
+            .map(|day| start + day * 86_400)
+            .collect();
+        let volumes: Vec<Option<u64>> = closes.iter().map(|c| c.map(|_| 1_000)).collect();
+        serde_json::from_value(serde_json::json!({
+            "chart": {"result": [{
+                "meta": {"symbol": "^JKSE", "gmtoffset": 25200},
+                "timestamp": timestamps,
+                "indicators": {"quote": [{
+                    "open": closes, "high": closes, "low": closes, "close": closes,
+                    "volume": volumes
+                }]}
+            }]}
+        }))
+        .unwrap()
+    }
+
+    fn parsed_with_warnings(
+        chart: &ChartResponse,
+        verbose: bool,
+        today: &str,
+    ) -> (usize, Vec<String>) {
+        let warnings = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = {
+            let warnings = warnings.clone();
+            crate::runtime::on_warning(move |m| warnings.borrow_mut().push(m.to_string()))
+        };
+        let history =
+            super::parse_history_reporting("^JKSE", chart, verbose, today.parse().unwrap())
+                .expect("history parsed");
+        drop(sink);
+        (history.len(), warnings.take())
+    }
+
+    #[test]
+    fn a_session_yahoo_served_without_prices_is_named_even_when_not_verbose() {
+        let chart = index_chart("2026-12-08", &[Some(7100.0), None, Some(7150.0)]);
+        let (bars, warnings) = parsed_with_warnings(&chart, false, "2026-12-11");
+        assert_eq!(bars, 2);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("dropped 1 OHLC row(s)")
+                && warnings[0].contains("^JKSE")
+                && warnings[0].contains("2026-12-09"),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn the_empty_row_of_a_session_not_yet_traded_is_reported_only_when_verbose() {
+        let chart = index_chart("2026-12-08", &[Some(7100.0), Some(7150.0), None]);
+        let (bars, quiet) = parsed_with_warnings(&chart, false, "2026-12-10");
+        assert_eq!(bars, 2);
+        assert!(
+            quiet.is_empty(),
+            "today's placeholder loses nothing: {quiet:?}"
+        );
+        let (_, verbose) = parsed_with_warnings(&chart, true, "2026-12-10");
+        assert!(
+            verbose.len() == 1 && verbose[0].contains("2026-12-10"),
+            "{verbose:?}"
+        );
+        let (_, a_day_later) = parsed_with_warnings(&chart, false, "2026-12-11");
+        assert!(
+            a_day_later.len() == 1 && a_day_later[0].contains("2026-12-10"),
+            "a closed session without prices is lost data: {a_day_later:?}"
+        );
+    }
+
+    #[test]
+    fn a_long_gap_names_its_first_sessions_and_counts_the_rest() {
+        let mut closes = vec![Some(7100.0)];
+        closes.extend([None; 8]);
+        closes.push(Some(7150.0));
+        let chart = index_chart("2026-11-30", &closes);
+        let (bars, warnings) = parsed_with_warnings(&chart, false, "2026-12-20");
+        assert_eq!(bars, 2);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let warning = &warnings[0];
+        assert!(warning.contains("dropped 8 OHLC row(s)"), "{warning}");
+        assert!(
+            warning.contains("2026-12-01") && warning.contains("2026-12-05"),
+            "{warning}"
+        );
+        assert!(!warning.contains("2026-12-06"), "{warning}");
+        assert!(warning.contains("and 3 more"), "{warning}");
+    }
 
     #[test]
     fn parses_quote_and_history() {

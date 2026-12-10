@@ -30,13 +30,36 @@ pub(crate) fn today() -> Option<chrono::NaiveDate> {
 pub struct MockProvider {
     quote: Result<Quote, IdxError>,
     fundamentals: Result<Fundamentals, IdxError>,
-    history: Result<Vec<Bar>, IdxError>,
+    history: HistoryFixture,
     index: Option<IndexFixtures>,
 }
 
 struct IndexFixtures {
     quote: Result<Quote, IdxError>,
-    history: Result<Vec<Bar>, IdxError>,
+    history: HistoryFixture,
+}
+
+enum HistoryFixture {
+    Parsed(Result<Vec<Bar>, IdxError>),
+    Yahoo {
+        symbol: &'static str,
+        raw: String,
+        verbose: bool,
+    },
+}
+
+impl HistoryFixture {
+    fn bars(&self) -> Result<Vec<Bar>, IdxError> {
+        match self {
+            Self::Parsed(bars) => bars.clone(),
+            Self::Yahoo {
+                symbol,
+                raw,
+                verbose,
+            } => yahoo::parse_history_from_str_with_verbose(symbol, raw, *verbose)
+                .map_err(|e| IdxError::ParseError(e.to_string())),
+        }
+    }
 }
 
 impl IndexFixtures {
@@ -45,12 +68,11 @@ impl IndexFixtures {
         let quote =
             yahoo::parse_quote_from_str("^JKSE", &read("tests/fixtures/chart_jkse_1d.json"))
                 .map_err(|e| IdxError::ParseError(e.to_string()));
-        let history = yahoo::parse_history_from_str_with_verbose(
-            "^JKSE",
-            &read("tests/fixtures/chart_jkse_5d.json"),
-            history_verbose,
-        )
-        .map_err(|e| IdxError::ParseError(e.to_string()));
+        let history = HistoryFixture::Yahoo {
+            symbol: "^JKSE",
+            raw: read("tests/fixtures/chart_jkse_5d.json"),
+            verbose: history_verbose,
+        };
         Self { quote, history }
     }
 }
@@ -91,9 +113,11 @@ impl MockProvider {
             .map_err(|e| IdxError::ParseError(e.to_string()));
         let fundamentals = yahoo::parse_fundamentals_from_str("BBCA.JK", &fundamentals_raw)
             .map_err(|e| IdxError::ParseError(e.to_string()));
-        let history =
-            yahoo::parse_history_from_str_with_verbose("BBCA.JK", &history_raw, history_verbose)
-                .map_err(|e| IdxError::ParseError(e.to_string()));
+        let history = HistoryFixture::Yahoo {
+            symbol: "BBCA.JK",
+            raw: history_raw,
+            verbose: history_verbose,
+        };
 
         Self {
             quote,
@@ -117,8 +141,10 @@ impl MockProvider {
             .map_err(|e| IdxError::ParseError(e.to_string()));
         let history_raw = std::fs::read_to_string("tests/fixtures/msn_chart_bbca_3m.json")
             .unwrap_or_else(|_| "[]".to_string());
-        let history = msn::parse_history_from_str("BBCA.JK", &history_raw)
-            .map_err(|e| IdxError::ParseError(e.to_string()));
+        let history = HistoryFixture::Parsed(
+            msn::parse_history_from_str("BBCA.JK", &history_raw)
+                .map_err(|e| IdxError::ParseError(e.to_string())),
+        );
 
         Self {
             quote,
@@ -132,7 +158,7 @@ impl MockProvider {
         Self {
             quote: Err(err.clone()),
             fundamentals: Err(err.clone()),
-            history: Err(err),
+            history: HistoryFixture::Parsed(Err(err)),
             index: None,
         }
     }
@@ -170,8 +196,8 @@ impl HistoryProvider for MockProvider {
         _interval: &Interval,
     ) -> Result<Vec<Bar>, IdxError> {
         match self.index_fixtures(symbol) {
-            Some(index) => index.history.clone(),
-            None => self.history.clone(),
+            Some(index) => index.history.bars(),
+            None => self.history.bars(),
         }
     }
 }

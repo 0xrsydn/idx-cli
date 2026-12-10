@@ -5,12 +5,40 @@ use std::fmt;
 use std::str::FromStr;
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
+use serde::{Deserialize, Serialize};
 
 use crate::api::types::{Interval, Intraday, Ohlc, OrderBook, Period, Quote};
 use crate::api::{ScreenerScope, ScreenerUniverse, history_source, idx_offset, stockbit};
 use crate::client::{CachePolicy, CacheSpec, Fetched, Idx, StaleFallback, cached_fetch};
 use crate::config::{HistoryProviderKind, ProviderKind};
 use crate::error::IdxError;
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum CachedHistory {
+    WithWarnings {
+        bars: Vec<Ohlc>,
+        warnings: Vec<String>,
+    },
+    Bars(Vec<Ohlc>),
+}
+
+impl CachedHistory {
+    fn from_parts(bars: Vec<Ohlc>, warnings: Vec<String>) -> Self {
+        if warnings.is_empty() {
+            Self::Bars(bars)
+        } else {
+            Self::WithWarnings { bars, warnings }
+        }
+    }
+
+    fn into_parts(self) -> (Vec<Ohlc>, Vec<String>) {
+        match self {
+            Self::WithWarnings { bars, warnings } => (bars, warnings),
+            Self::Bars(bars) => (bars, Vec::new()),
+        }
+    }
+}
 
 pub struct Market<'a> {
     pub(crate) idx: &'a Idx,
@@ -178,7 +206,7 @@ impl Market<'_> {
         self.with_history_fallback(source, |source| {
             let provider = idx.history_client(source.provider);
             let bucket = format!("{}-history", source.provider.as_str());
-            cached_fetch(
+            let fetched = cached_fetch(
                 &idx.cache,
                 CacheSpec {
                     bucket: &bucket,
@@ -189,9 +217,33 @@ impl Market<'_> {
                     source: source.provider.as_str(),
                 },
                 policy,
-                || provider.history(&resolved, period, interval),
-                |bars| Ok(mark_unclosed_bars(&resolved, bars, interval, Utc::now())),
-            )
+                || {
+                    let (result, warnings) = crate::runtime::capture_warnings(|| {
+                        provider.history(&resolved, period, interval)
+                    });
+                    match result {
+                        Ok(bars) => Ok((bars, warnings)),
+                        Err(err) => {
+                            warnings.into_iter().for_each(crate::runtime::warn);
+                            Err(err)
+                        }
+                    }
+                },
+                |(bars, warnings)| {
+                    Ok(CachedHistory::from_parts(
+                        mark_unclosed_bars(&resolved, bars, interval, Utc::now()),
+                        warnings,
+                    ))
+                },
+            )?;
+            let (bars, warnings) = fetched.data.into_parts();
+            warnings.into_iter().for_each(crate::runtime::warn);
+            Ok(Fetched {
+                data: bars,
+                source: fetched.source,
+                fetched_at: fetched.fetched_at,
+                stale: fetched.stale,
+            })
         })
     }
 

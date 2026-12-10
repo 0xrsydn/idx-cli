@@ -67,12 +67,14 @@ pub mod runtime {
         }
     }
 
-    struct HeldWarnings;
+    struct HeldWarnings {
+        previous: Option<Vec<String>>,
+    }
 
     impl HeldWarnings {
         fn start() -> Self {
-            HELD.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
-            HeldWarnings
+            let previous = HELD.with(|slot| slot.replace(Some(Vec::new())));
+            HeldWarnings { previous }
         }
 
         fn take(&self) -> Vec<String> {
@@ -83,8 +85,16 @@ pub mod runtime {
 
     impl Drop for HeldWarnings {
         fn drop(&mut self) {
-            HELD.with(|slot| *slot.borrow_mut() = None);
+            let previous = self.previous.take();
+            HELD.with(|slot| *slot.borrow_mut() = previous);
         }
+    }
+
+    pub(crate) fn capture_warnings<R>(work: impl FnOnce() -> R) -> (R, Vec<String>) {
+        let held = HeldWarnings::start();
+        let answer = work();
+        let warnings = held.take();
+        (answer, warnings)
     }
 
     #[cfg(test)]
