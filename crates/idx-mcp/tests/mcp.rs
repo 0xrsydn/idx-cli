@@ -446,7 +446,12 @@ fn arguments_that_do_not_deserialize_are_structured_input_errors() {
         (
             "analyze_bandar",
             json!({"symbols": ["BBCA"], "top": "five"}),
-            "invalid type",
+            "expected a non-negative whole number",
+        ),
+        (
+            "screen_stocks",
+            json!({"limit": -1}),
+            "expected a non-negative whole number",
         ),
         ("get_broker_summary", json!({"symbol": 42}), "invalid type"),
     ];
@@ -466,6 +471,12 @@ fn arguments_that_do_not_deserialize_are_structured_input_errors() {
             !message.contains("invalid input: invalid arguments:"),
             "{tool} {arguments}: {message}"
         );
+        for rust_type in ["usize", "u64", "u32", "u16", "u8"] {
+            assert!(
+                !message.contains(&format!("expected {rust_type}")),
+                "{tool} {arguments}: {message}"
+            );
+        }
     }
     let unknown = client.message(
         "tools/call",

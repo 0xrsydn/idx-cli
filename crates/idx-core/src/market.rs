@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,8 @@ fn refuses_this_client(err: &IdxError) -> bool {
     )
 }
 
+const QUOTE_THREADS: usize = 4;
+
 impl Market<'_> {
     pub fn quotes<S: AsRef<str>>(
         &self,
@@ -86,48 +89,57 @@ impl Market<'_> {
         policy: CachePolicy,
     ) -> Result<Quotes, IdxError> {
         let idx = self.idx;
-        let bucket = idx.bucket("quote");
+        let base_bucket = idx.bucket("quote");
         let ttl_secs = match idx.provider.kind() {
             ProviderKind::Stockbit => idx.config.quote_ttl.min(stockbit::CACHE_TTL_SECS),
             _ => idx.config.quote_ttl,
         };
         let session = quote_session(Utc::now());
         let mut seen = std::collections::HashSet::with_capacity(symbols.len());
-        let mut quotes = Vec::with_capacity(symbols.len());
-        let mut failures = Vec::new();
+        let mut unique = Vec::with_capacity(symbols.len());
         for symbol in symbols {
             let resolved = idx.resolve(symbol.as_ref())?;
-            if !seen.insert(resolved.clone()) {
-                continue;
+            if seen.insert(resolved.clone()) {
+                unique.push(resolved);
             }
-            let (provider, bucket) = match quote_route(idx.provider.kind(), &resolved) {
+        }
+        let threads = match idx.provider.kind() {
+            ProviderKind::Stockbit => 1,
+            _ => QUOTE_THREADS,
+        };
+        let refused = AtomicBool::new(false);
+        let answers = crate::runtime::fan_out(&unique, threads, |resolved| {
+            if refused.load(AtomicOrdering::Relaxed) {
+                return None;
+            }
+            let (provider, bucket) = match quote_route(idx.provider.kind(), resolved) {
                 ProviderKind::Yahoo if idx.provider.kind() != ProviderKind::Yahoo => {
                     (idx.yahoo_quotes(), "yahoo-quote".to_string())
                 }
-                _ => (&idx.provider, bucket.clone()),
+                _ => (&idx.provider, base_bucket.clone()),
             };
             let fetched = cached_fetch(
                 &idx.cache,
                 CacheSpec {
                     bucket: &bucket,
-                    key: &resolved,
+                    key: resolved,
                     ttl_secs,
                     stale_fallback: StaleFallback::LIVE_SESSION,
-                    subject: &resolved,
+                    subject: resolved,
                     source: provider.kind().as_str(),
                 },
                 policy,
-                || provider.market().quote(&resolved),
+                || provider.market().quote(resolved),
                 Ok,
             );
-            match fetched {
+            let outcome = match fetched {
                 Ok(mut quote) => {
-                    if on_idx_clock(&resolved) {
+                    if on_idx_clock(resolved) {
                         mark_behind_session(&mut quote.data, session);
                     }
                     if policy != CachePolicy::Offline
                         && provider.kind() == ProviderKind::Msn
-                        && on_idx_clock(&resolved)
+                        && on_idx_clock(resolved)
                     {
                         quote = catch_up_from(quote, session, || {
                             let yahoo = idx.yahoo_quotes();
@@ -135,22 +147,37 @@ impl Market<'_> {
                                 &idx.cache,
                                 CacheSpec {
                                     bucket: "yahoo-quote",
-                                    key: &resolved,
+                                    key: resolved,
                                     ttl_secs,
                                     stale_fallback: StaleFallback::LIVE_SESSION,
-                                    subject: &resolved,
+                                    subject: resolved,
                                     source: yahoo.kind().as_str(),
                                 },
                                 policy,
-                                || yahoo.market().quote(&resolved),
+                                || yahoo.market().quote(resolved),
                                 Ok,
                             )
                         });
                     }
-                    quotes.push(quote);
+                    Ok(quote)
                 }
-                Err(err) if refuses_this_client(&err) => return Err(err),
-                Err(err) => failures.push((resolved, err)),
+                Err(err) => {
+                    if refuses_this_client(&err) {
+                        refused.store(true, AtomicOrdering::Relaxed);
+                    }
+                    Err(err)
+                }
+            };
+            Some(outcome)
+        });
+        let mut quotes = Vec::with_capacity(unique.len());
+        let mut failures = Vec::new();
+        for (resolved, outcome) in unique.into_iter().zip(answers) {
+            match outcome {
+                Some(Ok(quote)) => quotes.push(quote),
+                Some(Err(err)) if refuses_this_client(&err) => return Err(err),
+                Some(Err(err)) => failures.push((resolved, err)),
+                None => {}
             }
         }
         if quotes.is_empty() {
@@ -407,12 +434,34 @@ fn catch_up_from(
         Ok(mut candidate) => {
             mark_behind_session(&mut candidate.data, session);
             if catches_up(&lagging.data, &candidate.data) {
+                fill_missing_metadata(&mut candidate.data, &lagging.data);
                 candidate
             } else {
                 lagging
             }
         }
         Err(_) => lagging,
+    }
+}
+
+fn fill_missing_metadata(quote: &mut Quote, fallback: &Quote) {
+    if quote.market_cap.is_none() {
+        quote.market_cap = fallback.market_cap;
+        if quote.market_cap_currency.is_none() {
+            quote.market_cap_currency = fallback.market_cap_currency.clone();
+        }
+    }
+    if quote.avg_volume.is_none() {
+        quote.avg_volume = fallback.avg_volume;
+    }
+    if quote.dividend_yield_pct.is_none() {
+        quote.dividend_yield_pct = fallback.dividend_yield_pct;
+    }
+    if quote.week52_high.is_none() {
+        quote.week52_high = fallback.week52_high;
+    }
+    if quote.week52_low.is_none() {
+        quote.week52_low = fallback.week52_low;
     }
 }
 
@@ -1238,12 +1287,20 @@ mod tests {
             stale: false,
         };
 
-        let lagging = make("msn", 5875, "2026-12-09T16:00:00", true);
+        let mut lagging = make("msn", 5875, "2026-12-09T16:00:00", true);
+        lagging.data.market_cap = Some(739_000_000_000_000);
+        lagging.data.market_cap_currency = Some("IDR".into());
+        lagging.data.avg_volume = Some(82_000_000);
+        lagging.data.dividend_yield_pct = Some(3.8);
         let fresher = make("yahoo", 5950, "2026-12-10T11:30:00", false);
         let got = catch_up_from(lagging, session, || Ok(fresher));
         assert_eq!(got.source, "yahoo");
         assert!(!got.data.behind_session);
         assert_eq!(got.data.price, Price::whole(5950));
+        assert_eq!(got.data.market_cap, Some(739_000_000_000_000));
+        assert_eq!(got.data.market_cap_currency.as_deref(), Some("IDR"));
+        assert_eq!(got.data.avg_volume, Some(82_000_000));
+        assert_eq!(got.data.dividend_yield_pct, Some(3.8));
 
         let holiday_msn = make("msn", 5875, "2026-12-09T16:00:00", true);
         let holiday_yahoo = make("yahoo", 5875, "2026-12-09T16:00:00", false);
