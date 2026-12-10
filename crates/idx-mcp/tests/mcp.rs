@@ -454,6 +454,16 @@ fn arguments_that_do_not_deserialize_are_structured_input_errors() {
             "expected a non-negative whole number",
         ),
         ("get_broker_summary", json!({"symbol": 42}), "invalid type"),
+        (
+            "analyze_stock",
+            json!({"symbol": "BBCA", "kinds": ["bogus"]}),
+            "bogus",
+        ),
+        (
+            "get_company",
+            json!({"symbol": "BBCA", "sections": ["bogus"]}),
+            "bogus",
+        ),
     ];
     let mut client = Client::start(&[], false);
     for (tool, arguments, names) in &cases {
@@ -1732,6 +1742,14 @@ fn ownership_tools_read_the_local_database() {
             .contains("idx ownership sync"),
         "without --allow-sync the user refreshes it: {status}"
     );
+
+    let mut pinned = Client::start_with_env(&[], true, &[("IDX_MOCK_TODAY", "2026-09-01")]);
+    let status = pinned.ok("ownership_status", json!({}));
+    assert_eq!(
+        status["latest_age_days"], 1,
+        "the age is measured on the WIB date: {status}"
+    );
+    assert_eq!(status["newer_release_expected"], false, "{status}");
     assert!(
         client.instructions.contains("idx ownership sync")
             && !client.instructions.contains("call ownership_sync"),

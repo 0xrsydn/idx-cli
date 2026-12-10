@@ -8,11 +8,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use chrono::{NaiveDate, Utc};
+use chrono::NaiveDate;
 use idx_core::analysis::BandarQuery;
 use idx_core::analysis::bandar::{BandarReport, DEFAULT_TOP};
 use idx_core::analysis::fundamental::FundamentalReport;
 use idx_core::api::stockbit::{self, signin};
+use idx_core::api::today_wib;
 use idx_core::broker::types::BrokerRange;
 use idx_core::config::CoreConfig;
 use idx_core::corporate::types::{ActionKind, CalendarRange};
@@ -1025,8 +1026,7 @@ and `newer_release_expected` (true once that is over 35 days, since KSEI publish
         let refresh = self.exposure.refresh();
         let public = self.exposure == Exposure::Public;
         self.blocking(move || {
-            let mut status =
-                ownership_freshness(investor.status()?, Utc::now().date_naive(), refresh)?;
+            let mut status = ownership_freshness(investor.status()?, today_wib(), refresh)?;
             if public && let Some(fields) = status.as_object_mut() {
                 fields.remove("db_path");
             }

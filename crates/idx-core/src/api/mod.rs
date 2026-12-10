@@ -442,7 +442,7 @@ pub(crate) fn now() -> chrono::DateTime<chrono::Utc> {
 }
 
 /// Today in WIB, the date IDX trades on.
-pub(crate) fn today_wib() -> chrono::NaiveDate {
+pub fn today_wib() -> chrono::NaiveDate {
     #[cfg(feature = "testing")]
     if let Some(today) = mock::today() {
         return today;
