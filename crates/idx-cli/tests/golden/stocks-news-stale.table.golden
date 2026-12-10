@@ -6,4 +6,4 @@ exit: 0
 │ BCA reports steady growth ┆ market ┆ Contoso News ┆ 2026-03-20T10:00:00Z ┆ https://example.com/news/bca-growth │
 └───────────────────────────┴────────┴──────────────┴──────────────────────┴─────────────────────────────────────┘
 --- stderr
-warning: news for BBCA.JK may be stale: the newest item from MSN is from 2026-03-20 (262 days old)
+warning: MSN has no news about BBCA.JK itself: every item is general market news, the newest from 2026-03-20 (262 days old)

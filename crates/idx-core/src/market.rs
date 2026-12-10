@@ -366,8 +366,27 @@ impl Market<'_> {
         }
         rank_screener_quotes(&mut fetched.data, filter, now);
         fetched.data.truncate(limit);
+        if let Some(notice) = stale_screen_notice(filter, &fetched.data, now) {
+            crate::runtime::warn(notice);
+        }
         Ok(fetched)
     }
+}
+
+fn stale_screen_notice(
+    filter: ScreenFilter,
+    quotes: &[Quote],
+    now: DateTime<Utc>,
+) -> Option<String> {
+    if quotes.is_empty() || !quotes.iter().all(|q| q.last_traded_over_a_week_before(now)) {
+        return None;
+    }
+    let newest = quotes.iter().filter_map(|q| q.as_of).max()?;
+    Some(format!(
+        "every stock in the {filter} screen last traded over a week ago (the newest quote is \
+         from {}): MSN's list is out of date, so these rows do not reflect the market now",
+        newest.with_timezone(&idx_offset()).date_naive()
+    ))
 }
 
 fn empty_screen_notice(filter: ScreenFilter, quotes: &[Quote]) -> Option<&'static str> {
@@ -1022,6 +1041,47 @@ mod tests {
 
         rank_screener_quotes(&mut quotes, ScreenFilter::WorstPerformers, now);
         assert_eq!(quotes.last().map(|q| q.symbol.as_str()), Some("TRUK"));
+    }
+
+    #[test]
+    fn a_screen_whose_every_row_is_over_a_week_old_is_flagged() {
+        use super::stale_screen_notice;
+        let now = wib("2026-12-08T09:26:00");
+        let row = |symbol: &str, as_of: Option<&str>| Quote {
+            as_of: as_of.map(|as_of| {
+                chrono::DateTime::parse_from_rfc3339(&format!("{as_of}T16:15:00+07:00")).unwrap()
+            }),
+            ..sample_quote(symbol, None)
+        };
+
+        let notice = stale_screen_notice(
+            ScreenFilter::Week52High,
+            &[
+                row("TRUK", Some("2026-10-21")),
+                row("SLOW", Some("2026-11-30")),
+            ],
+            now,
+        )
+        .expect("both rows are over a week old");
+        assert!(
+            notice.contains("52w-high") && notice.contains("2026-11-30"),
+            "{notice}"
+        );
+
+        for quiet in [
+            vec![],
+            vec![
+                row("TRUK", Some("2026-10-21")),
+                row("SLOW", Some("2026-12-01")),
+            ],
+            vec![row("TRUK", Some("2026-10-21")), row("HALT", None)],
+        ] {
+            assert_eq!(
+                stale_screen_notice(ScreenFilter::Week52High, &quiet, now),
+                None,
+                "one row under a week old, or one with no trade time, is not all stale: {quiet:?}"
+            );
+        }
     }
 
     #[test]

@@ -290,13 +290,13 @@ pub struct ShareholdersParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EntityParams {
-    /// Investor name or part of it, e.g. "DWIMURIA"; the closest match is used.
+    /// Investor name or part of it, e.g. "DWIMURIA"; the closest match is used, and `warnings` names other investors that also match.
     pub entity: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SearchParams {
-    /// Full-text query over investor names.
+    /// Words of an investor name or KSEI alias, in any order and any case, e.g. "ANTHONI SALIM"; every word must match.
     pub query: String,
     /// Maximum results (default 20, at most 100).
     pub limit: Option<usize>,
