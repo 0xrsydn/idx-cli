@@ -42,8 +42,9 @@ use crate::params::{
     AnalysisKind, AnalyzeParams, BOOK_DEPTH, BandarParams, BrokerParams, ChangesParams,
     CompanyParams, CompanySection, CorporateActionsParams, CorporateCalendarParams, EntityParams,
     FlowParams, HistoryParams, IntradayParams, LoginMethod, LoginParams, MAX_BOOK_DEPTH,
-    MAX_INTRADAY_POINTS, MovementsParams, OrderBookParams, ScreenParams, SearchParams,
-    ShareholdersParams, SymbolsParams, SyncParams, action_kinds,
+    MAX_CHANGES_LIMIT, MAX_INTRADAY_POINTS, MAX_SCREEN_LIMIT, MAX_SEARCH_LIMIT, MovementsParams,
+    OrderBookParams, ScreenParams, SearchParams, ShareholdersParams, SymbolsParams, SyncParams,
+    action_kinds,
 };
 
 const SYNC_TOOL: &str = "ownership_sync";
@@ -62,9 +63,6 @@ const SCREEN_LIMIT: usize = 50;
 const SEARCH_LIMIT: usize = 20;
 const CHANGES_LIMIT: usize = 200;
 const MAX_SYMBOLS: usize = 20;
-const MAX_SCREEN_LIMIT: usize = 200;
-const MAX_SEARCH_LIMIT: usize = 100;
-const MAX_CHANGES_LIMIT: usize = 300;
 const CHANGES_TOP_TICKERS: usize = 10;
 const MCP_LOGIN_STEP: &str = "call stockbit_login";
 
@@ -1160,7 +1158,7 @@ fn structured_argument_error(response: CallToolResponse) -> CallToolResponse {
     else {
         return response;
     };
-    let err = IdxError::InvalidInput(format!("invalid arguments: {}", detail.trim()));
+    let err = IdxError::InvalidInput(detail.trim().to_string());
     CallToolResult::structured_error(Value::Object(error_body(&err))).into()
 }
 

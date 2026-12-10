@@ -125,6 +125,28 @@ impl Market<'_> {
                     if on_idx_clock(&resolved) {
                         mark_behind_session(&mut quote.data, session);
                     }
+                    if policy != CachePolicy::Offline
+                        && provider.kind() == ProviderKind::Msn
+                        && on_idx_clock(&resolved)
+                    {
+                        quote = catch_up_from(quote, session, || {
+                            let yahoo = idx.yahoo_quotes();
+                            cached_fetch(
+                                &idx.cache,
+                                CacheSpec {
+                                    bucket: "yahoo-quote",
+                                    key: &resolved,
+                                    ttl_secs,
+                                    stale_fallback: StaleFallback::LIVE_SESSION,
+                                    subject: &resolved,
+                                    source: yahoo.kind().as_str(),
+                                },
+                                policy,
+                                || yahoo.market().quote(&resolved),
+                                Ok,
+                            )
+                        });
+                    }
                     quotes.push(quote);
                 }
                 Err(err) if refuses_this_client(&err) => return Err(err),
@@ -371,6 +393,31 @@ impl Market<'_> {
         }
         Ok(fetched)
     }
+}
+
+fn catch_up_from(
+    lagging: Fetched<Quote>,
+    session: NaiveDate,
+    fallback: impl FnOnce() -> Result<Fetched<Quote>, IdxError>,
+) -> Fetched<Quote> {
+    if !lagging.data.behind_session || lagging.data.halt.is_some() {
+        return lagging;
+    }
+    match fallback() {
+        Ok(mut candidate) => {
+            mark_behind_session(&mut candidate.data, session);
+            if catches_up(&lagging.data, &candidate.data) {
+                candidate
+            } else {
+                lagging
+            }
+        }
+        Err(_) => lagging,
+    }
+}
+
+fn catches_up(lagging: &Quote, candidate: &Quote) -> bool {
+    !candidate.behind_session && candidate.as_of.is_some() && candidate.as_of > lagging.as_of
 }
 
 fn stale_screen_notice(
@@ -1168,5 +1215,62 @@ mod tests {
         for filter in ScreenFilter::ALL {
             assert_eq!(filter.as_str().parse::<ScreenFilter>().unwrap(), filter);
         }
+    }
+
+    #[test]
+    fn lagging_msn_quote_catches_up_from_fresher_yahoo_quote() {
+        use std::cell::Cell;
+
+        use super::catch_up_from;
+        use crate::api::types::Halt;
+        use crate::client::Fetched;
+
+        let session = day("2026-12-10");
+        let make = |source: &'static str, price: i64, as_of: &str, behind: bool| Fetched {
+            data: Quote {
+                price: Price::whole(price),
+                as_of: Some(wib(as_of).into()),
+                behind_session: behind,
+                ..sample_quote("BBCA.JK", Some(1.0))
+            },
+            source,
+            fetched_at: chrono::Utc::now(),
+            stale: false,
+        };
+
+        let lagging = make("msn", 5875, "2026-12-09T16:00:00", true);
+        let fresher = make("yahoo", 5950, "2026-12-10T11:30:00", false);
+        let got = catch_up_from(lagging, session, || Ok(fresher));
+        assert_eq!(got.source, "yahoo");
+        assert!(!got.data.behind_session);
+        assert_eq!(got.data.price, Price::whole(5950));
+
+        let holiday_msn = make("msn", 5875, "2026-12-09T16:00:00", true);
+        let holiday_yahoo = make("yahoo", 5875, "2026-12-09T16:00:00", false);
+        let kept = catch_up_from(holiday_msn, session, || Ok(holiday_yahoo));
+        assert_eq!(kept.source, "msn");
+        assert!(kept.data.behind_session);
+
+        let err_msn = make("msn", 5875, "2026-12-09T16:00:00", true);
+        let kept_on_err = catch_up_from(err_msn, session, || Err(IdxError::RateLimited));
+        assert_eq!(kept_on_err.source, "msn");
+
+        let called = Cell::new(false);
+        let current = make("msn", 5950, "2026-12-10T11:30:00", false);
+        let untouched = catch_up_from(current, session, || {
+            called.set(true);
+            Err(IdxError::RateLimited)
+        });
+        assert!(!called.get());
+        assert_eq!(untouched.source, "msn");
+
+        let mut halted = make("msn", 5875, "2026-12-09T16:00:00", true);
+        halted.data.halt = Some(Halt::Suspended);
+        let kept_halted = catch_up_from(halted, session, || {
+            called.set(true);
+            Ok(make("yahoo", 5950, "2026-12-10T11:30:00", false))
+        });
+        assert!(!called.get());
+        assert_eq!(kept_halted.source, "msn");
     }
 }

@@ -351,12 +351,9 @@
       "properties": {
         "days": {
           "description": "Latest sessions (default 10, at most 60). Omit when giving from/to.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
         },
         "from": {
           "description": "First session of a range, YYYY-MM-DD (at most 92 days).",
@@ -486,12 +483,9 @@
         },
         "limit": {
           "description": "Rows per page (default 200, at most 300); `total` reports the full count.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
         },
         "offset": {
           "description": "Rows to skip, for the next page: the previous response's `next_offset`.",
@@ -744,12 +738,9 @@
         },
         "limit": {
           "description": "Maximum results (default 50, at most 200).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -768,12 +759,9 @@
       "properties": {
         "limit": {
           "description": "Maximum results (default 20, at most 100).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
         },
         "query": {
           "description": "Words of an investor name or KSEI alias, in any order and any case, e.g. \"ANTHONI SALIM\"; every word must match.",

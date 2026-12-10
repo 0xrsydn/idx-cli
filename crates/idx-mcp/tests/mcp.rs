@@ -413,6 +413,27 @@ fn no_input_schema_has_a_default_its_type_rejects() {
 }
 
 #[test]
+fn bounded_integer_schemas_match_runtime_limits() {
+    let mut client = Client::start(&["--allow-sync"], false);
+    let listed = client.request("tools/list", json!({}));
+    let tools = listed["tools"].as_array().expect("a tools array");
+    for (tool_name, field, min, max) in [
+        ("screen_stocks", "limit", 1, 200),
+        ("get_foreign_flow", "days", 1, 60),
+        ("search_investors", "limit", 1, 100),
+        ("get_ownership_changes", "limit", 1, 300),
+    ] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == tool_name)
+            .unwrap_or_else(|| panic!("missing tool {tool_name}"));
+        let prop = &tool["inputSchema"]["properties"][field];
+        assert_eq!(prop["minimum"], json!(min), "{tool_name}.{field}: {prop}");
+        assert_eq!(prop["maximum"], json!(max), "{tool_name}.{field}: {prop}");
+    }
+}
+
+#[test]
 fn arguments_that_do_not_deserialize_are_structured_input_errors() {
     let cases = [
         ("get_quotes", json!({"symbols": "BBCA"}), "invalid type"),
@@ -439,6 +460,10 @@ fn arguments_that_do_not_deserialize_are_structured_input_errors() {
         assert!(message.contains(names), "{tool} {arguments}: {message}");
         assert!(
             !message.contains("failed to deserialize"),
+            "{tool} {arguments}: {message}"
+        );
+        assert!(
+            !message.contains("invalid input: invalid arguments:"),
             "{tool} {arguments}: {message}"
         );
     }

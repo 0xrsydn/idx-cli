@@ -5,6 +5,7 @@ use idx_core::analysis::bandar::TIERS;
 use idx_core::api::types::{Interval, Period};
 use idx_core::broker::types::{BrokerBoard, BrokerInvestor};
 use idx_core::corporate::types::ActionKind;
+use idx_core::flow::MAX_SESSIONS;
 use idx_core::flow::types::FlowSource;
 use idx_core::market::ScreenFilter;
 use idx_core::movements::types::{ActionFilter, MAX_PAGES};
@@ -14,6 +15,9 @@ use serde::Deserialize;
 pub const MAX_INTRADAY_POINTS: usize = 400;
 pub const BOOK_DEPTH: usize = 10;
 pub const MAX_BOOK_DEPTH: usize = 50;
+pub const MAX_SCREEN_LIMIT: usize = 200;
+pub const MAX_SEARCH_LIMIT: usize = 100;
+pub const MAX_CHANGES_LIMIT: usize = 300;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParams {
@@ -92,6 +96,8 @@ pub struct ScreenParams {
     #[schemars(schema_with = "filter_schema")]
     pub filter: Option<String>,
     /// Maximum results (default 50, at most 200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "screen_limit_schema")]
     pub limit: Option<usize>,
 }
 
@@ -211,6 +217,8 @@ pub struct FlowParams {
     /// IDX ticker, e.g. "BBCA".
     pub symbol: String,
     /// Latest sessions (default 10, at most 60). Omit when giving from/to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "flow_days_schema")]
     pub days: Option<usize>,
     /// First session of a range, YYYY-MM-DD (at most 92 days).
     pub from: Option<String>,
@@ -299,6 +307,8 @@ pub struct SearchParams {
     /// Words of an investor name or KSEI alias, in any order and any case, e.g. "ANTHONI SALIM"; every word must match.
     pub query: String,
     /// Maximum results (default 20, at most 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "search_limit_schema")]
     pub limit: Option<usize>,
 }
 
@@ -311,6 +321,8 @@ pub struct ChangesParams {
     /// Only this ticker's changes.
     pub ticker: Option<String>,
     /// Rows per page (default 200, at most 300); `total` reports the full count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "changes_limit_schema")]
     pub limit: Option<usize>,
     /// Rows to skip, for the next page: the previous response's `next_offset`.
     pub offset: Option<usize>,
@@ -382,4 +394,20 @@ fn login_method_schema(_: &mut SchemaGenerator) -> Schema {
 
 fn top_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "type": "integer", "enum": TIERS })
+}
+
+fn screen_limit_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_SCREEN_LIMIT })
+}
+
+fn flow_days_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_SESSIONS })
+}
+
+fn search_limit_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_SEARCH_LIMIT })
+}
+
+fn changes_limit_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "type": "integer", "minimum": 1, "maximum": MAX_CHANGES_LIMIT })
 }
