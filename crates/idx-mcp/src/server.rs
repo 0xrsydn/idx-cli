@@ -1158,8 +1158,22 @@ fn structured_argument_error(response: CallToolResponse) -> CallToolResponse {
     else {
         return response;
     };
-    let err = IdxError::InvalidInput(detail.trim().to_string());
+    let err = IdxError::InvalidInput(friendly_deserialization_detail(detail));
     CallToolResult::structured_error(Value::Object(error_body(&err))).into()
+}
+
+fn friendly_deserialization_detail(detail: &str) -> String {
+    let mut message = detail.trim().to_string();
+    for rust_uint in [
+        "expected usize",
+        "expected u64",
+        "expected u32",
+        "expected u16",
+        "expected u8",
+    ] {
+        message = message.replace(rust_uint, "expected a non-negative whole number");
+    }
+    message
 }
 
 /// Starts idx-core's background sign-in and adds what the agent does next.
