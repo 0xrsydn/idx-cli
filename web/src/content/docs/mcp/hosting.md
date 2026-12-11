@@ -121,3 +121,19 @@ the edge.
 `idx_mcp_active_calls`. A Prometheus scrape of `/metrics` plus the two counters
 gives call rate, error ratio, p95 latency per tool, how much work was collapsed
 by deduplication, and how often the limiter refused a client.
+
+Three more families show what reaches the upstream providers, labelled by
+`source` (`msn`, `yahoo`, `ipot`, ...):
+
+- `idx_mcp_cache_lookups_total{source,bucket,outcome}` counts every cached
+  fetch: `hit` (a fresh entry answered, no request), `fetched` (the provider
+  answered), `stale` (the provider failed and an expired entry within its age
+  bound answered, flagged `stale: true`), and `failed` (nothing could answer).
+  `hit / (hit + fetched + stale + failed)` is the cache hit ratio, and
+  `fetched + stale + failed` is the request rate the providers see.
+- `idx_mcp_upstream_failures_total{source,code}` counts fetches that failed
+  after the client's own retries, by error code such as `RATELIMITED`,
+  `HTTP` or `PROVIDERUNAVAILABLE`.
+- `idx_mcp_upstream_rate_limited_total{source}` counts every HTTP 429 a
+  provider sent, including ones a retry got past. It is the earliest sign
+  that a provider is limiting the server's IP.

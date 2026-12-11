@@ -51,7 +51,10 @@ impl IpotClient {
                 .call();
             match response {
                 Ok(ok) => return ok.into_body().read_to_string().map_err(request_error),
-                Err(ureq::Error::StatusCode(429)) => return Err(IdxError::RateLimited),
+                Err(ureq::Error::StatusCode(429)) => {
+                    crate::telemetry::rate_limited_response("ipot");
+                    return Err(IdxError::RateLimited);
+                }
                 Err(ureq::Error::StatusCode(code)) if code >= 500 => {
                     if attempt >= server_error_attempts {
                         return Err(server_down(code, attempt));

@@ -174,6 +174,7 @@ pub fn fetch_holders(
                 return Ok(vec![]);
             }
             Err(ureq::Error::StatusCode(429)) => {
+                crate::telemetry::rate_limited_response("msn");
                 if attempt < 2 {
                     std::thread::sleep(wait);
                     wait *= 2;

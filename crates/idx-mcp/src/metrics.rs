@@ -139,7 +139,46 @@ impl Metrics {
             self.rate_limited.load(Ordering::Relaxed),
             self.active.load(Ordering::Relaxed),
         );
+        render_upstream(&mut out, &idx_core::telemetry::snapshot());
         out
+    }
+}
+
+fn render_upstream(out: &mut String, upstream: &idx_core::telemetry::Snapshot) {
+    out.push_str(
+        "# HELP idx_mcp_cache_lookups_total Cached fetches by source, cache bucket and outcome: \
+         hit (fresh cache), fetched (upstream answered), stale (upstream failed, expired \
+         entry served) or failed (upstream failed, nothing served).\n\
+         # TYPE idx_mcp_cache_lookups_total counter\n",
+    );
+    for ((source, bucket, outcome), count) in &upstream.lookups {
+        let _ = writeln!(
+            out,
+            "idx_mcp_cache_lookups_total{{source=\"{source}\",bucket=\"{bucket}\",outcome=\"{}\"}} {count}",
+            outcome.as_str()
+        );
+    }
+    out.push_str(
+        "# HELP idx_mcp_upstream_failures_total Upstream fetches that failed after the \
+         client's retries, by source and error code.\n\
+         # TYPE idx_mcp_upstream_failures_total counter\n",
+    );
+    for ((source, code), count) in &upstream.failures {
+        let _ = writeln!(
+            out,
+            "idx_mcp_upstream_failures_total{{source=\"{source}\",code=\"{code}\"}} {count}"
+        );
+    }
+    out.push_str(
+        "# HELP idx_mcp_upstream_rate_limited_total HTTP 429 responses from upstream \
+         providers, retried ones included.\n\
+         # TYPE idx_mcp_upstream_rate_limited_total counter\n",
+    );
+    for (source, count) in &upstream.rate_limited_responses {
+        let _ = writeln!(
+            out,
+            "idx_mcp_upstream_rate_limited_total{{source=\"{source}\"}} {count}"
+        );
     }
 }
 
@@ -173,5 +212,35 @@ mod tests {
             assert!(text.lines().any(|l| l == line), "{line} missing:\n{text}");
         }
         assert!(metrics.render().contains("idx_mcp_active_calls 0"));
+    }
+
+    #[test]
+    fn renders_upstream_counters_with_their_labels() {
+        use idx_core::telemetry::{Lookup, Snapshot};
+
+        let mut upstream = Snapshot::default();
+        upstream
+            .lookups
+            .insert(("msn", "msn-quote".to_string(), Lookup::Hit), 3);
+        upstream
+            .lookups
+            .insert(("msn", "msn-quote".to_string(), Lookup::Stale), 1);
+        upstream
+            .failures
+            .insert(("yahoo", "RATELIMITED".to_string()), 2);
+        upstream.rate_limited_responses.insert("yahoo", 6);
+        let mut text = String::new();
+        render_upstream(&mut text, &upstream);
+        for line in [
+            "# TYPE idx_mcp_cache_lookups_total counter",
+            "idx_mcp_cache_lookups_total{source=\"msn\",bucket=\"msn-quote\",outcome=\"hit\"} 3",
+            "idx_mcp_cache_lookups_total{source=\"msn\",bucket=\"msn-quote\",outcome=\"stale\"} 1",
+            "# TYPE idx_mcp_upstream_failures_total counter",
+            "idx_mcp_upstream_failures_total{source=\"yahoo\",code=\"RATELIMITED\"} 2",
+            "# TYPE idx_mcp_upstream_rate_limited_total counter",
+            "idx_mcp_upstream_rate_limited_total{source=\"yahoo\"} 6",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line} missing:\n{text}");
+        }
     }
 }

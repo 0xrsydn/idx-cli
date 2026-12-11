@@ -14,6 +14,7 @@ use crate::cache::Cache;
 use crate::config::{CoreConfig, ProviderKind};
 use crate::error::IdxError;
 use crate::runtime;
+use crate::telemetry::{self, Lookup};
 
 /// How a live-data lookup may use the on-disk cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -252,6 +253,7 @@ where
     match policy {
         CachePolicy::Default => {
             if let Some(fresh) = cache.fresh::<T>(spec.bucket, spec.key)? {
+                telemetry::lookup(spec.source, spec.bucket, Lookup::Hit);
                 return Ok(hit(fresh, false));
             }
         }
@@ -270,7 +272,11 @@ where
     let use_cache = policy == CachePolicy::Default;
     match fetch() {
         Ok(raw) => {
-            let data = finish(raw)?;
+            let data = finish(raw).inspect_err(|err| {
+                telemetry::failure(spec.source, err);
+                telemetry::lookup(spec.source, spec.bucket, Lookup::Failed);
+            })?;
+            telemetry::lookup(spec.source, spec.bucket, Lookup::Fetched);
             if use_cache {
                 cache.put(spec.bucket, spec.key, &data, spec.ttl_secs)?;
             }
@@ -282,6 +288,7 @@ where
             })
         }
         Err(err) => {
+            telemetry::failure(spec.source, &err);
             if use_cache
                 && cache_may_stand_in_for(&err)
                 && let Some(stale) = cache.any::<T>(spec.bucket, spec.key)?
@@ -292,8 +299,10 @@ where
                     spec.subject,
                     stale.fetched_at.to_rfc3339()
                 ));
+                telemetry::lookup(spec.source, spec.bucket, Lookup::Stale);
                 return Ok(hit(stale, true));
             }
+            telemetry::lookup(spec.source, spec.bucket, Lookup::Failed);
             Err(err)
         }
     }
@@ -351,6 +360,53 @@ mod tests {
             Ok::<i64, _>,
         )
         .map(|fetched| (fetched.data, fetched.stale))
+    }
+
+    #[test]
+    fn every_cached_fetch_counts_its_outcome_and_upstream_failure() {
+        use crate::telemetry::{Lookup, snapshot};
+
+        let bucket: &'static str =
+            Box::leak(format!("telemetry-{}", fastrand::u64(..)).into_boxed_str());
+        let root = std::env::temp_dir().join(format!("idx-client-{bucket}"));
+        let cache = Cache::at(root);
+        let spec = |ttl_secs| CacheSpec {
+            bucket,
+            key: "BBCA.JK",
+            ttl_secs,
+            stale_fallback: StaleFallback::AnyAge,
+            subject: "BBCA.JK",
+            source: "cached-fetch-test",
+        };
+        let fetch = |ttl_secs, answer: Result<i64, IdxError>| {
+            cached_fetch(&cache, spec(ttl_secs), CachePolicy::Default, || answer, Ok)
+        };
+
+        let failed = fetch(0, Err(IdxError::RateLimited));
+        assert!(matches!(failed, Err(IdxError::RateLimited)), "{failed:?}");
+        assert!(!fetch(0, Ok(1)).unwrap().stale);
+        assert!(fetch(0, Err(IdxError::Http("reset".into()))).unwrap().stale);
+        fetch(3600, Ok(2)).unwrap();
+        assert_eq!(fetch(3600, Err(IdxError::RateLimited)).unwrap().data, 2);
+
+        let seen = snapshot();
+        let lookups = |outcome| {
+            seen.lookups
+                .get(&("cached-fetch-test", bucket.to_string(), outcome))
+                .copied()
+                .unwrap_or(0)
+        };
+        assert_eq!(
+            [Lookup::Hit, Lookup::Fetched, Lookup::Stale, Lookup::Failed].map(lookups),
+            [1, 2, 1, 1]
+        );
+        let failures = |code: &str| {
+            seen.failures
+                .get(&("cached-fetch-test", code.to_string()))
+                .copied()
+        };
+        assert_eq!(failures("RATELIMITED"), Some(1));
+        assert_eq!(failures("HTTP"), Some(1));
     }
 
     #[test]
