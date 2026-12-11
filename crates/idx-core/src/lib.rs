@@ -22,6 +22,7 @@ pub mod movements;
 mod mutation;
 #[cfg(feature = "ownership")]
 pub mod ownership;
+pub mod telemetry;
 pub mod text;
 
 pub use client::{CachePolicy, Fetched, Idx};

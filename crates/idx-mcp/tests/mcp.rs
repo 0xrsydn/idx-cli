@@ -2319,6 +2319,26 @@ fn http_transport_serves_mcp_health_and_private_metrics() {
     ] {
         assert_eq!(metric(&metrics, series), 0, "{series}");
     }
+    let lookup = quote["source"].as_str().expect("a quote source");
+    assert_eq!(
+        metric(
+            &metrics,
+            &format!(
+                "idx_mcp_cache_lookups_total{{source=\"{lookup}\",bucket=\"{lookup}-quote\",outcome=\"fetched\"}}"
+            )
+        ),
+        1
+    );
+    for family in [
+        "idx_mcp_cache_lookups_total",
+        "idx_mcp_upstream_failures_total",
+        "idx_mcp_upstream_rate_limited_total",
+    ] {
+        assert!(
+            metrics.contains(&format!("# TYPE {family} counter")),
+            "{family} missing:\n{metrics}"
+        );
+    }
 }
 
 #[test]

@@ -225,6 +225,7 @@ impl YahooClient {
         for attempt in 0..3 {
             match request() {
                 Err(ureq::Error::StatusCode(429)) => {
+                    crate::telemetry::rate_limited_response("yahoo");
                     if attempt < 2 {
                         sleeper(wait + jitter_fn());
                         wait *= 2;

@@ -128,6 +128,7 @@ impl MsnClient {
                     return Err(IdxError::SymbolNotFound(symbol.to_string()));
                 }
                 Err(ureq::Error::StatusCode(429)) => {
+                    crate::telemetry::rate_limited_response("msn");
                     if attempt < 2 {
                         std::thread::sleep(wait);
                         wait *= 2;
@@ -188,6 +189,7 @@ impl MsnClient {
                     return Err(IdxError::SymbolNotFound(symbol.to_string()));
                 }
                 Err(ureq::Error::StatusCode(429)) => {
+                    crate::telemetry::rate_limited_response("msn");
                     if attempt < 2 {
                         std::thread::sleep(wait);
                         wait *= 2;
