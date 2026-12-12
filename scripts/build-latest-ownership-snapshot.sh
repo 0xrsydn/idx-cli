@@ -25,6 +25,10 @@ Options:
                          Refuse to emit a snapshot larger than this
                          (default: 10485760, the download limit of idx
                          clients <= v0.2.3; exceeding it breaks their sync)
+  --list-file <path>     Read IDX's file list from this JSON saved in a browser
+                         instead of fetching it; repeatable
+  --report-dir <dir>     Import each report from the file of the same name in
+                         <dir>, saved in a browser, instead of downloading it
   --keep-workdir         Keep the temp workdir instead of deleting it
   --help                 Show this help
 EOF
@@ -38,6 +42,8 @@ RELEASE_TAG="ownership-snapshot-current"
 KEEP_WORKDIR="0"
 HISTORY="0"
 MAX_SNAPSHOT_BYTES="10485760"
+LIST_FILES=()
+REPORT_DIR=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -67,6 +73,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --max-snapshot-bytes)
             MAX_SNAPSHOT_BYTES="${2:-}"
+            shift 2
+            ;;
+        --list-file)
+            LIST_FILES+=("${2:-}")
+            shift 2
+            ;;
+        --report-dir)
+            REPORT_DIR="${2:-}"
             shift 2
             ;;
         --keep-workdir)
@@ -117,6 +131,52 @@ else
         exit 2
     fi
 fi
+
+discover_args=(--require-data-page)
+if (( ${#LIST_FILES[@]} > 0 )); then
+    discover_args=()
+    for list_file in "${LIST_FILES[@]}"; do
+        if [[ ! -f "$list_file" ]]; then
+            echo "--list-file not found: $list_file" >&2
+            exit 2
+        fi
+        discover_args+=(--list-file "$list_file")
+    done
+fi
+
+if [[ -n "$REPORT_DIR" && ! -d "$REPORT_DIR" ]]; then
+    echo "--report-dir is not a directory: $REPORT_DIR" >&2
+    exit 2
+fi
+
+saved_report() {
+    local name="${1%%[?#]*}"
+    name="${name##*/}"
+    printf -v name '%b' "${name//%/\\x}"
+    printf '%s/%s' "$REPORT_DIR" "$name"
+}
+
+require_saved_reports() {
+    local url missing=0
+    [[ -n "$REPORT_DIR" ]] || return 0
+    for url in "$@"; do
+        if [[ ! -f "$(saved_report "$url")" ]]; then
+            echo "report not in --report-dir: save $url as $(saved_report "$url")" >&2
+            missing=1
+        fi
+    done
+    if (( missing )); then
+        exit 1
+    fi
+}
+
+import_report() {
+    if [[ -z "$REPORT_DIR" ]]; then
+        "$IDX_BIN" -v ownership import --url "$1"
+        return
+    fi
+    "$IDX_BIN" -v ownership import --file "$(saved_report "$1")" --source-url "$1"
+}
 
 if [[ -z "$BASE_URL" ]]; then
     BASE_URL="https://github.com/${REPO_FULL_NAME}/releases/download/${RELEASE_TAG}"
@@ -175,7 +235,7 @@ printf 'Discovering latest supported IDX/KSEI above-1%% report...\n'
 # answer can miss the newest report, so it must not be built as if current.
 # A Cloudflare challenge exits 6 here and on import; the publisher relies on that
 # status reaching it, so nothing below may catch these failures.
-"$IDX_BIN" -v -o json ownership discover --family above1 --limit 50 --require-data-page > "$DISCOVERY_JSON"
+"$IDX_BIN" -v -o json ownership discover --family above1 --limit 50 "${discover_args[@]}" > "$DISCOVERY_JSON"
 
 # NUL-separated, so a field containing newlines (a report title) cannot
 # shift the fields after it. Written to a file: command substitution drops
@@ -212,6 +272,7 @@ DISCOVERED_TITLE="${discovery_fields[4]:-}"
 DISCOVERED_PUBLISH_DATE="${discovery_fields[5]:-}"
 DISCOVERED_ORIGINAL_FILENAME="${discovery_fields[6]:-}"
 
+history_urls=()
 if (( HISTORY > 0 )); then
     # Earlier supported XLSX months, one per as-of date, newest first; import oldest first.
     # Run jq in a plain command substitution (not <(...)) so a jq failure
@@ -228,18 +289,22 @@ if (( HISTORY > 0 )); then
             | .[].pdf_url
         ' "$DISCOVERY_JSON"
     )"
-    history_urls=()
     if [[ -n "$history_payload" ]]; then
         mapfile -t history_urls <<< "$history_payload"
     fi
+fi
+
+require_saved_reports "${history_urls[@]}" "$DISCOVERED_PDF_URL"
+
+if (( ${#history_urls[@]} > 0 )); then
     printf 'Importing %d earlier monthly report(s) for history...\n' "${#history_urls[@]}"
     for url in "${history_urls[@]}"; do
-        "$IDX_BIN" -v ownership import --url "$url"
+        import_report "$url"
     done
 fi
 
 printf 'Importing discovered report into isolated DB...\n'
-"$IDX_BIN" -v ownership import --url "$DISCOVERED_PDF_URL"
+import_report "$DISCOVERED_PDF_URL"
 
 printf 'Inspecting imported release metadata...\n'
 "$IDX_BIN" -o json ownership releases > "$RELEASES_JSON"

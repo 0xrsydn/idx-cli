@@ -43,6 +43,9 @@ Options:
   --max-snapshot-bytes <n>
                          Passed to the builder: refuse snapshots above this
                          size (default: 10485760, the limit of idx <= v0.2.3)
+  --list-file <path>     Passed to the builder and used for discovery: IDX's
+                         file list saved in a browser; repeatable
+  --report-dir <dir>     Passed to the builder: reports saved in a browser
   --force                Upload even if the published snapshot is up to date
   --build                Run `cargo build` before publishing
   --keep-workdir         Keep the temp workdir created by the builder helper
@@ -60,6 +63,8 @@ HISTORY="0"
 MAX_SNAPSHOT_BYTES=""
 FORCE="0"
 PUBLISH_WORKDIR=""
+LIST_FILES=()
+REPORT_DIR=""
 STAGE="arguments"
 
 # Explicit failures: print the reason, then the RESULT line, then exit.
@@ -130,6 +135,14 @@ while [[ $# -gt 0 ]]; do
             MAX_SNAPSHOT_BYTES="${2:-}"
             shift 2
             ;;
+        --list-file)
+            LIST_FILES+=("${2:-}")
+            shift 2
+            ;;
+        --report-dir)
+            REPORT_DIR="${2:-}"
+            shift 2
+            ;;
         --force)
             FORCE="1"
             shift
@@ -193,6 +206,24 @@ fi
 if [[ -z "$RELEASE_TAG" ]]; then
     usage >&2
     fail 2 "--release-tag must not be empty"
+fi
+
+discover_args=(--require-data-page)
+saved_args=()
+for list_file in "${LIST_FILES[@]}"; do
+    if [[ ! -f "$list_file" ]]; then
+        fail 2 "--list-file not found: $list_file"
+    fi
+    saved_args+=(--list-file "$list_file")
+done
+if (( ${#LIST_FILES[@]} > 0 )); then
+    discover_args=("${saved_args[@]}")
+fi
+if [[ -n "$REPORT_DIR" ]]; then
+    if [[ ! -d "$REPORT_DIR" ]]; then
+        fail 2 "--report-dir is not a directory: $REPORT_DIR"
+    fi
+    saved_args+=(--report-dir "$REPORT_DIR")
 fi
 
 if ! command -v gh >/dev/null 2>&1; then
@@ -307,7 +338,7 @@ compute_requested_coverage() {
     local json latest available wanted status=0
     # --require-data-page: the newest reports are only on the data page, so
     # without it a failed page would read as "up-to-date" against older results.
-    json="$("$IDX_BIN" -v -o json ownership discover --family above1 --limit 50 --require-data-page)" || status=$?
+    json="$("$IDX_BIN" -v -o json ownership discover --family above1 --limit 50 "${discover_args[@]}")" || status=$?
     if (( status == BLOCKED_STATUS )); then
         blocked
     fi
@@ -427,6 +458,8 @@ fi
 if [[ "$KEEP_WORKDIR" == "1" ]]; then
     build_args+=(--keep-workdir)
 fi
+
+build_args+=("${saved_args[@]}")
 
 printf 'Preparing latest ownership snapshot artifacts...\n'
 build_status=0
