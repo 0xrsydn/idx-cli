@@ -32,6 +32,9 @@ code keeps are its tests.
 
 ## Yahoo
 
+- Yahoo can answer `429` to datacenter IPs. Requests retry with backoff and
+  can still fail. A hosted idx-mcp sends every user's requests from one IP;
+  `idx_mcp_upstream_rate_limited_total{source="yahoo"}` shows when it starts.
 - The daily history of a stock that did not trade (suspension, halt, a quiet
   day) is padded with `0`-volume bars whose open, high, low and close equal
   the previous close.

@@ -207,7 +207,6 @@ User docs, MCP setup per agent, and agent-readable `llms.txt`:
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): providers, ownership ingest, and discovery
 - [docs/OWNERSHIP_SYNC.md](docs/OWNERSHIP_SYNC.md): snapshot manifest and sync rules
 - [docs/OWNERSHIP_PUBLISH.md](docs/OWNERSHIP_PUBLISH.md): maintainer snapshot publishing
-- [ROADMAP.md](ROADMAP.md): planned work
 - [CHANGELOG.md](CHANGELOG.md): what each release changed; unreleased entries in [changes/unreleased/](changes/unreleased/)
 
 ## Development
