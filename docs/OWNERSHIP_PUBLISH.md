@@ -38,13 +38,31 @@ data is what should alert:
 | --- | --- | --- |
 | `published` or `up-to-date` | fresh | none |
 | `blocked` | fresh | none; the next daily run retries |
-| `blocked` | stale | alert: retry, or import the file by hand |
+| `blocked` | stale | alert: publish from files saved in a browser |
 | `FAILED` | either | alert at once |
 
 IDX has returned `403` to GitHub-hosted runners, so unattended publishing runs
 on a self-hosted machine IDX accepts (`contrib/systemd/`). XLSX uploads were
 observed on the 2nd-3rd of each month around 02:00-04:00 UTC; a daily
 idempotent run makes the exact day irrelevant.
+
+## Publishing From Files Saved in a Browser
+
+Since 2026-12-09 idx.co.id answers every non-browser client with a Cloudflare
+challenge, on every path and from every network tried, and a stealth browser
+gets an interactive checkbox. When `blocked` runs leave the snapshot going
+stale, publish from files a person saves in a normal browser:
+
+1. Open
+   `https://www.idx.co.id/primary/list/id/perusahaan-tercatat/data-kepemilikan-saham?lang=id&start=0&length=9999`
+   and save the JSON as `list.json` in an empty directory.
+2. Run the publisher with `--list-file <dir>/list.json --report-dir <dir>`.
+   Before importing anything it lists every report missing from the directory,
+   with its URL and the file name to save it as; with `--history 2` that is
+   three XLSX files.
+3. Save them there and run it again; it prints `RESULT: published`.
+
+Nothing is fetched from IDX in this mode; the release still goes to GitHub.
 
 ## Snapshot Size Limit
 

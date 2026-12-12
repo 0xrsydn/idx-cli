@@ -50,8 +50,12 @@ pub fn run_owned(stage: &str, args: &[String]) -> Result<Output, IdxError> {
 /// Safari profiles all got a challenge). A profile only changes the fingerprint,
 /// so it cannot solve a challenge that is active for this client.
 const FALLBACK_PROFILES: &[&str] = &[
+    "curl_chrome145",
+    "curl_firefox147",
+    "curl_safari2601",
     "curl_chrome142",
     "curl_firefox144",
+    "curl_safari260",
     "curl_chrome136",
     "curl_firefox135",
     "curl_safari184",
@@ -153,8 +157,9 @@ fn run_profiles(
     probed_args.extend_from_slice(args);
 
     let mut last_error = None;
-    let mut challenge = None;
     for _ in 0..FALLBACK_ROUNDS {
+        let mut challenge = None;
+        let mut challenged = 0;
         for binary in profiles {
             match run_binary(stage, binary, &probed_args) {
                 Ok(output) => match accept(&output.stdout) {
@@ -164,9 +169,17 @@ fn run_profiles(
                     }
                     Err(err) => last_error = Some(err),
                 },
-                Err(err @ IdxError::CloudflareChallenge(_)) => challenge = Some(err),
+                Err(err @ IdxError::CloudflareChallenge(_)) => {
+                    challenged += 1;
+                    challenge = Some(err);
+                }
                 Err(err) => last_error = Some(err),
             }
+        }
+        if challenged == profiles.len() && challenged > 1 {
+            return Err(IdxError::CloudflareChallenge(format!(
+                "{stage}: Cloudflare challenged all {challenged} curl-impersonate profiles, which curl cannot solve; retry later or save the file from a browser"
+            )));
         }
         if let Some(err) = challenge {
             return Err(err);
@@ -306,6 +319,52 @@ mod tests {
 
         assert!(err.to_string().contains("exceeds 4096 bytes"), "{err}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    fn fake_curl(dir: &std::path::Path, name: &str, script: &str) -> std::io::Result<String> {
+        let path = dir.join(name);
+        std::fs::write(&path, script)?;
+        let mut perms = std::fs::metadata(&path)?.permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&path, perms)?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    const CHALLENGED: &str =
+        "#!/bin/sh\necho 'idx-curl-probe status=403 cf-mitigated=challenge' >&2\nexit 22\n";
+
+    #[test]
+    fn names_every_profile_when_all_are_challenged() {
+        let dir = std::env::temp_dir().join(format!("idx-curl-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let profiles = vec![
+            fake_curl(&dir, "a", CHALLENGED).unwrap(),
+            fake_curl(&dir, "b", CHALLENGED).unwrap(),
+            fake_curl(&dir, "c", CHALLENGED).unwrap(),
+        ];
+
+        let err = run_profiles("list", &profiles, &[], &|_| Ok(())).unwrap_err();
+
+        assert!(matches!(err, IdxError::CloudflareChallenge(_)), "{err}");
+        assert!(
+            err.to_string().contains("all 3 curl-impersonate profiles"),
+            "{err}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_passing_profile_wins_over_challenged_ones() {
+        let dir = std::env::temp_dir().join(format!("idx-curl-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let profiles = vec![
+            fake_curl(&dir, "a", CHALLENGED).unwrap(),
+            fake_curl(&dir, "b", "#!/bin/sh\nprintf ok\n").unwrap(),
+        ];
+
+        let output = run_profiles("list", &profiles, &[], &|_| Ok(())).unwrap();
+
+        assert_eq!(output.stdout, b"ok");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -150,9 +150,10 @@ set -euo pipefail
 if [[ "${1:-}" == "version" ]]; then
     exit 0
 fi
+printf '%s\n' "$*" >>"${FAKE_IDX_CALLS:?}"
 if [[ "$*" == *"ownership discover"* ]]; then
-    if [[ "$*" != *"--require-data-page"* ]]; then
-        echo "fake idx: discovery must require the data page" >&2
+    if [[ "$*" != *"--require-data-page"* && "$*" != *"--list-file"* ]]; then
+        echo "fake idx: discovery must require the data page or read a saved list" >&2
         exit 99
     fi
     if [[ -n "${FAKE_DISCOVER_EXIT:-}" ]]; then
@@ -165,6 +166,12 @@ fi
 if [[ "$*" == *"ownership import"* && -n "${FAKE_IMPORT_EXIT:-}" ]]; then
     echo "fake idx: import failed with ${FAKE_IMPORT_EXIT}" >&2
     exit "$FAKE_IMPORT_EXIT"
+fi
+if [[ "$*" == *"ownership import"* ]]; then
+    exit 0
+fi
+if [[ "$*" == *"ownership releases"* ]]; then
+    exit 42
 fi
 echo "fake idx: unexpected args: $*" >&2
 exit 99
@@ -180,8 +187,10 @@ history="0"
 max_bytes="default"
 repo="example/repo"
 tag="ownership-snapshot-current"
+saved=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --list-file|--report-dir) saved+=" $1 $2"; shift 2 ;;
         --output-dir) out="$2"; shift 2 ;;
         --history) history="$2"; shift 2 ;;
         --max-snapshot-bytes) max_bytes="$2"; shift 2 ;;
@@ -193,7 +202,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ -n "$out" ]] || { echo "stub builder: missing --output-dir" >&2; exit 2; }
-printf 'history=%s max_bytes=%s\n' "$history" "$max_bytes" >>"${FAKE_BUILDER_CALLS:?}"
+printf 'history=%s max_bytes=%s saved=%s\n' "$history" "$max_bytes" "${saved# }" >>"${FAKE_BUILDER_CALLS:?}"
 if [[ -n "${FAKE_BUILDER_EXIT:-}" ]]; then
     echo "stub builder: failed with ${FAKE_BUILDER_EXIT}" >&2
     exit "$FAKE_BUILDER_EXIT"
@@ -238,6 +247,7 @@ export TMPDIR="$work/tmp"
 mkdir -p "$TMPDIR"
 export FAKE_GH_STATE="$state"
 export FAKE_BUILDER_CALLS="$state/builder-calls"
+export FAKE_IDX_CALLS="$state/idx-calls"
 export FAKE_DISCOVER_JSON='[{"status":"supported","format":"xlsx","as_of_date":"2026-08-31"}]'
 export FAKE_BUILD_AS_OF="2026-08-31"
 export FAKE_AVAILABLE_HISTORY="0"
@@ -265,7 +275,7 @@ run_publisher() {
 }
 
 reset_remote() {
-    rm -rf "$state/remote" "$state/builder-calls" "$state/fail-once-used"
+    rm -rf "$state/remote" "$state/builder-calls" "$state/idx-calls" "$state/fail-once-used"
     mkdir -p "$state/remote/assets"
     rm -rf "$out_dir"
     mkdir -p "$out_dir"
@@ -802,6 +812,73 @@ else
     fail "oversized snapshot leaves the published manifest untouched"
 fi
 
+
+reset_remote
+saved_dir="$work/saved"
+mkdir -p "$saved_dir"
+printf '{}' >"$saved_dir/list.json"
+run_publisher --list-file "$saved_dir/list.json" --report-dir "$saved_dir"
+publish_ok "saved files publish" "RESULT: published 2026-08-31"
+expect_contains "builder gets the saved files" "$(tail -n 1 "$state/builder-calls")" \
+    "saved=--list-file $saved_dir/list.json --report-dir $saved_dir"
+
+reset_remote
+run_publisher
+run_publisher --list-file "$saved_dir/list.json"
+publish_ok "saved list is used for the up-to-date check" "RESULT: up-to-date 2026-08-31"
+discover_call="$(grep 'ownership discover' "$state/idx-calls" | tail -n 1)"
+expect_contains "discovery reads the saved list" "$discover_call" "--list-file $saved_dir/list.json"
+if [[ "$discover_call" != *"--require-data-page"* ]]; then
+    pass "discovery from a saved list does not fetch the data page"
+else
+    fail "discovery from a saved list does not fetch the data page ($discover_call)"
+fi
+
+run_publisher --list-file "$saved_dir/missing.json"
+if [[ "$PUBLISH_STATUS" == "2" && "$PUBLISH_LAST" == "RESULT: FAILED stage=arguments (exit 2)" ]]; then
+    pass "a missing saved list fails before anything runs"
+else
+    fail "a missing saved list fails before anything runs (status=$PUBLISH_STATUS last='$PUBLISH_LAST')"
+fi
+
+real_builder="$work/real-builder"
+mkdir -p "$real_builder"
+cp "$repo_root/scripts/build-latest-ownership-snapshot.sh" "$repo_root/scripts/build-ownership-snapshot.sh" "$real_builder/"
+chmod +x "$real_builder"/*.sh
+report_url="https://www.idx.co.id/Media/zltlxh31/peng-2026-08-00030-satu%20persen.xlsx"
+history_url="https://www.idx.co.id/Media/abc/peng-2026-07-00028-satu-persen.xlsx"
+export FAKE_DISCOVER_JSON='[{"status":"supported","format":"xlsx","as_of_date":"2026-08-31","family":"above1","listing_page_url":"p","query_url":"q","pdf_url":"'"$report_url"'","title":"t","publish_date":"2026-09-03"},{"status":"supported","format":"xlsx","as_of_date":"2026-07-31","pdf_url":"'"$history_url"'"}]'
+printf 'xlsx' >"$saved_dir/peng-2026-08-00030-satu persen.xlsx"
+
+run_builder() {
+    set +e
+    BUILDER_OUT="$(PATH="$bin_dir:$PATH" "$real_builder/build-latest-ownership-snapshot.sh" \
+        --idx-bin "$bin_dir/idx" --output-dir "$work/real-out" "$@" 2>&1)"
+    BUILDER_STATUS=$?
+    set -e
+}
+
+rm -f "$state/idx-calls"
+run_builder --list-file "$saved_dir/list.json" --report-dir "$saved_dir"
+expect_contains "builder imports the saved report under its decoded name" "$(grep 'ownership import' "$state/idx-calls")" \
+    "--file $saved_dir/peng-2026-08-00030-satu persen.xlsx --source-url $report_url"
+if [[ "$BUILDER_STATUS" == "42" ]] && ! grep -q -- '--url' "$state/idx-calls"; then
+    pass "builder downloads nothing when given a report dir"
+else
+    fail "builder downloads nothing when given a report dir (status=$BUILDER_STATUS)"
+    printf '%s\n' "$BUILDER_OUT" >&2
+fi
+
+rm -f "$state/idx-calls"
+run_builder --list-file "$saved_dir/list.json" --report-dir "$saved_dir" --history 1
+if [[ "$BUILDER_STATUS" == "1" ]] && ! grep -q 'ownership import' "$state/idx-calls"; then
+    pass "builder stops when a history report was not saved"
+else
+    fail "builder stops when a history report was not saved (status=$BUILDER_STATUS)"
+fi
+expect_contains "builder names the report to save" "$BUILDER_OUT" \
+    "save $history_url as $saved_dir/peng-2026-07-00028-satu-persen.xlsx"
+export FAKE_DISCOVER_JSON='[{"status":"supported","format":"xlsx","as_of_date":"2026-08-31"}]'
 if ((failures > 0)); then
     echo "publish-ownership-snapshot tests: ${failures} failure(s)" >&2
     exit 1
